@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { AUTO_PICK_HOLD, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
 import { FREE_KEY, MCP_URL, PAID, TOOLS } from './agentDirectory';
 import { MCP_EXAMPLES, MCP_INPUTS, type McpToolName } from './mcpTools';
+import { X402_DISCOVERY, exampleUrl, x402Path, type ParamSchema, type X402Route } from '../server/x402Routes';
 
 export const SITE = 'https://afterbook.app';
 export const REPO = 'https://github.com/Hryhorii77/afterbook';
@@ -54,6 +55,31 @@ export function toolInputs(name: McpToolName): string[] {
   const props = Object.entries(schema.properties ?? {});
   if (!props.length) return ['- No inputs.'];
   return props.map(([key, p]) => `- \`${key}\` (${schema.required?.includes(key) ? 'required' : 'optional'}): ${kind(p)}${p.description ? `. ${p.description}` : ''}`);
+}
+
+const num = (n: number) => n.toLocaleString('en-US');
+/** One paid route parameter's type and range, from the same schema the 402 answer lists. */
+function paramKind(p: ParamSchema): string {
+  if (p.enum) return `one of ${p.enum.map((v) => `"${v}"`).join(', ')}`;
+  const lo = p.minimum != null ? `${num(p.minimum)} to ` : p.exclusiveMinimum != null ? `more than ${num(p.exclusiveMinimum)}, ` : '';
+  const hi = p.maximum != null ? (p.exclusiveMinimum != null ? `up to ${num(p.maximum)}` : num(p.maximum)) : p.exclusiveMaximum != null ? `under ${num(p.exclusiveMaximum)}` : '';
+  return `${p.type}${lo || hi ? `, ${lo}${hi}`.replace(/, $/, '') : ''}`;
+}
+
+/** Each paid route: GET, its query parameters and one example URL (agents' feedback, 2026-12-02). */
+export function paidRouteInputs(route: X402Route): string[] {
+  const d = X402_DISCOVERY[route];
+  const params = Object.entries(d.properties as Record<string, ParamSchema>);
+  return [
+    `#### GET ${x402Path(route)}`,
+    '',
+    ...(params.length
+      ? params.map(([key, p]) => `- \`${key}\` (${(d.required as readonly string[]).includes(key) ? 'required' : 'optional'}): ${paramKind(p)}${p.description ? `. ${p.description}` : ''}`)
+      : ['- No parameters.']),
+    '',
+    `Example: \`GET ${exampleUrl(route)}\``,
+    '',
+  ];
 }
 
 /** Pages that exist in app/ (a test checks each one has a page file). */
@@ -228,8 +254,21 @@ export function buildAgentsMd(): string {
     '| --- | --- | --- |',
     ...PAID.map((r) => `| ${r.route} | ${r.price} | ${r.does} |`),
     '',
-    '- An unpaid call returns 402 with the payment terms in the payment-required header (base64). A deploy without x402 configured returns 503.',
+    '#### How to call one',
     '',
+    '- Every paid route is a GET with its inputs as query parameters (listed below). There is no request body.',
+    '- Call it without payment first. The answer is HTTP 402 with a PAYMENT-REQUIRED header: base64 of a JSON object (x402 version 2) whose accepts list holds the price in USDC base units (6 decimals: 20000 = $0.02), the asset (USDC on Base), payTo and network eip155:8453. Its extensions.bazaar block repeats this route\'s parameters and an example answer.',
+    '- Sign the payment with an x402 client (exact scheme, an EIP-3009 USDC authorization from the paying wallet) and send the same GET again with the PAYMENT-SIGNATURE header: base64 of the signed payment payload. A successful answer carries a PAYMENT-RESPONSE header with the settlement.',
+    '- You pay only for a successful answer: a 400 (bad or unknown parameter), 429 or 502 is not settled. Unknown parameters are refused rather than ignored.',
+    '- A deploy without x402 configured returns 503.',
+    '',
+    '#### What the answers mean',
+    '',
+    '- plan and basket return estCostUsd: what the buys should cost to trade (each buy\'s amount times its price impact, pool fee and any Afterbook fee), an estimate. The person\'s wallet shows the real fill before they sign.',
+    '- quote is a buy quote only (USDC in, shares out). For a sell, call execute-link with direction=sell: it answers sharesIn and usdcOut for about usdcIn dollars of the stock, and a link to the stock\'s page (with no amount filled in).',
+    `- history labels each sample with session: open, pre-market, after-hours, closed-overnight, closed-weekend or closed-holiday. While the US market is shut, the gap is measured against the last after-hours, pre-market or closing price, so gaps of several hundred bp are the token moving before the stock can, not bad data. Samples whose real-stock price was stale are never recorded. A wide gap while the market is open usually means a thin pool that has not traded (its depthUsd on the tape is small), so its price is stale; the trade plan waits on any gap over ${PLAN_LIMITS.maxAbsGapBp} bp.`,
+    '',
+    ...(Object.keys(X402_DISCOVERY) as X402Route[]).flatMap(paidRouteInputs),
     '## Network reference',
     '',
     '- Base mainnet only. Chain ID 8453.',

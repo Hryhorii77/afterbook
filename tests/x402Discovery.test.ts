@@ -8,15 +8,17 @@ import type { LiquidityDistribution } from '../lib/market/depth';
 import type { BasketLeg } from '../lib/build/customBasket';
 import type { PublicTape } from '../lib/market/publicTape';
 import type { Plan } from '../lib/agent/plan';
+import type { Brief } from '../lib/agent/brief';
+import type { SessionState } from '../lib/market/marketClock';
 import type { LotEstimate } from '../lib/market/quote';
 
 // Compile-time: each example is a partial of the route's real answer, so a renamed or reshaped field fails the
 // typecheck (npm run typecheck covers tests/). Routes without an exported answer type are checked below at runtime.
 type DeepPartial<T> = T extends (infer U)[] ? DeepPartial<U>[] : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
-X402_DISCOVERY.history.output satisfies DeepPartial<{ symbol: string; since: number; basisHistory: HistorySample[]; tickDistribution: LiquidityDistribution }>;
-X402_DISCOVERY.basket.output satisfies DeepPartial<{ brief: { basket: BasketLeg[] }; explanation: string; buyUrl: string }>;
+X402_DISCOVERY.history.output satisfies DeepPartial<{ symbol: string; since: number; basisHistory: (HistorySample & { session: SessionState })[]; tickDistribution: LiquidityDistribution }>;
+X402_DISCOVERY.basket.output satisfies DeepPartial<{ brief: Brief & { basket: BasketLeg[] }; estCostUsd: number; explanation: string; buyUrl: string }>;
 X402_DISCOVERY.tape.output satisfies DeepPartial<PublicTape>;
-X402_DISCOVERY.plan.output satisfies DeepPartial<{ plan: Plan; explanation: string; planUrl: string }>;
+X402_DISCOVERY.plan.output satisfies DeepPartial<{ plan: Plan; estCostUsd: number; explanation: string; planUrl: string }>;
 X402_DISCOVERY.quote.output satisfies DeepPartial<LotEstimate & { symbol: string; curve: unknown[] }>;
 
 // Bazaar listings for the nine paid routes (2026-11-25): each must pass the x402 library's own check, carry the
@@ -50,7 +52,7 @@ describe('x402 Bazaar listings', () => {
 
   it('the examples use the real field names (runtime check of the shapes fixed in review)', () => {
     const h = X402_DISCOVERY.history.output;
-    expect(Object.keys(h.basisHistory[0]).sort()).toEqual(['basisBp', 'ts']);
+    expect(Object.keys(h.basisHistory[0]).sort()).toEqual(['basisBp', 'session', 'ts']);
     expect(Object.keys(h.tickDistribution).sort()).toEqual(['buckets', 'currentPriceUsd', 'currentTick']);
     expect(Object.keys(X402_DISCOVERY.basket.output.brief.basket[0]).sort()).toEqual(['symbol', 'weightPct']);
   });

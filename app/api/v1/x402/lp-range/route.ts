@@ -7,6 +7,7 @@ import { getNextEarnings } from '@/lib/stocks/earningsCalendar';
 import { computeDivergenceLossAtBoundary } from '@/lib/lp/lpRange';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { unknownParam } from '@/lib/server/x402Routes';
 
 export const revalidate = 0;
 
@@ -23,6 +24,8 @@ const EARNINGS_VOL_WIDENING_FACTOR = 1.5;
 
 async function handler(request: NextRequest) {
   const { searchParams } = new URL(request.url);
+  const bad = unknownParam('lp-range', searchParams);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   const symbol = searchParams.get('symbol') ?? '';
 
   const stock = getStock(symbol);

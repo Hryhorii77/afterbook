@@ -5,16 +5,8 @@
 // Unknown parameters are refused, so a typo ("budget=") is a 400 (not charged) instead of a silent default.
 import { parsePlanInput, type PlanInput } from './plan';
 import { parseBriefInput, type BriefInput } from './brief';
-
-const PLAN_PARAMS = ['symbols', 'budgetUsd', 'maxPremiumBp', 'maxCostBp', 'earningsDays'] as const;
-const BASKET_PARAMS = ['theme', 'exclude', 'minStocks', 'budgetUsd', 'cashPct', 'maxPremiumBp', 'maxCostBp', 'earningsDays'] as const;
-
-function unknownParam(params: URLSearchParams, allowed: readonly string[]): string | null {
-  for (const k of params.keys()) {
-    if (!allowed.includes(k)) return `unknown parameter: ${k.slice(0, 30)} (allowed: ${allowed.join(', ')})`;
-  }
-  return null;
-}
+import { SECTORS } from '../stocks/sectors';
+import { BASKET_THEMES, unknownParam } from '../server/x402Routes';
 
 /** "a,b" → ["a", "b"]; missing or empty → []. */
 const list = (v: string | null) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -22,7 +14,7 @@ const list = (v: string | null) => (v ?? '').split(',').map((s) => s.trim()).fil
 const opt = (params: URLSearchParams, k: string) => params.get(k) ?? undefined;
 
 export function planFromQuery(params: URLSearchParams, known: (symbol: string) => boolean): PlanInput | string {
-  const bad = unknownParam(params, PLAN_PARAMS);
+  const bad = unknownParam('plan', params);
   if (bad) return bad;
   return parsePlanInput(
     {
@@ -37,8 +29,13 @@ export function planFromQuery(params: URLSearchParams, known: (symbol: string) =
 }
 
 export function basketFromQuery(params: URLSearchParams): BriefInput | string {
-  const bad = unknownParam(params, BASKET_PARAMS);
+  const bad = unknownParam('basket', params);
   if (bad) return bad;
+  // The page's own words ("pick a theme from the list") assume a list on screen; an agent gets the list itself.
+  const theme = params.get('theme');
+  if (theme != null && !(BASKET_THEMES as readonly string[]).includes(theme)) return `unknown theme: ${theme.slice(0, 40)} (themes: ${BASKET_THEMES.join(', ')})`;
+  const badSector = list(params.get('exclude')).find((s) => !(SECTORS as readonly string[]).includes(s));
+  if (badSector) return `unknown sector to exclude: ${badSector.slice(0, 40)} (sectors: ${SECTORS.join(', ')})`;
   return parseBriefInput({
     theme: opt(params, 'theme'),
     exclude: list(params.get('exclude')),
