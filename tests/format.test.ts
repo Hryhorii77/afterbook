@@ -19,8 +19,15 @@ describe('gap sentence', () => {
   it('names the venue first, so "on Base" never reads as where the cash price is', () => {
     expect(todayShareText('SNDKc', 15.9, 'price')).toBe('On Base, SNDKc is trading 0.16% (15.9 bp) above the cash price.');
   });
-  it('keeps small gaps in bp only', () => {
-    expect(gapSizeText(-3.2)).toBe('3.2 bp');
+  it('gives every gap of 1 bp or more as percent and bp, the same form as the limits (owner, 2026-12-02)', () => {
+    expect(gapSizeText(-3.2)).toBe('0.03% (3.2 bp)');
+    expect(gapSizeText(3.8)).toBe('0.04% (3.8 bp)');
+    expect(gapSizeText(-7)).toBe('0.07% (7.0 bp)');
+    expect(gapSizeText(1)).toBe('0.01% (1.0 bp)');
+    expect(gapSizeText(285.4)).toBe('2.9% (285.4 bp)');
+  });
+  it('keeps gaps under 1 bp in bp only (0.00% looks like a mistake)', () => {
+    expect(gapSizeText(-0.4)).toBe('0.4 bp');
   });
   it('calls a gap that shows as 0.0 bp level, with no sign and no colour', () => {
     expect(todayShareText('GOOGLc', 0.02, 'price')).toBe('On Base, GOOGLc is trading level with the cash price.');
