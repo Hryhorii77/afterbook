@@ -117,6 +117,23 @@ describe('buildBrief', () => {
     expect(b.picks?.every((p) => p.depthAsOfMs === NOW - 60_000)).toBe(true);
   });
 
+  it('a three-stock basket: each leg says what the buy spends on it, the same as its pick (agents’ feedback, 2026-12-02)', () => {
+    // $200 over 3: sized $66.67 each, then whole-percent weights 34/33/33 lower the total to $194 (no stock past its
+    // sized amount). The legs used to keep the $66 sizing while the picks said $65.96, $64.02, $64.02.
+    const b = run(input({ minStocks: 3, budgetUsd: 200 }), steadyOf({ NVDAc: 1_400_000, MUc: 500_000, AMDc: 400_000 }, 0));
+    expect(b.picks?.map((p) => p.weightPct)).toEqual([34, 33, 33]);
+    expect(b.picks?.map((p) => p.usd)).toEqual([65.96, 64.02, 64.02]);
+    for (const p of b.picks!) {
+      const leg = b.legs.find((l) => l.symbol === p.symbol)!;
+      expect(leg.usd).toBe(p.usd);
+      expect(leg.costBp).toBe(p.costBp);
+      expect(leg.shares).toBeCloseTo(p.usd / 100, 6); // the linear model: $100 a share
+      expect(leg.reasons.at(-1)).toMatch(/^Buys \$6\d\.\d\d: the basket splits by whole-percent weights, so this is a little under the \$66\.\d\d it was sized and checked at\.$/);
+    }
+    expect(b.investedUsd).toBe(194);
+    expect(b.cashUsd).toBe(6);
+  });
+
   it('keeps the cash asked for, and never spends over the budget', () => {
     const b = run(input({ cashPct: 20, budgetUsd: 999 }), steadyOf({}, 1_000_000));
     expect(b.investedUsd).toBeLessThanOrEqual(999 * 0.8);

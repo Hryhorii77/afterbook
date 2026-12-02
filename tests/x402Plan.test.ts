@@ -24,6 +24,9 @@ vi.mock('../lib/server/redis', () => ({
 vi.mock('next/cache', () => ({ unstable_cache: (fn: () => unknown) => fn }));
 vi.mock('../lib/share/siteUrl', () => ({ siteUrl: 'https://afterbook.app' }));
 vi.mock('@x402/next', () => ({ withX402: (h: unknown) => h }));
+// The free precheck before the paywall is tested on its own (tests/x402Precheck.test.ts); here the handler's own
+// checks and limit are under test, so it lets every call through.
+vi.mock('../lib/server/x402Precheck', () => ({ withPrecheck: (_route: string, paid: unknown) => paid }));
 vi.mock('../lib/server/x402', () => ({
   x402Configured: true,
   getX402Server: () => ({}),

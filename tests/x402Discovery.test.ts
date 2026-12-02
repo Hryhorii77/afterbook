@@ -15,7 +15,7 @@ import type { LotEstimate } from '../lib/market/quote';
 // Compile-time: each example is a partial of the route's real answer, so a renamed or reshaped field fails the
 // typecheck (npm run typecheck covers tests/). Routes without an exported answer type are checked below at runtime.
 type DeepPartial<T> = T extends (infer U)[] ? DeepPartial<U>[] : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
-X402_DISCOVERY.history.output satisfies DeepPartial<{ symbol: string; since: number; basisHistory: (HistorySample & { session: SessionState })[]; tickDistribution: LiquidityDistribution }>;
+X402_DISCOVERY.history.output satisfies DeepPartial<{ symbol: string; since: number; basisHistory: (HistorySample & { session: SessionState; thinPool: boolean | null })[]; tickDistribution: LiquidityDistribution }>;
 X402_DISCOVERY.basket.output satisfies DeepPartial<{ brief: Brief & { basket: BasketLeg[] }; estCostUsd: number; explanation: string; buyUrl: string }>;
 X402_DISCOVERY.tape.output satisfies DeepPartial<PublicTape>;
 X402_DISCOVERY.plan.output satisfies DeepPartial<{ plan: Plan; estCostUsd: number; explanation: string; planUrl: string }>;
@@ -52,7 +52,7 @@ describe('x402 Bazaar listings', () => {
 
   it('the examples use the real field names (runtime check of the shapes fixed in review)', () => {
     const h = X402_DISCOVERY.history.output;
-    expect(Object.keys(h.basisHistory[0]).sort()).toEqual(['basisBp', 'session', 'ts']);
+    expect(Object.keys(h.basisHistory[0]).sort()).toEqual(['basisBp', 'depthUsd', 'session', 'thinPool', 'ts']);
     expect(Object.keys(h.tickDistribution).sort()).toEqual(['buckets', 'currentPriceUsd', 'currentTick']);
     expect(Object.keys(X402_DISCOVERY.basket.output.brief.basket[0]).sort()).toEqual(['symbol', 'weightPct']);
   });

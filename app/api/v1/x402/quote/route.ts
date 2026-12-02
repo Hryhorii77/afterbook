@@ -4,6 +4,7 @@ import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { withPrecheck } from '@/lib/server/x402Precheck';
 import { unknownParam } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
@@ -49,7 +50,7 @@ async function handler(request: NextRequest) {
 // tool already share (and the same 20s pool-state cache) — a third,
 // machine-payable caller of an already-shared, already-cached path.
 export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured
-  ? withX402<unknown>(
+  ? withPrecheck('quote', withX402<unknown>(
       handler,
       x402Route('quote', {
         ...bazaarListing('quote'),
@@ -62,5 +63,5 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
         description: 'Sized USDC-to-share quote (execution price, impact, impact curve) for one of Afterbook\'s tracked stock pools.',
       }),
       getX402Server(),
-    )
+    ))
   : async () => NextResponse.json({ error: 'x402 tier not configured' }, { status: 503 });

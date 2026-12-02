@@ -14,6 +14,7 @@ export interface ParamSchema {
   maximum?: number;
   exclusiveMinimum?: number;
   exclusiveMaximum?: number;
+  pattern?: string;
 }
 
 export interface RouteDiscovery {
@@ -26,7 +27,7 @@ export interface RouteDiscovery {
 }
 
 const SYMBOL: ParamSchema = { type: 'string', description: 'A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)' };
-const WALLET: ParamSchema = { type: 'string', description: 'A wallet address (0x followed by 40 hex characters)' };
+const WALLET: ParamSchema = { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$', description: 'A wallet address (0x followed by 40 hex characters)' };
 
 /** The stocks' fixed themes, as the basket takes them ("Any" = no theme). */
 export const BASKET_THEMES = ['Any', ...THEMES] as const;
@@ -89,7 +90,7 @@ export const X402_DISCOVERY = {
     output: {
       symbol: 'NVDAc',
       since: 1761400000000,
-      basisHistory: [{ ts: 1764000000000, basisBp: 4.4, session: 'open' as const }],
+      basisHistory: [{ ts: 1764000000000, basisBp: 4.4, depthUsd: 1790160, session: 'open' as const, thinPool: false }],
       tickDistribution: { currentTick: 50210, currentPriceUsd: 153.4, buckets: [] },
     },
   },
@@ -121,7 +122,7 @@ export const X402_DISCOVERY = {
     input: {},
     properties: {},
     required: [],
-    output: { session: { state: 'open', label: 'Cash market open', nyTime: '14:25' }, asOf: 1764012300000, rows: [{ symbol: 'NVDAc', cashUsd: 153.4, midUsd: 153.37, basisBp: -2.2, depthUsd: 1790160 }] },
+    output: { session: { state: 'open', label: 'Cash market open', nyTime: '14:25' }, asOf: 1764012300000, rows: [{ symbol: 'NVDAc', cashUsd: 153.4, midUsd: 153.37, basisBp: -2.2, depthUsd: 1790160, thinPool: false }] },
   },
   quote: {
     tags: ['market-data', 'quote'],

@@ -5,6 +5,7 @@ import { getStockLiquidationRisk } from '@/lib/lending/liquidationRisk';
 import { positionRisk } from '@/lib/lending/liquidationMath';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { withPrecheck } from '@/lib/server/x402Precheck';
 import { unknownParam } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
@@ -90,7 +91,7 @@ async function handler(request: NextRequest) {
 // lending oracle, and (optionally) where would a given position be
 // liquidated and could that sale be absorbed.
 export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured
-  ? withX402<unknown>(
+  ? withPrecheck('liquidation-capacity', withX402<unknown>(
       handler,
       x402Route('liquidation-capacity', {
         ...bazaarListing('liquidation-capacity'),
@@ -104,5 +105,5 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
           "Liquidation capacity for a Base tokenized stock: Morpho and Aave V4 USDC markets using it as collateral, the Aero-vs-oracle gap, the largest liquidation Aero can absorb at a profit, a sell-side impact curve, and optional per-position liquidation price and risk.",
       }),
       getX402Server(),
-    )
+    ))
   : async () => NextResponse.json({ error: 'x402 tier not configured' }, { status: 503 });

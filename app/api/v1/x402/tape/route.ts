@@ -4,6 +4,7 @@ import { getTape } from '@/lib/market/tape';
 import { toPublicTape } from '@/lib/market/publicTape';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { withPrecheck } from '@/lib/server/x402Precheck';
 import { unknownParam } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
@@ -24,7 +25,7 @@ async function handler(request: NextRequest) {
 // use — this is a third, machine-payable way to reach it. No API key, no
 // rate limiter: payment itself is the throttle.
 export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured
-  ? withX402<unknown>(
+  ? withPrecheck('tape', withX402<unknown>(
       handler,
       x402Route('tape', {
         ...bazaarListing('tape'),
@@ -38,5 +39,5 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
           "Live cash-vs-onchain (Aero) basis, mid price, and pool depth for Afterbook's tracked tokenized-stock pools on Base.",
       }),
       getX402Server(),
-    )
+    ))
   : async () => NextResponse.json({ error: 'x402 tier not configured' }, { status: 503 });

@@ -6,7 +6,9 @@ import { getCachedPoolState } from '@/lib/market/quote';
 import { getCachedLiquidityDistribution } from '@/lib/market/depth';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { withPrecheck } from '@/lib/server/x402Precheck';
 import { sessionStateAt } from '@/lib/market/marketClock';
+import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { unknownParam } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
@@ -45,7 +47,13 @@ async function handler(request: NextRequest) {
       // Each sample says what the US market was doing then (2026-12-02, agents' feedback): gaps of several hundred bp
       // while it is shut are the token moving before the stock can, measured against the last after-hours,
       // pre-market or closing price; not bad data. Samples whose real-stock price was stale are never recorded.
-      basisHistory: samples.map((s) => ({ ...s, session: sessionStateAt(new Date(s.ts)) })),
+      // thinPool (2026-12-02): the pool held under $250k when the sample was taken, so its price may be stale; null for
+      // samples from before depth was recorded.
+      basisHistory: samples.map((s) => ({
+        ...s,
+        session: sessionStateAt(new Date(s.ts)),
+        thinPool: s.depthUsd == null ? null : s.depthUsd < TAPE_MAIN_DEPTH_USD,
+      })),
       tickDistribution: distribution,
     });
   } catch (err) {
@@ -61,7 +69,7 @@ async function handler(request: NextRequest) {
 // backtest wants both the historical mispricing signal and how thick the
 // book was to trade against it.
 export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured
-  ? withX402<unknown>(
+  ? withPrecheck('history', withX402<unknown>(
       handler,
       x402Route('history', {
         ...bazaarListing('history'),
@@ -74,5 +82,5 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
         description: '30-day basis-history samples plus the current on-chain tick liquidity distribution for one of Afterbook\'s tracked stock pools.',
       }),
       getX402Server(),
-    )
+    ))
   : async () => NextResponse.json({ error: 'x402 tier not configured' }, { status: 503 });
