@@ -38,7 +38,7 @@ import {
 } from '@/lib/agent/rules';
 import { getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
-import { bpPct, formatNextOpen, usd } from '@/lib/format';
+import { costFigure, formatNextOpen, gapFigure, usd } from '@/lib/format';
 import { cleanAmountInput, cleanPercentInput } from '@/lib/agent/formFields';
 import { REBALANCE_LIMITS, isTargets, type Target } from '@/lib/agent/rebalance';
 import type { RebalancePlan } from '@/lib/agent/rebalancePlan';
@@ -682,7 +682,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                 <dl className="plan-figures">
                   <div>
                     <dt>Gap vs cash {check.leg.gapAgainst}</dt>
-                    <dd>{bpPct(check.leg.gapBp)}</dd>
+                    <dd>{gapFigure(check.leg.gapBp)}</dd>
                   </div>
                   <div>
                     <dt>Onchain price</dt>
@@ -696,7 +696,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                       </div>
                       <div>
                         <dt>Cost to trade</dt>
-                        <dd>{(check.leg.costBp ?? 0).toFixed(1)} bp</dd>
+                        <dd>{costFigure(check.leg.costBp ?? 0)}</dd>
                       </div>
                     </>
                   )}

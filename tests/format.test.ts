@@ -1,6 +1,6 @@
 // The headline gap figure and sentence every page and card leads with.
 import { describe, expect, it } from 'vitest';
-import { bp, bpClass, bpPct, gapSizeText } from '../lib/format';
+import { bp, bpClass, bpPct, gapSizeText, gapFigure, costFigure } from '../lib/format';
 import { todayShareText } from '../lib/share/shareText';
 
 describe('bpPct', () => {
@@ -25,6 +25,16 @@ describe('gap sentence', () => {
     expect(gapSizeText(-7)).toBe('0.07% (7.0 bp)');
     expect(gapSizeText(1)).toBe('0.01% (1.0 bp)');
     expect(gapSizeText(285.4)).toBe('2.9% (285.4 bp)');
+  });
+  it('card figures carry both units, like the sentences under them (owner, 2026-12-02)', () => {
+    expect(gapFigure(3.8)).toBe('+0.04% (3.8 bp)');
+    expect(gapFigure(-7)).toBe('-0.07% (7.0 bp)');
+    expect(gapFigure(0.4)).toBe('+0.4 bp');
+    expect(gapFigure(0.02)).toBe('0.0 bp');
+    expect(gapFigure(null)).toBe('—');
+    expect(costFigure(1.6)).toBe('0.016% (1.6 bp)');
+    expect(costFigure(5.3)).toBe('0.053% (5.3 bp)');
+    expect(costFigure(null)).toBe('—');
   });
   it('keeps gaps under 1 bp in bp only (0.00% looks like a mistake)', () => {
     expect(gapSizeText(-0.4)).toBe('0.4 bp');

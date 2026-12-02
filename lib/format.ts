@@ -8,6 +8,11 @@ export const bpPct = (n: number | null) => {
   const pct = Math.abs(n / 100).toFixed(2);
   return pct === '0.00' ? '0.00%' : `${n >= 0 ? '+' : '-'}${pct}%`; // never "-0.00%"
 };
+/** A gap as a card's big figure, in the same form as the sentences under it (owner, 2026-12-02): "+0.04% (3.8 bp)",
+ *  "-0.07% (7.0 bp)", "+0.4 bp" under 1 bp, "0.0 bp" when level. */
+export const gapFigure = (n: number | null) => (n == null ? '—' : isFlatBp(n) ? '0.0 bp' : `${n >= 0 ? '+' : '-'}${gapSizeText(n)}`);
+/** A cost to trade as a figure: the percent the sentences use (three decimals) and the bp, "0.016% (1.6 bp)". */
+export const costFigure = (n: number | null) => (n == null ? '—' : `${Number((n / 100).toFixed(3))}% (${n.toFixed(1)} bp)`);
 export const bp = (n: number | null) => (n == null ? '—' : isFlatBp(n) ? '0.0 bp' : `${n >= 0 ? '+' : ''}${n.toFixed(1)} bp`);
 
 /** A gap that shows as 0.0 bp has no side: calling it "above", "+0.0 bp" or colouring it green
