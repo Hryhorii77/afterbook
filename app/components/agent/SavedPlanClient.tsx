@@ -18,6 +18,7 @@ import { BasketBuyPanel } from '../baskets/BasketBuyPanel';
 import { PlanLegCard } from './PlanLegCard';
 import { PlanLinkShare } from './PlanLinkShare';
 import { PlanReceipts } from './PlanReceipts';
+import { LocalTime } from '../ui/LocalTime';
 import type { ReceiptView } from '@/lib/agent/planReceipt';
 
 type Recheck = { legs: PlanLeg[]; checkedAt: number; buys: RecheckedBuy[]; basket: ReturnType<typeof basketRecheck> | null };
@@ -25,7 +26,6 @@ type Props =
   | { state: 'missing' | 'error' }
   | { state: 'ok'; saved: SavedPlan; recheck: Recheck | null; geo: GeoInfo; receipts?: ReceiptView[] };
 
-const when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const ticker = (sym: string) => getStock(sym)?.cashTicker ?? sym;
 
 export function SavedPlanClient(props: Props) {
@@ -104,11 +104,11 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
       <section className="panel plan-result">
         <h2>Checked now</h2>
         <p className="plan-meta">
-          <span suppressHydrationWarning>Made {when(saved.at)}</span>
+          <span>Made <LocalTime ms={saved.at} /></span>
           {recheck && (
             <>
               {' · '}
-              <span suppressHydrationWarning>checked again {when(recheck.checkedAt)}</span>
+              <span>checked again <LocalTime ms={recheck.checkedAt} /></span>
             </>
           )}
         </p>
@@ -243,7 +243,7 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
       <section className="panel">
         <details>
           <summary>
-            {byBot ? 'What the bot showed you' : 'What the agent was shown'}, <span suppressHydrationWarning>{when(saved.at)}</span>
+            {byBot ? 'What the bot showed you' : 'What the agent was shown'}, <LocalTime ms={saved.at} />
           </summary>
           <p className="plan-explanation">{saved.explanation}</p>
           <p className="plan-hint">

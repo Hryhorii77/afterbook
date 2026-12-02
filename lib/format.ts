@@ -63,11 +63,12 @@ export function pctOfBp(bpValue: number): string {
   return `${pct.toFixed(pct >= 1 ? 1 : 2)}%`;
 }
 
-/** How big a gap is, in words: "2.9% (285.4 bp)". Under 5 bp the percent would read 0.04% or
- *  less ("0.00% (0.3 bp)" looks like a mistake), so tiny gaps are just "0.3 bp". */
+/** How big a gap is, in words: "2.9% (285.4 bp)", "0.04% (3.8 bp)": always the percent and the bp, like the limits
+ *  next to it (owner, 2026-12-02: "3.8 bp" beside "0.07% (7.0 bp)" on one page read as two units). Under 1 bp the
+ *  percent would read 0.00%, which looks like a mistake, so those are just "0.3 bp". */
 export function gapSizeText(bpValue: number): string {
   const abs = Math.abs(bpValue);
-  return abs >= 5 ? `${pctOfBp(bpValue)} (${abs.toFixed(1)} bp)` : `${abs.toFixed(1)} bp`;
+  return abs >= 1 ? `${pctOfBp(bpValue)} (${abs.toFixed(1)} bp)` : `${abs.toFixed(1)} bp`;
 }
 
 /** The gap and its side, ready to sit before the reference: "2.9% (285.4 bp) above", "0.3 bp below",
