@@ -14,9 +14,11 @@
 .plan-legs { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
 .plan-leg { border: 1px solid var(--panel-border); border-radius: 16px; padding: 14px 16px; background: var(--panel); }
 .plan-leg-buy { border-color: var(--accent); }
-.plan-leg-head { display: flex; align-items: center; gap: 12px; }
-.plan-leg-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.plan-leg-name span { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The verdict drops to its own line when the name wouldn't fit beside it (phones: "NVIDIA Corporation" was cut to "N…"
+   at 320px, 2026-12-03), the way rule cards already did; the company name wraps instead of being cut. */
+.plan-leg-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.plan-leg-name { display: flex; flex-direction: column; min-width: 0; flex: 1 1 180px; }
+.plan-leg-name span { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .plan-verdict { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; color: var(--info); border: 1px solid var(--panel-border); white-space: nowrap; }
 .plan-leg-buy .plan-verdict { color: var(--accent); border-color: var(--accent); }
 .plan-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px 16px; margin: 12px 0 0; }
@@ -40,10 +42,8 @@
 .rules-due .plan-leg .basket-row { margin-top: 12px; }
 .rules-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
 .rules-item { border: 1px solid var(--panel-border); border-radius: 16px; padding: 14px 16px; background: var(--panel); }
-.rules-item .plan-leg-head { flex-wrap: wrap; }
 .rules-item .plan-hint { margin: 10px 0 0; }
 .rules-item .basket-row { margin-top: 12px; }
-.rules-item .plan-leg-name span { white-space: normal; }
 .rules-due-pill { color: var(--accent); border-color: var(--accent); }
 /* Rebalance rules: the target editor and a due run's drift view */
 .rules-targets { display: grid; gap: 4px; margin: 8px 0 0; }
@@ -54,9 +54,6 @@
 /* Phones (320–390px): cards never wider than the screen, and a rule's name keeps its width. */
 .plan-legs, .rules-list { grid-template-columns: minmax(0, 1fr); }
 .plan-leg, .rules-item { min-width: 0; }
-.rules-due .plan-leg-head { flex-wrap: wrap; }
-.rules-item .plan-leg-name, .rules-due .plan-leg-name { flex: 1 1 180px; }
-.rules-due .plan-leg-name span { white-space: normal; }
 
 /* "Describe a basket" on /plan (BriefClient.tsx). */
 .plan-mode { margin: 0 0 16px; max-width: 420px; }
