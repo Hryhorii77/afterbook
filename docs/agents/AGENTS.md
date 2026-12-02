@@ -141,10 +141,11 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 | GET /api/v1/tape | 1 a second per key | HTTP 429 with Retry-After. |
 | POST /api/v1/keys | 5 a day per IP | HTTP 429, no Retry-After: try the next day. |
 | x402 plan, basket, loan-health | 10 a minute per IP | HTTP 429 with Retry-After, checked before the payment settles, so a 429 is not charged. |
-| Other x402 routes | None: payment is the limit | - |
+| x402 history, lp-range, liquidation-capacity | 10 a minute per IP | HTTP 429 with Retry-After, not charged. |
+| x402 tape, quote, execute-link | 60 a minute per IP | HTTP 429 with Retry-After, not charged. |
 | The site's own read routes | 60 a minute per IP for most, 10 a minute for /api/lots and /api/loans, 20 a minute for /api/basename | HTTP 429 with Retry-After. |
 
-- Limits counted in memory (the MCP loan tools, the x402 plan, basket and loan-health routes, the site's read routes) are per server instance, so they are a brake, not an exact count. Wait for Retry-After before trying again.
+- Limits counted in memory (the MCP loan tools, the x402 routes, the site's read routes) are per server instance, so they are a brake, not an exact count. Wait for Retry-After before trying again.
 
 ### Free HTTP reads
 
