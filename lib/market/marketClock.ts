@@ -47,18 +47,22 @@ interface NyClock {
   minutesSinceMidnight: number;
 }
 
+// One formatter for every call: building an Intl.DateTimeFormat is the slow part (labelling 30 days of 5-minute
+// samples took over a second with a new one each time, 2026-12-02).
+const NY_PARTS = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+  weekday: 'short',
+});
+
 function nyNow(now: Date): NyClock {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-    weekday: 'short',
-  }).formatToParts(now);
+  const parts = NY_PARTS.formatToParts(now);
 
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
   const year = get('year');
@@ -128,6 +132,20 @@ export function getSessionInfo(now: Date = new Date()): SessionInfo {
     return { state: 'after-hours', label: 'After-hours', nyTime, dateKey: clock.dateKey, nextOpenIso };
   }
   return { state: 'closed-overnight', label: 'Overnight — cash market closed', nyTime, dateKey: clock.dateKey, nextOpenIso };
+}
+
+/** Only the session's state at a moment (no label, no next open): cheap enough to label every sample of a history. */
+export function sessionStateAt(now: Date): SessionState {
+  const clock = nyNow(now);
+  if (clock.weekday === 0 || clock.weekday === 6) return 'closed-weekend';
+  if (HOLIDAYS_2026.has(clock.dateKey)) return 'closed-holiday';
+  const openEnd = EARLY_CLOSE_2026.has(clock.dateKey) ? EARLY_CLOSE_END : OPEN_END;
+  const m = clock.minutesSinceMidnight;
+  if (m < PRE_MARKET_START) return 'closed-overnight';
+  if (m < OPEN_START) return 'pre-market';
+  if (m < openEnd) return 'open';
+  if (m < openEnd + AFTER_HOURS_SPAN) return 'after-hours';
+  return 'closed-overnight';
 }
 
 export function isCashMarketLive(state: SessionState): boolean {

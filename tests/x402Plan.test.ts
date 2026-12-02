@@ -86,7 +86,9 @@ describe('x402 query parsing', () => {
   it('reads a basket from the query; a theme with & must be encoded', () => {
     const b = basketFromQuery(new URLSearchParams('theme=Memory+%26+storage&exclude=Energy,Utilities&budgetUsd=900&minStocks=2'));
     expect(b).toMatchObject({ theme: 'Memory & storage', exclude: ['Energy', 'Utilities'], budgetUsd: 900, minStocks: 2, note: '' });
-    expect(basketFromQuery(new URLSearchParams('theme=Crypto&budgetUsd=900'))).toBe('pick a theme from the list');
+    expect(basketFromQuery(new URLSearchParams('theme=Crypto&budgetUsd=900'))).toMatch(/^unknown theme: Crypto \(themes: Any, AI chips, .*Space\)$/);
+    expect(basketFromQuery(new URLSearchParams('theme=AI&budgetUsd=900'))).toMatch(/^unknown theme: AI \(themes: /);
+    expect(basketFromQuery(new URLSearchParams('exclude=Tech&budgetUsd=900'))).toMatch(/^unknown sector to exclude: Tech \(sectors: Information Technology, /);
   });
   it('links a basket to /build with exact weights unless all are equal', () => {
     expect(buildPath([{ symbol: 'NVDAc', weightPct: 50 }, { symbol: 'AMDc', weightPct: 50 }])).toBe('/build/NVDAc_AMDc');

@@ -4,10 +4,13 @@ import { getTape } from '@/lib/market/tape';
 import { toPublicTape } from '@/lib/market/publicTape';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { unknownParam } from '@/lib/server/x402Routes';
 
 export const revalidate = 0;
 
-async function handler(_request: NextRequest) {
+async function handler(request: NextRequest) {
+  const bad = unknownParam('tape', request.nextUrl.searchParams);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   const tape = await getTape();
   return NextResponse.json(toPublicTape(tape));
 }

@@ -5,11 +5,14 @@ import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { unknownParam } from '@/lib/server/x402Routes';
 
 export const revalidate = 0;
 
 async function handler(request: NextRequest) {
   const { searchParams } = new URL(request.url);
+  const bad = unknownParam('execute-link', searchParams);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   const symbol = searchParams.get('symbol') ?? '';
   const usdcInRaw = searchParams.get('usdcIn') ?? '';
   const directionRaw = searchParams.get('direction') ?? 'buy';

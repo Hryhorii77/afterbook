@@ -1,0 +1,169 @@
+// What each paid x402 route takes and returns (2026-12-02, from agents' feedback: the call format was only in the 402
+// answer). Plain data, apart from x402Discovery.ts so /AGENTS.md's generator (scripts/generate-agents-md.mts, plain
+// Node) can print the same parameters, examples and limits the Bazaar listing sends: one list, so the two can't drift.
+// Every limit here is the route's own check; tests/x402Routes.test.ts holds each example to its schema and runs the plan's
+// and basket's through the routes' own parsers.
+import { SECTORS, THEMES } from '../stocks/sectors';
+import { BRIEF_DEFAULTS, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from '../agent/limits';
+
+export interface ParamSchema {
+  type: 'string' | 'number' | 'integer';
+  description?: string;
+  enum?: string[];
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+}
+
+export interface RouteDiscovery {
+  tags: string[];
+  /** The example call's query parameters (every route is a GET). */
+  input: Record<string, string | number>;
+  properties: Record<string, ParamSchema>;
+  required: string[];
+  output: unknown;
+}
+
+const SYMBOL: ParamSchema = { type: 'string', description: 'A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)' };
+const WALLET: ParamSchema = { type: 'string', description: 'A wallet address (0x followed by 40 hex characters)' };
+
+/** The stocks' fixed themes, as the basket takes them ("Any" = no theme). */
+export const BASKET_THEMES = ['Any', ...THEMES] as const;
+
+const LIMITS: Record<string, ParamSchema> = {
+  maxPremiumBp: { type: 'number', minimum: 0, maximum: PLAN_LIMITS.maxPremiumBp, description: `Most the token may trade above the real stock, in bp (default ${PLAN_DEFAULTS.maxPremiumBp})` },
+  maxCostBp: { type: 'number', minimum: 1, maximum: PLAN_LIMITS.maxCostBp, description: `Most a fill may cost, price impact plus pool fee, in bp (default ${PLAN_DEFAULTS.maxCostBp})` },
+  earningsDays: { type: 'integer', minimum: 0, maximum: PLAN_LIMITS.maxEarningsDays, description: `Wait if the company reports within this many days (default ${PLAN_DEFAULTS.earningsDays}; 0 ignores earnings)` },
+};
+
+/** Each paid route's parameters, example and answer, keyed by its path under /api/v1/x402/. */
+export const X402_DISCOVERY = {
+  plan: {
+    tags: ['trading', 'agents', 'plan'],
+    input: { symbols: 'NVDAc,AAPLc', budgetUsd: 100 },
+    properties: {
+      symbols: { type: 'string', description: `Comma-separated tracked stocks, up to ${PLAN_LIMITS.maxSymbols}; left out = the ${PLAN_LIMITS.anyCount} deepest pools` },
+      budgetUsd: { type: 'number', minimum: PLAN_LIMITS.minBudgetUsd, maximum: PLAN_LIMITS.maxBudgetUsd, description: 'USDC to plan for' },
+      ...LIMITS,
+    },
+    required: ['budgetUsd'],
+    output: {
+      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -2.2 }], budgetUsd: 100, plannedUsd: 50 },
+      estCostUsd: 0.02,
+      explanation: '…',
+      planUrl: 'https://afterbook.app/plan/AbCdEfGhIjKlMnOp',
+    },
+  },
+  basket: {
+    tags: ['trading', 'agents', 'basket'],
+    input: { theme: 'AI chips', budgetUsd: 200 },
+    properties: {
+      theme: { type: 'string', enum: [...BASKET_THEMES], description: 'One of Afterbook’s fixed themes (default Any)' },
+      exclude: { type: 'string', description: `Comma-separated GICS sectors to leave out, from: ${SECTORS.join(', ')}` },
+      minStocks: { type: 'integer', minimum: BRIEF_LIMITS.minStocks, maximum: BRIEF_LIMITS.maxStocks, description: `Spread over at least this many stocks (default ${BRIEF_DEFAULTS.minStocks})` },
+      budgetUsd: { type: 'number', minimum: PLAN_LIMITS.minBudgetUsd, maximum: BRIEF_LIMITS.maxBudgetUsd, description: 'USDC for the basket (one basket buy)' },
+      cashPct: { type: 'number', minimum: 0, maximum: BRIEF_LIMITS.maxCashPct, description: `Percent of the budget to keep as cash (default ${BRIEF_DEFAULTS.cashPct})` },
+      ...LIMITS,
+    },
+    required: ['budgetUsd'],
+    output: {
+      brief: { basket: [{ symbol: 'NVDAc', weightPct: 50 }, { symbol: 'MSFTc', weightPct: 50 }], investedUsd: 200, cashUsd: 0 },
+      estCostUsd: 0.08,
+      explanation: '…',
+      buyUrl: 'https://afterbook.app/plan/AbCdEfGhIjKlMnOp',
+    },
+  },
+  'loan-health': {
+    tags: ['lending', 'aave', 'morpho', 'risk'],
+    input: { wallet: '0xa4d5947Eb727A052bae69C593FfC84247EC9864E' },
+    properties: { wallet: WALLET, threshold: { type: 'number', minimum: 1.01, maximum: 3, description: 'Health to flag loans under (default 1.2)' } },
+    required: ['wallet'],
+    output: { loans: [{ venue: 'aave', healthFactor: 1.62, healthAtAero: 1.66, healthIfNextOpenAtBase: 1.66, belowThreshold: false, actions: { repayUrl: 'https://afterbook.app/borrow?rescue=repay&fall=0&target=1.3#borrow-here' } }] },
+  },
+  history: {
+    tags: ['market-data', 'history'],
+    input: { symbol: 'NVDAc' },
+    properties: { symbol: SYMBOL, since: { type: 'integer', description: 'Start, in epoch milliseconds (default and earliest: 30 days ago)' } },
+    required: ['symbol'],
+    output: {
+      symbol: 'NVDAc',
+      since: 1761400000000,
+      basisHistory: [{ ts: 1764000000000, basisBp: 4.4, session: 'open' as const }],
+      tickDistribution: { currentTick: 50210, currentPriceUsd: 153.4, buckets: [] },
+    },
+  },
+  'lp-range': {
+    tags: ['liquidity', 'lp', 'volatility'],
+    input: { symbol: 'NVDAc', holdingDays: 7 },
+    properties: {
+      symbol: SYMBOL,
+      holdingDays: { type: 'number', exclusiveMinimum: 0, maximum: 365, description: 'How long the position is held (default 7)' },
+      targetProbabilityPct: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 100, description: 'Chance the price stays in range, in percent (default 70)' },
+    },
+    required: ['symbol'],
+    output: { symbol: 'NVDAc', currentPriceUsd: 153.4, holdingDays: 7, targetProbabilityPct: 70, recommendedRange: { lowUsd: 141.2, highUsd: 166.1, tickLower: -1000, tickUpper: 1000 } },
+  },
+  'liquidation-capacity': {
+    tags: ['lending', 'liquidation', 'risk'],
+    input: { symbol: 'NVDAc' },
+    properties: {
+      symbol: SYMBOL,
+      collateralShares: { type: 'number', exclusiveMinimum: 0, description: 'A position to check: shares held as collateral (pass with borrowUsd, or neither)' },
+      borrowUsd: { type: 'number', exclusiveMinimum: 0, description: 'The position’s USDC debt (pass with collateralShares, or neither)' },
+      marketId: { type: 'string', description: 'One market from the answer’s markets list, e.g. aave:3 (default: every market for the stock)' },
+    },
+    required: ['symbol'],
+    output: { symbol: 'NVDAc', aeroMidUsd: 153.4, sellCurve: [{ usd: 10000, discountBp: 12 }], markets: [{ venue: 'aave', marketId: 'aave:3' }], position: null },
+  },
+  tape: {
+    tags: ['market-data', 'prices'],
+    input: {},
+    properties: {},
+    required: [],
+    output: { session: { state: 'open', label: 'Cash market open', nyTime: '14:25' }, asOf: 1764012300000, rows: [{ symbol: 'NVDAc', cashUsd: 153.4, midUsd: 153.37, basisBp: -2.2, depthUsd: 1790160 }] },
+  },
+  quote: {
+    tags: ['market-data', 'quote'],
+    input: { symbol: 'NVDAc', usdcIn: 1000 },
+    properties: { symbol: SYMBOL, usdcIn: { type: 'number', exclusiveMinimum: 0, maximum: 10_000_000, description: 'USDC to spend: a buy quote (for a sell, use execute-link with direction=sell)' } },
+    required: ['symbol', 'usdcIn'],
+    output: { symbol: 'NVDAc', usdcIn: 1000, sharesOut: 6.51, midPriceUsd: 153.4, execPriceUsd: 153.6, impactBp: 1.2, feeBp: 5, largeTradeCaveat: false, curve: [] },
+  },
+  'execute-link': {
+    tags: ['trading', 'links'],
+    input: { symbol: 'NVDAc', usdcIn: 100 },
+    // usdcIn is required: the route refuses a request without it (review, 2026-11-25).
+    properties: {
+      symbol: SYMBOL,
+      usdcIn: { type: 'number', exclusiveMinimum: 0, maximum: 10_000_000, description: 'A buy: USDC to spend. A sell: about how many dollars of the stock to sell, at the pool’s price' },
+      direction: { type: 'string', enum: ['buy', 'sell'], description: 'buy (default) or sell. A sell answers sharesIn and usdcOut, and its link has no amount filled in' },
+    },
+    required: ['symbol', 'usdcIn'],
+    output: { symbol: 'NVDAc', direction: 'buy', usdcIn: 100, sharesOut: 0.65, execPriceUsd: 153.5, impactBp: 0.4, largeTradeCaveat: false, swapUrl: 'https://afterbook.app/NVDAc?side=buy&usdc=100#execute' },
+  },
+} satisfies Record<string, RouteDiscovery>;
+
+export type X402Route = keyof typeof X402_DISCOVERY;
+
+/** The path each paid route is served at. */
+export const x402Path = (route: X402Route) => `/api/v1/x402/${route}`;
+
+/** The example call as a URL: GET https://afterbook.app/api/v1/x402/basket?theme=AI+chips&budgetUsd=200. */
+export function exampleUrl(route: X402Route, origin = 'https://afterbook.app'): string {
+  const q = new URLSearchParams(Object.entries(X402_DISCOVERY[route].input).map(([k, v]) => [k, String(v)])).toString();
+  return `${origin}${x402Path(route)}${q ? `?${q}` : ''}`;
+}
+
+/** A 400 message for a query parameter the route doesn't take, or null. Unknown parameters are refused (not charged:
+ *  only a successful answer settles), so a typo or an unsupported option is an error instead of a silent default:
+ *  quote used to answer direction=sell with a buy quote (agents' feedback, 2026-12-02). */
+export function unknownParam(route: X402Route, params: URLSearchParams): string | null {
+  const allowed = Object.keys(X402_DISCOVERY[route].properties);
+  for (const k of params.keys()) {
+    if (allowed.includes(k)) continue;
+    if (route === 'quote' && k === 'direction') return 'quote is a buy quote only (USDC in, shares out); for a sell, call /api/v1/x402/execute-link with direction=sell';
+    return `unknown parameter: ${k.slice(0, 30)} (allowed: ${allowed.join(', ') || 'none'})`;
+  }
+  return null;
+}

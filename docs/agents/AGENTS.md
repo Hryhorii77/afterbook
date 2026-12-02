@@ -163,10 +163,97 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 | /api/v1/x402/lp-range | $0.05 | A liquidity range sized from realized volatility |
 | /api/v1/x402/liquidation-capacity | $0.05 | A stock’s borrow markets, the onchain-vs-oracle gap and the largest liquidation its pool can absorb |
 | /api/v1/x402/tape | $0.02 | get_tape, without an API key |
-| /api/v1/x402/quote | $0.02 | get_quote, without an API key |
-| /api/v1/x402/execute-link | $0.02 | A link to the stock’s own page on Afterbook with the buy amount filled in, priced live; the person signs |
+| /api/v1/x402/quote | $0.02 | get_quote, without an API key: a buy quote (for a sell, execute-link with direction=sell) |
+| /api/v1/x402/execute-link | $0.02 | A buy or sell estimate, priced live, and a link to the stock’s own page on Afterbook (a buy’s amount filled in); the person signs |
 
-- An unpaid call returns 402 with the payment terms in the payment-required header (base64). A deploy without x402 configured returns 503.
+#### How to call one
+
+- Every paid route is a GET with its inputs as query parameters (listed below). There is no request body.
+- Call it without payment first. The answer is HTTP 402 with a PAYMENT-REQUIRED header: base64 of a JSON object (x402 version 2) whose accepts list holds the price in USDC base units (6 decimals: 20000 = $0.02), the asset (USDC on Base), payTo and network eip155:8453. Its extensions.bazaar block repeats this route's parameters and an example answer.
+- Sign the payment with an x402 client (exact scheme, an EIP-3009 USDC authorization from the paying wallet) and send the same GET again with the PAYMENT-SIGNATURE header: base64 of the signed payment payload. A successful answer carries a PAYMENT-RESPONSE header with the settlement.
+- You pay only for a successful answer: a 400 (bad or unknown parameter), 429 or 502 is not settled. Unknown parameters are refused rather than ignored.
+- A deploy without x402 configured returns 503.
+
+#### What the answers mean
+
+- plan and basket return estCostUsd: what the buys should cost to trade (each buy's amount times its price impact, pool fee and any Afterbook fee), an estimate. The person's wallet shows the real fill before they sign.
+- quote is a buy quote only (USDC in, shares out). For a sell, call execute-link with direction=sell: it answers sharesIn and usdcOut for about usdcIn dollars of the stock, and a link to the stock's page (with no amount filled in).
+- history labels each sample with session: open, pre-market, after-hours, closed-overnight, closed-weekend or closed-holiday. While the US market is shut, the gap is measured against the last after-hours, pre-market or closing price, so gaps of several hundred bp are the token moving before the stock can, not bad data. Samples whose real-stock price was stale are never recorded. A wide gap while the market is open usually means a thin pool that has not traded (its depthUsd on the tape is small), so its price is stale; the trade plan waits on any gap over 300 bp.
+
+#### GET /api/v1/x402/plan
+
+- `symbols` (optional): string. Comma-separated tracked stocks, up to 8; left out = the 5 deepest pools
+- `budgetUsd` (required): number, 10 to 100,000. USDC to plan for
+- `maxPremiumBp` (optional): number, 0 to 500. Most the token may trade above the real stock, in bp (default 50)
+- `maxCostBp` (optional): number, 1 to 200. Most a fill may cost, price impact plus pool fee, in bp (default 30)
+- `earningsDays` (optional): integer, 0 to 14. Wait if the company reports within this many days (default 2; 0 ignores earnings)
+
+Example: `GET https://afterbook.app/api/v1/x402/plan?symbols=NVDAc%2CAAPLc&budgetUsd=100`
+
+#### GET /api/v1/x402/basket
+
+- `theme` (optional): one of "Any", "AI chips", "Memory & storage", "Software & cloud", "Internet & media", "Consumer tech", "EVs & autonomy", "Health care", "China", "Outside the US", "Bitcoin", "Space". One of Afterbook’s fixed themes (default Any)
+- `exclude` (optional): string. Comma-separated GICS sectors to leave out, from: Information Technology, Communication Services, Consumer Discretionary, Consumer Staples, Health Care, Financials, Industrials, Materials, Energy, Utilities, Real Estate
+- `minStocks` (optional): integer, 2 to 4. Spread over at least this many stocks (default 3)
+- `budgetUsd` (required): number, 10 to 25,000. USDC for the basket (one basket buy)
+- `cashPct` (optional): number, 0 to 50. Percent of the budget to keep as cash (default 0)
+- `maxPremiumBp` (optional): number, 0 to 500. Most the token may trade above the real stock, in bp (default 50)
+- `maxCostBp` (optional): number, 1 to 200. Most a fill may cost, price impact plus pool fee, in bp (default 30)
+- `earningsDays` (optional): integer, 0 to 14. Wait if the company reports within this many days (default 2; 0 ignores earnings)
+
+Example: `GET https://afterbook.app/api/v1/x402/basket?theme=AI+chips&budgetUsd=200`
+
+#### GET /api/v1/x402/loan-health
+
+- `wallet` (required): string. A wallet address (0x followed by 40 hex characters)
+- `threshold` (optional): number, 1.01 to 3. Health to flag loans under (default 1.2)
+
+Example: `GET https://afterbook.app/api/v1/x402/loan-health?wallet=0xa4d5947Eb727A052bae69C593FfC84247EC9864E`
+
+#### GET /api/v1/x402/history
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `since` (optional): integer. Start, in epoch milliseconds (default and earliest: 30 days ago)
+
+Example: `GET https://afterbook.app/api/v1/x402/history?symbol=NVDAc`
+
+#### GET /api/v1/x402/lp-range
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `holdingDays` (optional): number, more than 0, up to 365. How long the position is held (default 7)
+- `targetProbabilityPct` (optional): number, more than 0, under 100. Chance the price stays in range, in percent (default 70)
+
+Example: `GET https://afterbook.app/api/v1/x402/lp-range?symbol=NVDAc&holdingDays=7`
+
+#### GET /api/v1/x402/liquidation-capacity
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `collateralShares` (optional): number, more than 0. A position to check: shares held as collateral (pass with borrowUsd, or neither)
+- `borrowUsd` (optional): number, more than 0. The position’s USDC debt (pass with collateralShares, or neither)
+- `marketId` (optional): string. One market from the answer’s markets list, e.g. aave:3 (default: every market for the stock)
+
+Example: `GET https://afterbook.app/api/v1/x402/liquidation-capacity?symbol=NVDAc`
+
+#### GET /api/v1/x402/tape
+
+- No parameters.
+
+Example: `GET https://afterbook.app/api/v1/x402/tape`
+
+#### GET /api/v1/x402/quote
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `usdcIn` (required): number, more than 0, up to 10,000,000. USDC to spend: a buy quote (for a sell, use execute-link with direction=sell)
+
+Example: `GET https://afterbook.app/api/v1/x402/quote?symbol=NVDAc&usdcIn=1000`
+
+#### GET /api/v1/x402/execute-link
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `usdcIn` (required): number, more than 0, up to 10,000,000. A buy: USDC to spend. A sell: about how many dollars of the stock to sell, at the pool’s price
+- `direction` (optional): one of "buy", "sell". buy (default) or sell. A sell answers sharesIn and usdcOut, and its link has no amount filled in
+
+Example: `GET https://afterbook.app/api/v1/x402/execute-link?symbol=NVDAc&usdcIn=100`
 
 ## Network reference
 

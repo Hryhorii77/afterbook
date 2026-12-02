@@ -6,6 +6,8 @@ import { getCachedPoolState } from '@/lib/market/quote';
 import { getCachedLiquidityDistribution } from '@/lib/market/depth';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { sessionStateAt } from '@/lib/market/marketClock';
+import { unknownParam } from '@/lib/server/x402Routes';
 
 export const revalidate = 0;
 
@@ -13,6 +15,8 @@ const MAX_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 
 async function handler(request: NextRequest) {
   const { searchParams } = new URL(request.url);
+  const bad = unknownParam('history', searchParams);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   const symbol = searchParams.get('symbol') ?? '';
 
   const stock = getStock(symbol);
@@ -33,7 +37,10 @@ async function handler(request: NextRequest) {
     return NextResponse.json({
       symbol: stock.symbol,
       since: sinceMs,
-      basisHistory: samples,
+      // Each sample says what the US market was doing then (2026-12-02, agents' feedback): gaps of several hundred bp
+      // while it is shut are the token moving before the stock can, measured against the last after-hours,
+      // pre-market or closing price; not bad data. Samples whose real-stock price was stale are never recorded.
+      basisHistory: samples.map((s) => ({ ...s, session: sessionStateAt(new Date(s.ts)) })),
       tickDistribution: distribution,
     });
   } catch (err) {

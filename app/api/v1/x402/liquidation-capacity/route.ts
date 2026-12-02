@@ -5,11 +5,14 @@ import { getStockLiquidationRisk } from '@/lib/lending/liquidationRisk';
 import { positionRisk } from '@/lib/lending/liquidationMath';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { unknownParam } from '@/lib/server/x402Routes';
 
 export const revalidate = 0;
 
 async function handler(request: NextRequest) {
   const { searchParams } = new URL(request.url);
+  const bad = unknownParam('liquidation-capacity', searchParams);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
   const stock = getStock(searchParams.get('symbol') ?? '');
   if (!stock) {
     return NextResponse.json({ error: 'unknown symbol' }, { status: 400 });

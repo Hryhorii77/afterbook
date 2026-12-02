@@ -57,6 +57,14 @@ export async function checkPlan(input: PlanInput, budgets?: Map<string, number>)
   return { legs: sizeLegs(legs, input, costs, fee), session: tape.session };
 }
 
+/** What the buys should cost to trade, in dollars: each buy's amount times its estimated cost (price impact plus the
+ *  pool's fee, `costBp`), rounded up to the cent. An estimate from the same numbers the plan shows, for agents that want
+ *  one total (feedback, 2026-12-02); the person's wallet shows the real fill before they sign. */
+export function estCostUsd(buys: { usd?: number; costBp?: number }[]): number {
+  const cost = buys.reduce((sum, b) => sum + ((b.usd ?? 0) * (b.costBp ?? 0)) / 10_000, 0);
+  return Math.ceil(Math.max(0, cost * 100 - 1e-9)) / 100;
+}
+
 export interface RunOptions {
   /** An x402 call (counted apart, for traction). */
   paid?: boolean;
@@ -73,6 +81,7 @@ export async function runPlan(input: PlanInput, request: Request, { paid = false
   await countPlanBriefly({ explainedBy: explained.text != null ? 'claude' : 'fixed', buys: plan.legs.filter((l) => l.verdict === 'buy').length, paid });
   return {
     plan,
+    estCostUsd: estCostUsd(plan.legs.filter((l) => l.verdict === 'buy')),
     explanation: explained.text ?? fallbackExplanation(plan),
     explainedBy: explained.text != null ? ('claude' as const) : ('fixed' as const),
     // Why the fixed words were used (a hit limit vs. a reply the checks refused), null when Claude explained it.
@@ -97,6 +106,7 @@ export async function runBrief(input: BriefInput, request: Request, { paid = fal
   await countPlanBriefly({ explainedBy: explained.text != null ? 'claude' : 'fixed', buys: brief.picks?.length ?? 0, paid });
   return {
     brief,
+    estCostUsd: estCostUsd(brief.picks ?? []),
     explanation: explained.text ?? fallbackBriefExplanation(brief),
     explainedBy: explained.text != null ? ('claude' as const) : ('fixed' as const),
     fixedBecause: explained.text != null ? null : explained.why,
