@@ -81,3 +81,4 @@ describe('history session labels', () => {
     expect([...seen].sort()).toEqual(['after-hours', 'closed-holiday', 'closed-overnight', 'closed-weekend', 'open', 'pre-market']);
   });
 });
+

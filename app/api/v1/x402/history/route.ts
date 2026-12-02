@@ -8,12 +8,17 @@ import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
 import { sessionStateAt } from '@/lib/market/marketClock';
 import { unknownParam } from '@/lib/server/x402Routes';
+import { limitRead } from '@/lib/server/readGuard';
 
 export const revalidate = 0;
 
 const MAX_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 
 async function handler(request: NextRequest) {
+  // Per caller, in memory (2026-12-02): the handler runs after the payment is verified and before it settles, so one
+  // signed payment sent many times at once could run many chain reads (review of #254). A 429 isn't charged.
+  const limited = limitRead(request, 'agent-history', 'lots');
+  if (limited) return limited;
   const { searchParams } = new URL(request.url);
   const bad = unknownParam('history', searchParams);
   if (bad) return NextResponse.json({ error: bad }, { status: 400 });

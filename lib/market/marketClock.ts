@@ -94,49 +94,26 @@ const OPEN_START = 9 * 60 + 30; // 9:30am
 const OPEN_END = 16 * 60; // 4:00pm
 const EARLY_CLOSE_END = 13 * 60; // 1:00pm
 
+const LABELS: Record<Exclude<SessionState, 'open'>, string> = {
+  'closed-weekend': 'Weekend — cash market closed',
+  'closed-holiday': 'Market holiday — cash market closed',
+  'closed-overnight': 'Overnight — cash market closed',
+  'pre-market': 'Pre-market',
+  'after-hours': 'After-hours',
+};
+
 export function getSessionInfo(now: Date = new Date()): SessionInfo {
   const clock = nyNow(now);
   const hh = String(Math.floor(clock.minutesSinceMidnight / 60)).padStart(2, '0');
   const mm = String(clock.minutesSinceMidnight % 60).padStart(2, '0');
-  const nyTime = `${hh}:${mm}`;
-
-  const isWeekend = clock.weekday === 0 || clock.weekday === 6;
-  const isHoliday = HOLIDAYS_2026.has(clock.dateKey);
-  const isEarlyClose = EARLY_CLOSE_2026.has(clock.dateKey);
-  const openEnd = isEarlyClose ? EARLY_CLOSE_END : OPEN_END;
-  const nextOpenIso = getNextOpen(now).toISOString();
-
-  if (isWeekend) {
-    return { state: 'closed-weekend', label: 'Weekend — cash market closed', nyTime, dateKey: clock.dateKey, nextOpenIso };
-  }
-  if (isHoliday) {
-    return { state: 'closed-holiday', label: 'Market holiday — cash market closed', nyTime, dateKey: clock.dateKey, nextOpenIso };
-  }
-  if (clock.minutesSinceMidnight < PRE_MARKET_START) {
-    return { state: 'closed-overnight', label: 'Overnight — cash market closed', nyTime, dateKey: clock.dateKey, nextOpenIso };
-  }
-  if (clock.minutesSinceMidnight < OPEN_START) {
-    return { state: 'pre-market', label: 'Pre-market', nyTime, dateKey: clock.dateKey, nextOpenIso };
-  }
-  if (clock.minutesSinceMidnight < openEnd) {
-    return {
-      state: 'open',
-      label: isEarlyClose ? 'Open (early close 1:00pm ET)' : 'Cash market open',
-      nyTime,
-      dateKey: clock.dateKey,
-      nextOpenIso,
-    };
-  }
-  // After-hours runs four hours past the close: to 8 pm, or 5 pm after a 1 pm early close (owner review, 2026-11-22).
-  if (clock.minutesSinceMidnight < openEnd + AFTER_HOURS_SPAN) {
-    return { state: 'after-hours', label: 'After-hours', nyTime, dateKey: clock.dateKey, nextOpenIso };
-  }
-  return { state: 'closed-overnight', label: 'Overnight — cash market closed', nyTime, dateKey: clock.dateKey, nextOpenIso };
+  const state = stateOf(clock);
+  const label =
+    state === 'open' ? (EARLY_CLOSE_2026.has(clock.dateKey) ? 'Open (early close 1:00pm ET)' : 'Cash market open') : LABELS[state];
+  return { state, label, nyTime: `${hh}:${mm}`, dateKey: clock.dateKey, nextOpenIso: getNextOpen(now).toISOString() };
 }
 
-/** Only the session's state at a moment (no label, no next open): cheap enough to label every sample of a history. */
-export function sessionStateAt(now: Date): SessionState {
-  const clock = nyNow(now);
+/** The session's state on a NY clock: the one place the hours, holidays and early closes decide it. */
+function stateOf(clock: NyClock): SessionState {
   if (clock.weekday === 0 || clock.weekday === 6) return 'closed-weekend';
   if (HOLIDAYS_2026.has(clock.dateKey)) return 'closed-holiday';
   const openEnd = EARLY_CLOSE_2026.has(clock.dateKey) ? EARLY_CLOSE_END : OPEN_END;
@@ -144,8 +121,14 @@ export function sessionStateAt(now: Date): SessionState {
   if (m < PRE_MARKET_START) return 'closed-overnight';
   if (m < OPEN_START) return 'pre-market';
   if (m < openEnd) return 'open';
+  // After-hours runs four hours past the close: to 8 pm, or 5 pm after a 1 pm early close (owner review, 2026-11-22).
   if (m < openEnd + AFTER_HOURS_SPAN) return 'after-hours';
   return 'closed-overnight';
+}
+
+/** Only the session's state at a moment (no label, no next open): cheap enough to label every sample of a history. */
+export function sessionStateAt(now: Date): SessionState {
+  return stateOf(nyNow(now));
 }
 
 export function isCashMarketLive(state: SessionState): boolean {
