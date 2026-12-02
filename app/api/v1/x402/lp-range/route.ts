@@ -7,6 +7,7 @@ import { getNextEarnings } from '@/lib/stocks/earningsCalendar';
 import { computeDivergenceLossAtBoundary } from '@/lib/lp/lpRange';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { withPrecheck } from '@/lib/server/x402Precheck';
 import { unknownParam } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
@@ -108,7 +109,7 @@ async function handler(request: NextRequest) {
 // fall inside the window) instead of the agent having to pull 30 days of
 // price history and reimplement lib/market/volatility.ts's estimator itself.
 export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured
-  ? withX402<unknown>(
+  ? withPrecheck('lp-range', withX402<unknown>(
       handler,
       x402Route('lp-range', {
         ...bazaarListing('lp-range'),
@@ -121,5 +122,5 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
         description: 'Recommended concentrated-liquidity tick range for one of Afterbook\'s tracked stock pools, sized from realized volatility and a target holding period, plus the divergence-loss benchmark at each edge of that range.',
       }),
       getX402Server(),
-    )
+    ))
   : async () => NextResponse.json({ error: 'x402 tier not configured' }, { status: 503 });

@@ -388,6 +388,23 @@ export function buildBrief(
       sizedDownBy: l.cutBy ?? null,
     };
   });
+  // The legs keep what sizing gave each stock (an equal share before the whole-percent split); write back what the
+  // basket buy actually spends on it, so a stock's leg and its pick never show two amounts (agents' feedback,
+  // 2026-12-02: legs said $66 each while the picks were $65.96 + $64.02 + $64.02). Display only: the buy is split
+  // from `basket` and `investedUsd`, and a link's amounts from the same (planLink.ts savedBuys).
+  for (const p of picks) {
+    const l = legs.find((x) => x.symbol === p.symbol);
+    if (!l) continue;
+    const model = costs.get(p.symbol);
+    if (model) l.shares = model.estimate(p.usd).sharesOut;
+    else if (l.shares != null && (l.usd ?? 0) > 0) l.shares = (l.shares * p.usd) / l.usd!;
+    // The sizing reasons above were written for the equal share; say what changed, so a leg never shows two amounts.
+    if (l.usd != null && p.usd < l.usd - 0.005) {
+      l.reasons.push(`Buys ${usd(p.usd)}: the basket splits by whole-percent weights, so this is a little under the ${usd(l.usd)} it was sized and checked at.`);
+    }
+    l.usd = p.usd;
+    l.costBp = p.costBp;
+  }
   const assumptions = [
     'About equal amounts in each stock: none is favoured. Weights are whole percents, so they can differ by up to a point; a stock gets less only where that, a cap or your cost limit needs it, and that money stays as cash.',
     'Sized at the pool prices just read. Each swap is rebuilt and checked again before you sign, and stops if the price moved too far.',

@@ -5,6 +5,7 @@ import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { withPrecheck } from '@/lib/server/x402Precheck';
 import { unknownParam } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
@@ -90,7 +91,7 @@ async function handler(request: NextRequest) {
 // lib/swap/swap.ts and again in the browser) is signed in the person's own wallet. For a checked plan
 // with a link that opens already filled in, agents call /api/v1/x402/plan.
 export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured
-  ? withX402<unknown>(
+  ? withPrecheck('execute-link', withX402<unknown>(
       handler,
       x402Route('execute-link', {
         ...bazaarListing('execute-link'),
@@ -104,5 +105,5 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
           'Sized trade estimate (buy or sell direction) for one of Afterbook\'s tracked stock pools plus swapUrl, the stock\'s page on afterbook.app where a person signs the trade in their own wallet through the checked swap. Not raw calldata.',
       }),
       getX402Server(),
-    )
+    ))
   : async () => NextResponse.json({ error: 'x402 tier not configured' }, { status: 503 });

@@ -232,7 +232,7 @@ async function buildTape(): Promise<TapeRow[]> {
  *  Not gated on liquidity: a thin pool's gap swings more, and its history matters as much. */
 export async function recordTapeSamples(rows: TapeRow[], now = Date.now()): Promise<void> {
   await Promise.all(
-    rows.flatMap((r) => [recordSample(r.symbol, r.cashStale ? null : r.basisBp, now), recordPriceSample(r.symbol, r.onchainMidUsd, now)]),
+    rows.flatMap((r) => [recordSample(r.symbol, r.cashStale ? null : r.basisBp, now, r.depthUsd), recordPriceSample(r.symbol, r.onchainMidUsd, now)]),
   );
 }
 

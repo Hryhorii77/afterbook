@@ -28,9 +28,12 @@ const trimDue = (now: number) => new Date(now).getUTCMinutes() < 5;
 export interface HistorySample {
   ts: number;
   basisBp: number;
+  /** The pool's depth when the sample was taken, whole dollars. Recorded since 2026-12-02 (agents' feedback: wide gaps
+   *  during market hours come from thin pools, and nothing said which); missing on older samples. */
+  depthUsd?: number;
 }
 
-export async function recordSample(symbol: string, basisBp: number | null, now: number): Promise<void> {
+export async function recordSample(symbol: string, basisBp: number | null, now: number, depthUsd: number | null = null): Promise<void> {
   if (!redis || basisBp == null) return;
 
   const last = lastSampleMs.get(symbol) ?? 0;
@@ -40,7 +43,8 @@ export async function recordSample(symbol: string, basisBp: number | null, now: 
   const key = `hist:${symbol}`;
   try {
     await Promise.all([
-      redis.zadd(key, { score: now, member: `${now}:${basisBp.toFixed(2)}` }),
+      // `ts:basisBp`, plus `:depthUsd` when the depth was read (the same one request as before).
+      redis.zadd(key, { score: now, member: `${now}:${basisBp.toFixed(2)}${depthUsd != null && Number.isFinite(depthUsd) ? `:${Math.round(depthUsd)}` : ''}` }),
       trimDue(now) ? redis.zremrangebyscore(key, 0, now - RETENTION_MS) : null,
     ]);
   } catch {
@@ -56,11 +60,13 @@ export async function getHistory(symbol: string, sinceMs: number): Promise<Histo
     });
     return raw
       .map((entry) => {
-        const idx = entry.indexOf(':');
-        if (idx < 0) return null;
-        const ts = Number(entry.slice(0, idx));
-        const basisBp = Number(entry.slice(idx + 1));
-        return Number.isFinite(ts) && Number.isFinite(basisBp) ? { ts, basisBp } : null;
+        const parts = entry.split(':');
+        if (parts.length < 2 || parts.length > 3) return null;
+        const ts = Number(parts[0]);
+        const basisBp = Number(parts[1]);
+        if (!Number.isFinite(ts) || !Number.isFinite(basisBp)) return null;
+        const depthUsd = parts.length === 3 ? Number(parts[2]) : NaN;
+        return Number.isFinite(depthUsd) ? { ts, basisBp, depthUsd } : { ts, basisBp };
       })
       .filter((s): s is HistorySample => s !== null);
   } catch {

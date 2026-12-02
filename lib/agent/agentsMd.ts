@@ -11,6 +11,7 @@ import { KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD } from '../swap/swapCon
 import { AAVE_MAG7_SPOKE } from '../lending/aaveBorrow';
 import { RATE_LIMITS, READ_LIMITS } from '../server/rateLimits';
 import { z } from 'zod';
+import { TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
 import { AUTO_PICK_HOLD, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
 import { FREE_KEY, MCP_URL, PAID, TOOLS } from './agentDirectory';
 import { MCP_EXAMPLES, MCP_INPUTS, type McpToolName } from './mcpTools';
@@ -246,7 +247,7 @@ export function buildAgentsMd(): string {
     '### Free HTTP reads',
     '',
     `- ${FREE_KEY.issue}, then ${FREE_KEY.use}. ${FREE_KEY.note}`,
-    '- The free-key tape returns, per stock: symbol, cashUsd, midUsd, basisBp, depthUsd, plus the market session. It does not include the close or which kind of price cashUsd is.',
+    '- The free-key tape (and get_tape) returns, per stock: symbol, cashUsd, midUsd, basisBp, depthUsd and thinPool (see the x402 tape below), plus the market session. It does not include the close or which kind of price cashUsd is.',
     '- The site\'s own read routes (limits under Rate limits) are for the site\'s pages; agents should prefer MCP or /api/v1.',
     '',
     '### Pay per call over x402 (USDC on Base, no key)',
@@ -258,16 +259,19 @@ export function buildAgentsMd(): string {
     '#### How to call one',
     '',
     '- Every paid route is a GET with its inputs as query parameters (listed below). There is no request body.',
+    '- A call with a bad parameter (an unknown name, a value out of range, an unknown symbol, theme or sector) gets a free HTTP 400 that says what is wrong, before any payment is asked for. The JSON has error and charged: false. An empty optional parameter counts as left out. A bare GET with no query still gets the 402, so the price and payTo can be read.',
     '- Call it without payment first. The answer is HTTP 402 with a PAYMENT-REQUIRED header: base64 of a JSON object (x402 version 2) whose accepts list holds the price in USDC base units (6 decimals: 20000 = $0.02), the asset (USDC on Base), payTo and network eip155:8453. Its extensions.bazaar block repeats this route\'s parameters and an example answer.',
     '- Sign the payment with an x402 client (exact scheme, an EIP-3009 USDC authorization from the paying wallet) and send the same GET again with the PAYMENT-SIGNATURE header: base64 of the signed payment payload. A successful answer carries a PAYMENT-RESPONSE header with the settlement.',
-    '- You pay only for a successful answer: a 400 (bad or unknown parameter), 429 or 502 is not settled. Unknown parameters are refused rather than ignored.',
+    '- You pay only for a successful answer: a 400, 429 or 502 after payment is not settled either. Unknown parameters are refused rather than ignored.',
     '- A deploy without x402 configured returns 503.',
     '',
     '#### What the answers mean',
     '',
     '- plan and basket return estCostUsd: what the buys should cost to trade (each buy\'s amount times its price impact, pool fee and any Afterbook fee), an estimate. The person\'s wallet shows the real fill before they sign.',
     '- quote is a buy quote only (USDC in, shares out). For a sell, call execute-link with direction=sell: it answers sharesIn and usdcOut for about usdcIn dollars of the stock, and a link to the stock\'s page (with no amount filled in).',
-    `- history labels each sample with session: open, pre-market, after-hours, closed-overnight, closed-weekend or closed-holiday. While the US market is shut, the gap is measured against the last after-hours, pre-market or closing price, so gaps of several hundred bp are the token moving before the stock can, not bad data. Samples whose real-stock price was stale are never recorded. A wide gap while the market is open usually means a thin pool that has not traded (its depthUsd on the tape is small), so its price is stale; the trade plan waits on any gap over ${PLAN_LIMITS.maxAbsGapBp} bp.`,
+    `- basket: each pick's usd is what the basket buy spends on that stock, and the stock's leg says the same. Weights are whole percents and no stock gets more than it was sized for, so investedUsd can be a few dollars under the budget; the rest is cashUsd.`,
+    `- tape: each row has thinPool, true when the pool holds under ${usd(TAPE_MAIN_DEPTH_USD)} or its depth couldn't be read. A thin pool's price may be stale (a pool nobody trades keeps its last price), so its gap is not a price anyone can trade at.`,
+    `- history labels each sample with session: open, pre-market, after-hours, closed-overnight, closed-weekend or closed-holiday. While the US market is shut, the gap is measured against the last after-hours, pre-market or closing price, so gaps of several hundred bp are the token moving before the stock can, not bad data. Samples whose real-stock price was stale are never recorded. A wide gap while the market is open usually means a thin pool that has not traded (its depthUsd on the tape is small), so its price is stale; the trade plan waits on any gap over ${PLAN_LIMITS.maxAbsGapBp} bp. Samples since 2026-12-02 also carry depthUsd and thinPool (the pool held under ${usd(TAPE_MAIN_DEPTH_USD)} then); older ones have thinPool null.`,
     '',
     ...(Object.keys(X402_DISCOVERY) as X402Route[]).flatMap(paidRouteInputs),
     '## Network reference',
