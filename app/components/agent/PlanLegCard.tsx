@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import type { PlanLeg } from '@/lib/agent/plan';
 import { getStock } from '@/lib/stocks/tokens';
-import { bpPct, usd } from '@/lib/format';
+import { costFigure, gapFigure, usd } from '@/lib/format';
 import { SymbolTile } from '../ui/SymbolTile';
 
 export const VERDICT_LABEL: Record<PlanLeg['verdict'], string> = { buy: 'Passes your limits', wait: 'Wait', skip: 'Skip' };
@@ -23,7 +23,7 @@ export function PlanLegCard({ leg, children }: { leg: PlanLeg; children?: ReactN
       <dl className="plan-figures">
         <div>
           <dt>Gap vs cash {leg.gapAgainst}</dt>
-          <dd>{bpPct(leg.gapBp)}</dd>
+          <dd>{gapFigure(leg.gapBp)}</dd>
         </div>
         <div>
           <dt>Onchain price</dt>
@@ -37,7 +37,7 @@ export function PlanLegCard({ leg, children }: { leg: PlanLeg; children?: ReactN
             </div>
             <div>
               <dt>Cost to trade</dt>
-              <dd>{(leg.costBp ?? 0).toFixed(1)} bp</dd>
+              <dd>{costFigure(leg.costBp ?? 0)}</dd>
             </div>
           </>
         )}

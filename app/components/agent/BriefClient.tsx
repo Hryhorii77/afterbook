@@ -13,14 +13,13 @@ import { PROFILES, SECTORS, THEMES, type Sector } from '@/lib/stocks/sectors';
 import { getStock } from '@/lib/stocks/tokens';
 import { buildPath } from '@/lib/build/customBasket';
 import { cleanAmountInput, cleanPercentInput, readNumberFields } from '@/lib/agent/formFields';
-import { bpPct, formatNextOpen, usd } from '@/lib/format';
+import { costFigure, formatNextOpen, gapFigure, usd } from '@/lib/format';
 import { BasketBuyPanel } from '../baskets/BasketBuyPanel';
 import { SymbolTile } from '../ui/SymbolTile';
 
 /** Sectors some tracked stock is in: the only ones worth offering to leave out. */
 const USED_SECTORS = SECTORS.filter((s) => Object.values(PROFILES).some((p) => p.sector === s));
 const SPREADS = [2, 3, 4].filter((n) => n >= BRIEF_LIMITS.minStocks && n <= BRIEF_LIMITS.maxStocks);
-const pct = (bp: number) => `${(bp / 100).toFixed(2)}%`;
 const ticker = (sym: string) => getStock(sym)?.cashTicker ?? sym;
 const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
@@ -267,11 +266,11 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                       </div>
                       <div>
                         <dt>Gap vs cash {p.gapAgainst}</dt>
-                        <dd>{bpPct(p.gapBp)}</dd>
+                        <dd>{gapFigure(p.gapBp)}</dd>
                       </div>
                       <div>
                         <dt>Cost to trade</dt>
-                        <dd>{pct(p.costBp)}</dd>
+                        <dd>{costFigure(p.costBp)}</dd>
                       </div>
                       <div>
                         <dt>{short(p.depthSinceMs) ? `Pool, lowest since ${time(p.depthSinceMs!)}` : 'Pool, lowest in 3 h'}</dt>

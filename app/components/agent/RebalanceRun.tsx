@@ -13,7 +13,7 @@ import type { RebalancePlan } from '@/lib/agent/rebalancePlan';
 import { formatSpec } from '@/lib/build/customBasket';
 import { dustUsd } from '@/lib/agent/rebalance';
 import { getStock } from '@/lib/stocks/tokens';
-import { formatNextOpen, usd } from '@/lib/format';
+import { costFigure, formatNextOpen, usd } from '@/lib/format';
 import { BasketBuyPanel } from '../baskets/BasketBuyPanel';
 
 export interface RebalanceCheck {
@@ -109,7 +109,7 @@ export function RebalanceRun({
           <ul className="plan-reasons">
             {plan.picks.map((p) => (
               <li key={p.symbol}>
-                {ticker(p.symbol)} {usd(p.usd, 2)} ({p.weightPct}% of this run), cost to trade about {(p.costBp / 100).toFixed(2)}%
+                {ticker(p.symbol)} {usd(p.usd, 2)} ({p.weightPct}% of this run), cost to trade about {costFigure(p.costBp)}
                 {p.sizedDownBy ? `, cut by ${p.sizedDownBy === 'cost limit' ? 'your cost limit' : 'the swap caps'}` : ''}
               </li>
             ))}
