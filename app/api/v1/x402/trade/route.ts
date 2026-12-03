@@ -51,7 +51,9 @@ async function handler(request: NextRequest) {
   // One build per payment: a copy of the same signed payment (only one of which can settle) gets nothing more.
   const usedKey = payment.nonce ? `x402trade:${account.toLowerCase()}:${payment.nonce.slice(0, 80)}` : null;
   if (usedKey) {
-    const first = await redis.set(usedKey, 1, { nx: true, ex: 3600 }).catch(() => 'OK');
+    // Fails closed: without the store, one payment could be built many times (fourth review of #267).
+    const first = await redis.set(usedKey, 1, { nx: true, ex: 3600 }).catch(() => undefined);
+    if (first === undefined) return refuse('the trade store is unavailable, try again shortly', 503);
     if (!first) return refuse('this payment was already used for a trade; sign a new one', 409);
   }
   const stage = { kyber: false };
@@ -59,10 +61,12 @@ async function handler(request: NextRequest) {
   // A failure before KyberSwap was asked (a tape or pool read, 5xx) frees the payment for a retry with the same header.
   // Once KyberSwap was asked the payment stays used, so free retries can't spend its shared budget (review of #267).
   if (usedKey && res.status >= 500 && !stage.kyber) await redis.del(usedKey).catch(() => undefined);
-  // A refusal after KyberSwap was asked is free: it counts toward the hour's low site-wide cap (bookkeeping, never fails).
+  // A refusal after KyberSwap was asked is free. One the caller can cause (a 4xx: a revert it set up by moving its tokens
+  // or revoking, a cost or price refusal) counts against its own wallet; only a failure it can't cause (5xx: KyberSwap or
+  // a read failing) counts site-wide, so no caller can fill the site-wide count (fourth review of #267). Bookkeeping.
   if (stage.kyber && res.status >= 400) {
-    const key = refusalKey();
-    await redis.pipeline().incr(key).expire(key, 2 * 3600).exec().catch(() => undefined);
+    const key = res.status >= 500 ? refusalKey('all') : refusalKey(account.toLowerCase());
+    await redis.pipeline().incr(key).expire(key, 3 * 3600).exec().catch(() => undefined);
   }
   return res;
 }
@@ -70,17 +74,27 @@ async function handler(request: NextRequest) {
 /** The x402 fee in raw USDC ("$0.02" → 20000), which the paying wallet must keep besides a buy. */
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
 
-/** Free refusals after KyberSwap was asked, site-wide, per hour (third review of #267): only these count toward the low
- *  cap, so paid builds can't be bought to block every agent, and free ones can't spend the shared KyberSwap budget. */
-const MAX_KYBER_REFUSALS_PER_HOUR = 120;
-const refusalKey = (now = Date.now()) => `agenttrade:kyberrefusals:${Math.floor(now / 3_600_000)}`;
+/** Free refusals after KyberSwap was asked (reviews of #267), counted over the current and the previous clock hour so a
+ *  burst across :00 can't double: per paying wallet for those it can cause (4xx), site-wide only for failures no caller
+ *  can cause (5xx). Paid builds never count, so they can't be bought to block every agent. */
+const MAX_WALLET_REFUSALS = 3;
+const MAX_SITE_FAILURES = 120;
+const hourOf = (now: number) => Math.floor(now / 3_600_000);
+const refusalKey = (who: string, hour = hourOf(Date.now())) => `agenttrade:kyberrefusals:${who}:${hour}`;
+async function refusalsLately(who: string): Promise<number> {
+  const h = hourOf(Date.now());
+  const [a, b] = await Promise.all([redis!.get<number>(refusalKey(who, h)), redis!.get<number>(refusalKey(who, h - 1))]).catch(() => [0, 0]);
+  return Number(a ?? 0) + Number(b ?? 0);
+}
 
 async function beforeKyber(stage: { kyber: boolean }, account: `0x${string}`) {
   if (!agentTradeKyberLimiter || !agentTradeWalletLimiter || !redis) throw new SwapError('rate limiter unavailable', 503);
-  const refusals = Number((await redis.get<number>(refusalKey()).catch(() => 0)) ?? 0);
-  if (refusals >= MAX_KYBER_REFUSALS_PER_HOUR) throw new SwapError('agent trades are busy right now, try again later', 503);
-  if (!(await agentTradeWalletLimiter.limit(account.toLowerCase())).success) throw new SwapError('this wallet has built 20 trades in the last hour; try again later', 429);
+  const [site, mine] = await Promise.all([refusalsLately('all'), refusalsLately(account.toLowerCase())]);
+  if (site >= MAX_SITE_FAILURES) throw new SwapError('agent trades are paused after repeated KyberSwap failures; try again in an hour or two', 503);
+  if (mine >= MAX_WALLET_REFUSALS) throw new SwapError(`this wallet had ${MAX_WALLET_REFUSALS} trades refused after a route was built in the last hour or two; try again later`, 429);
+  // The site-wide cap first, so a busy answer doesn't use up the wallet's own hourly builds (fourth review of #267).
   if (!(await agentTradeKyberLimiter.limit('all')).success) throw new SwapError('agent trades are busy right now, try again later', 503);
+  if (!(await agentTradeWalletLimiter.limit(account.toLowerCase())).success) throw new SwapError('this wallet has built 20 trades in the last hour; try again later', 429);
   stage.kyber = true;
 }
 

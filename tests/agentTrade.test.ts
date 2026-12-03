@@ -30,7 +30,7 @@ const fx = vi.hoisted(() => ({
   poolFails: false,
   kyberFails: false,
   poolCostBp: 5,
-  refusals: 0,
+  counts: new Map<string, number>(),
   costBp: 5,
   depthUsd: 2_000_000,
   usdc: BigInt(0) as bigint,
@@ -60,9 +60,9 @@ vi.mock('../lib/server/redis', () => ({
   redis: {
     set: async (k: string) => (fx.nonces.has(k) ? null : (fx.nonces.add(k), 'OK')),
     del: async (k: string) => void fx.nonces.delete(k),
-    get: async () => fx.refusals,
+    get: async (k: string) => fx.counts.get(k) ?? null,
     pipeline: () => {
-      const p = { incr: () => (fx.refusals++, p), expire: () => p, exec: async () => [] };
+      const p = { incr: (k: string) => (fx.counts.set(k, (fx.counts.get(k) ?? 0) + 1), p), expire: () => p, exec: async () => [] };
       return p;
     },
   },
@@ -146,7 +146,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, refusals: 0 });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map() });
 });
 
 describe('payerOf', () => {
@@ -270,17 +270,30 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/limited to \$25,000/);
     expect(fx.kyberCalls).toBe(0);
-    // A good build doesn't count; a refusal after KyberSwap does.
+    // A good build doesn't count; a refusal the caller can cause (4xx) counts for its wallet only, and after 3 that wallet
+    // gets a 429 before KyberSwap; another wallet is unaffected. Only a 5xx after KyberSwap counts site-wide.
+    const wallet = (n: number) => [...fx.counts.entries()].filter(([k]) => !k.includes(':all:')).reduce((a, [, v]) => a + v, n);
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
-    expect(fx.refusals).toBe(0);
-    fx.costBp = 45;
-    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(422);
-    expect(fx.refusals).toBe(1);
-    // At the hour's cap, nothing more reaches KyberSwap.
-    fx.costBp = 5;
-    fx.refusals = 120;
+    expect(fx.counts.size).toBe(0);
+    fx.sim = 'reverts';
+    for (let i = 0; i < 3; i++) expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(422);
+    expect(wallet(0)).toBe(3);
+    fx.sim = 'ok';
+    const before = fx.kyberCalls;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(429);
+    expect(fx.kyberCalls).toBe(before);
+    const other = getAddress('0x00000000000000000000000000000000000000c3');
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', other)).status).toBe(200);
+    expect([...fx.counts.keys()].some((k) => k.includes(':all:'))).toBe(false);
+    fx.kyberFails = true;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', other)).status).toBe(502);
+    fx.kyberFails = false;
+    expect([...fx.counts.entries()].find(([k]) => k.includes(':all:'))?.[1]).toBe(1);
+    // At the site-wide cap (failures no caller caused), nothing more reaches KyberSwap.
+    const hour = Math.floor(Date.now() / 3_600_000);
+    fx.counts.set(`agenttrade:kyberrefusals:all:${hour - 1}`, 119);
     const calls = fx.kyberCalls;
-    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(503);
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', other)).status).toBe(503);
     expect(fx.kyberCalls).toBe(calls);
   });
 
