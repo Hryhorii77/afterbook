@@ -282,6 +282,9 @@ export function buildBrief(
     sized = sized.filter((l) => l.verdict === 'buy');
   }
 
+  // The checks' reasons before sizing added its own ("A $100 buy would cost about…"): with no basket nothing is sized,
+  // so a passing leg goes back to these (agents' feedback, 2026-12-03).
+  const checkedReasons = new Map(legs.map((l) => [l.symbol, [...l.reasons]]));
   // Sizing ran on copies: write the outcome back, so the legs the API returns say what was sized or dropped.
   for (const t of lastTrial) {
     const l = legs.find((x) => x.symbol === t.symbol);
@@ -363,7 +366,7 @@ export function buildBrief(
     for (const l of legs) {
       if (l.verdict !== 'buy') continue;
       const why = `It passed its checks, but there is no basket, so nothing is bought: ${shortfall}`;
-      Object.assign(l, { verdict: 'skip' as const, decidedBy: why, reasons: [...l.reasons, why], usd: undefined, shares: undefined, cutBy: undefined });
+      Object.assign(l, { verdict: 'skip' as const, decidedBy: why, reasons: [...(checkedReasons.get(l.symbol) ?? []), why], usd: undefined, shares: undefined, costBp: undefined, cutBy: undefined });
     }
     return { ...base, picks: null, shortfall, suggestion, investedUsd: 0, cashUsd: input.budgetUsd, basket: null, assumptions: [] };
   }
