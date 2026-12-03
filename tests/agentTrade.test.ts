@@ -31,6 +31,9 @@ const fx = vi.hoisted(() => ({
   kyberFails: false,
   poolCostBp: 5,
   counts: new Map<string, number>(),
+  eth: BigInt(10) ** BigInt(18),
+  code: undefined as string | undefined,
+  declared: new Map<string, Record<string, number>>(),
   costBp: 5,
   depthUsd: 2_000_000,
   usdc: BigInt(0) as bigint,
@@ -62,7 +65,15 @@ vi.mock('../lib/server/redis', () => ({
     del: async (k: string) => void fx.nonces.delete(k),
     get: async (k: string) => fx.counts.get(k) ?? null,
     pipeline: () => {
-      const p = { incr: (k: string) => (fx.counts.set(k, (fx.counts.get(k) ?? 0) + 1), p), expire: () => p, exec: async () => [] };
+      const d = (k: string) => fx.declared.get(k) ?? (fx.declared.set(k, {}), fx.declared.get(k)!);
+      const p = {
+        incr: (k: string) => (fx.counts.set(k, (fx.counts.get(k) ?? 0) + 1), p),
+        expire: () => p,
+        hsetnx: (k: string, f: string, v: number) => ((d(k)[f] ??= v), p),
+        hset: (k: string, o: Record<string, number>) => (Object.assign(d(k), o), p),
+        hincrby: (k: string, f: string, n: number) => ((d(k)[f] = (d(k)[f] ?? 0) + n), p),
+        exec: async () => [],
+      };
       return p;
     },
   },
@@ -123,6 +134,9 @@ vi.mock('../lib/market/quote', () => ({
   getClient: () => ({
     readContract: async ({ functionName, address }: { functionName: string; address: string }) =>
       functionName === 'allowance' ? fx.allowance : getAddress(address) === USDC_ADDR && fx.usdc > BigInt(0) ? fx.usdc : fx.balance,
+    getBalance: async () => fx.eth,
+    getCode: async () => fx.code,
+    getGasPrice: async () => BigInt(10_000_000), // 0.01 gwei: 600k gas = 0.000006 ETH
     simulateCalls: async ({ calls }: { calls: { to: string; data: string }[] }) => {
       fx.simCalls = calls;
       if (fx.sim === 'unknown') throw new Error('method not supported');
@@ -146,7 +160,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map() });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
 });
 
 describe('payerOf', () => {
@@ -295,6 +309,32 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     const calls = fx.kyberCalls;
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', other)).status).toBe(503);
     expect(fx.kyberCalls).toBe(calls);
+  });
+
+  it('gas: a plain wallet without ETH for it is refused before KyberSwap; a contract wallet isn’t checked', async () => {
+    fx.eth = BigInt(5_000_000_000_000); // 0.000005 ETH, under 0.000006
+    const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/too little ETH on Base for gas/);
+    expect(fx.kyberCalls).toBe(0);
+    fx.code = '0x6080'; // a smart-contract wallet: a paymaster may pay
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
+  });
+
+  it('records each wallet’s declaration on a built trade, and offers the trade until validUntil (a minute)', async () => {
+    const t0 = Date.now();
+    const body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    const until = Date.parse(body.validUntil);
+    expect(until - t0).toBeGreaterThanOrEqual(59_000);
+    expect(until - t0).toBeLessThan(70_000);
+    await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    const rec = fx.declared.get(`agenttrade:declared:${PAYER.toLowerCase()}`)!;
+    expect(rec.builds).toBe(2);
+    expect(rec.firstAt).toBeLessThanOrEqual(rec.lastAt);
+    // A refused call records nothing.
+    fx.declared.clear();
+    await call('symbol=NVDAc&side=buy&usdcIn=100');
+    expect(fx.declared.size).toBe(0);
   });
 
   it('the site-wide KyberSwap cap; a payment that reached KyberSwap stays used even after a 5xx', async () => {

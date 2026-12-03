@@ -195,7 +195,7 @@ export const X402_DISCOVERY = {
       usdcIn: { type: 'number', minimum: PLAN_LIMITS.minLegUsd, maximum: 25_000, description: `A buy: USDC to spend (the plan's checks may size it down to stay inside maxCostBp)` },
       tokensIn: { type: 'string', pattern: '^[0-9]{1,12}(\\.[0-9]{1,8})?$', description: 'A sell: how many stock tokens to sell, e.g. 0.5 (at most 8 decimals, the tokens’ own)' },
       slippageBps: { type: 'integer', minimum: 10, maximum: 100, description: 'The most the fill may come in under the quote, in bp (default 50)' },
-      notUsPerson: { type: 'string', enum: ['true'], description: 'Required: the agent’s operator declares the paying wallet’s owner is not in the US, the UK, a sanctioned country or region, or anywhere local law prohibits tokenized stocks' },
+      notUsPerson: { type: 'string', enum: ['true'], description: 'Required: the agent’s operator declares the paying wallet’s owner is not a US person and not in a sanctioned country or region, or anywhere local law prohibits tokenized stocks' },
       ...LIMITS,
     },
     required: ['symbol', 'side', 'notUsPerson'],

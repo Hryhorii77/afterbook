@@ -1,6 +1,7 @@
 // GET /api/v1/x402/trade: a checked swap for the agent's own wallet to sign and send (owner, 2026-12-03, $0.02).
 // The wallet is the one that paid for the call; the agent's operator declares its owner is eligible (notUsPerson=true:
-// not in the US, the UK, a sanctioned region or anywhere tokenized stocks are prohibited). There is no IP gate: an
+// not a US person, not in a sanctioned region or anywhere tokenized stocks are prohibited; the UK is allowed, as on the
+// site, owner 2026-12-04; each wallet's declaration is recorded). There is no IP gate: an
 // agent's server location says nothing about its user (Bankr's stock gate is per account, and a raw transaction its
 // skill sends isn't documented as gated). A buy passes the trade plan's own checks first (checkPlan: the gap, earnings,
 // the cost limit, the $25k and 10%-of-pool caps), and may be sized down by them; a sell must be worth $10 to $25k and
@@ -72,6 +73,9 @@ async function handler(request: NextRequest) {
 }
 
 /** The x402 fee in raw USDC ("$0.02" → 20000), which the paying wallet must keep besides a buy. */
+/** How long a built trade is offered for: KyberSwap's route goes stale. */
+const VALID_FOR_MS = 60_000;
+
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
 
 /** Free refusals after KyberSwap was asked (reviews of #267), counted over the current and the previous clock hour so a
@@ -144,6 +148,11 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: { k
     const { swap, transactions, check } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, beforeKyber: () => beforeKyber(stage, account) });
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
+    // A record of the eligibility declaration behind each built trade (owner, 2026-12-04): when this wallet first and last
+    // declared notUsPerson=true. Kept with no expiry, one small hash per wallet. Bookkeeping: never fails the trade.
+    const now = Date.now();
+    const decl = `agenttrade:declared:${account.toLowerCase()}`;
+    await redis!.pipeline().hsetnx(decl, 'firstAt', now).hset(decl, { lastAt: now }).hincrby(decl, 'builds', 1).exec().catch((err) => console.error('[/api/v1/x402/trade] declaration record', err instanceof Error ? err.message : err));
     return NextResponse.json({
       symbol: stock.symbol,
       side,
@@ -152,6 +161,8 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: { k
       quote: swap.quote,
       minAmountOut: swap.minAmountOut,
       slippageBps,
+      // When to stop: KyberSwap's route goes stale, so after this call again (with a new payment) rather than send.
+      validUntil: new Date(Date.now() + VALID_FOR_MS).toISOString(),
       // Send in order from `account`, each after the one before is mined. The swap's minimum protects the fill; a
       // route goes stale, so send within a minute or call again.
       transactions,

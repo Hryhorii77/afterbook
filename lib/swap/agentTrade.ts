@@ -81,6 +81,9 @@ export interface AgentTradeOptions {
   beforeKyber: () => Promise<void>;
 }
 
+/** Gas for an approval plus a router swap, with room (a swap through several pools can use 400k). */
+export const GAS_FOR_TRADE = BigInt(600_000);
+
 /** Room between the plan's cost model and KyberSwap's real route (a route can split across venues). */
 export const COST_BUFFER_BP = 10;
 /** A sell is capped like a buy (MAX_BUY_DEPTH_SHARE of the live pool, at the pool's mid): the site shows a person the
@@ -142,6 +145,13 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     );
   }
   if (usdcBalance != null && usdcBalance < opts.keepUsdcRaw) throw new SwapError(`the paying wallet ${account} needs $${(Number(opts.keepUsdcRaw) / 1e6).toFixed(2)} of USDC for this call's fee`, 422);
+  // Gas (owner, 2026-12-04): a plain wallet with too little ETH couldn't send what it is given. A smart-contract wallet
+  // is not checked: its gas may be paid by someone else (a paymaster).
+  const [ethWei, code, gasPrice] = await Promise.all([client.getBalance({ address: account }), client.getCode({ address: account }), client.getGasPrice()]);
+  const needWei = gasPrice * GAS_FOR_TRADE;
+  if (!code && ethWei < needWei) {
+    throw new SwapError(`the paying wallet ${account} has too little ETH on Base for gas (about ${(Number(needWei) / 1e18).toFixed(6)} ETH needed)`, 422);
+  }
 
   // The pool, read strictly before KyberSwap is asked: the sell cap needs it, and the fill check after the build.
   const pool = await readPoolState(req.stock, client)
