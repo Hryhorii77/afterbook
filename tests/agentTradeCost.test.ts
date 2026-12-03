@@ -33,3 +33,15 @@ describe('the paid route directory', () => {
     expect(PAID.map((r) => r.route.replace('/api/v1/x402/', '')).sort()).toEqual(Object.keys(X402_DISCOVERY).sort());
   });
 });
+
+describe("AGENTS.md's verify recipe", () => {
+  it('gives the right 4-byte selectors for the router and the approval', async () => {
+    const { toFunctionSelector } = await import('viem');
+    const { buildAgentsMd } = await import('../lib/agent/agentsMd');
+    const md = buildAgentsMd();
+    const desc = '(address,address,address[],uint256[],address[],uint256[],address,uint256,uint256,uint256,bytes)';
+    expect(md).toContain(`starts with ${toFunctionSelector(`swap((address,address,bytes,${desc},bytes))`)} (swap)`);
+    expect(md).toContain(`or ${toFunctionSelector(`swapSimpleMode(address,${desc},bytes,bytes)`)} (swapSimpleMode)`);
+    expect(md).toContain(`with ${toFunctionSelector('approve(address,uint256)')} (approve)`);
+  });
+});

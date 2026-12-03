@@ -3,7 +3,9 @@
 // not in the US, the UK, a sanctioned region or anywhere tokenized stocks are prohibited). There is no IP gate: an
 // agent's server location says nothing about its user (Bankr's stock gate is per account, and a raw transaction its
 // skill sends isn't documented as gated). A buy passes the trade plan's own checks first (checkPlan: the gap, earnings,
-// the cost limit, the $25k and 10%-of-pool caps), and may be sized down by them; a sell gets the swap's caps and checks.
+// the cost limit, the $25k and 10%-of-pool caps), and may be sized down by them; a sell must be worth $10 to $25k and
+// at most 10% of the pool. Both sides are held to maxCostBp, first on the pool's own simulated fill (before KyberSwap is
+// asked), then on the real quote, and must be within 1% of the pool.
 // Built by lib/swap/agentTrade.ts on the same buildSwap/checkSwapCalldata path as the site. Read-only: Afterbook never
 // signs or sends. Any refusal is a status of 400 or more (4xx, or 502/503 when a read or KyberSwap fails) and isn't charged
 // (x402 settles only answers under 400).

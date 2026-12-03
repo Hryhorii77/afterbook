@@ -14,7 +14,9 @@ import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, i
 import { decodePaymentSignatureHeader } from '@x402/core/http';
 import { getClient, midPriceUsd, MULTIPLIER_ONE, poolDepth, readPoolState, type PoolState } from '../market/quote';
 import { USDC, type CbStock } from '../stocks/tokens';
-import { getLiquidityDistribution } from '../market/depth';
+import { getLiquidityDistribution, type LiquidityDistribution } from '../market/depth';
+import { simulateBuy, simulateSell } from '../market/swapSim';
+import { PLAN_LIMITS } from '../agent/limits';
 import { poolFillProblem } from './swapFloor';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
 import { dryRunVerdict } from './dryRun';
@@ -95,6 +97,25 @@ export function quoteCostBp(swap: Pick<SwapTx, 'quote'>, stock: CbStock, state: 
   return paid > 0 ? Math.round((1 - got / paid) * 100_000) / 10 : Infinity;
 }
 
+/** What the stock's own pool alone would charge for this trade, in bp against its mid (the pool's real liquidity walked
+ *  with its live fee, lib/market/swapSim.ts): the cost check run before KyberSwap is asked. KyberSwap may route better
+ *  through other venues, rarely by much; Infinity when the pool can't fill it within its read window. */
+export function poolSimCostBp(req: SwapRequest, state: PoolState, dist: LiquidityDistribution): number {
+  const mult = Number(state.multiplier) / MULTIPLIER_ONE;
+  const stock = req.stock;
+  let out: number;
+  if (req.side === 'buy') {
+    const r = simulateBuy(state, dist, stock, Number(req.amountIn) / 10 ** USDC.decimals);
+    if (r.exhaustedWindow) return Infinity;
+    out = (r.sharesOut / mult) * 10 ** stock.decimals;
+  } else {
+    const r = simulateSell(state, dist, stock, (Number(req.amountIn) / 10 ** stock.decimals) * mult);
+    if (r.exhaustedWindow) return Infinity;
+    out = r.usdcOut * 10 ** USDC.decimals;
+  }
+  return quoteCostBp({ quote: { side: req.side, amountIn: req.amountIn.toString(), amountOut: String(Math.floor(out)) } as SwapTx['quote'] }, stock, state);
+}
+
 /** Builds the trade for `account`. Refuses (SwapError, 400 or more, not charged) when the wallet holds too little (a buy
  *  keeps the x402 fee too), a sell is over 10% of the pool, the quote is over 1% worse than the stock's own pool would
  *  pay or costs more than `maxCostBp`, or the dry run on Base says the calls would revert. A dry run the node can't do
@@ -127,6 +148,21 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     .then(async (state) => ({ state, dist: await getLiquidityDistribution(req.stock, state, client, true) }))
     .catch(() => null);
   if (!pool) throw new SwapError(`could not read ${req.stock.symbol}'s pool to check the trade; try again`, 503);
+  // Before KyberSwap is asked (re-review of #267: a free refusal after it spends the shared budget, and enough of them
+  // could fill the site-wide hour): a sell worth under the plan's $10 minimum, and a trade the stock's own pool would
+  // already fill over the cost limit, are refused here from the pool read alone.
+  const tokenUsd = midPriceUsd(pool.state, req.stock) * (Number(pool.state.multiplier) / MULTIPLIER_ONE);
+  const valueUsd = req.side === 'buy' ? Number(req.amountIn) / 10 ** USDC.decimals : (Number(req.amountIn) / 10 ** req.stock.decimals) * tokenUsd;
+  if (!(valueUsd >= PLAN_LIMITS.minLegUsd)) throw new SwapError(`a trade must be worth at least $${PLAN_LIMITS.minLegUsd} at the pool's price`, 422);
+  const sim = poolSimCostBp(req, pool.state, pool.dist);
+  if (!(sim <= opts.maxCostBp + COST_BUFFER_BP)) {
+    throw new SwapError(
+      Number.isFinite(sim)
+        ? `refused: ${req.stock.symbol}'s pool would fill this ${req.side} at about ${sim.toFixed(1)} bp against its price, over your ${opts.maxCostBp} bp limit; try a smaller amount or a higher maxCostBp`
+        : `refused: that is more than ${req.stock.symbol}'s pool can fill within 25% of its price; try a smaller amount`,
+      422,
+    );
+  }
   if (req.side === 'sell') {
     const sellUsd = (Number(req.amountIn) / 10 ** req.stock.decimals) * midPriceUsd(pool.state, req.stock) * (Number(pool.state.multiplier) / MULTIPLIER_ONE);
     const depth = poolDepth(pool.state, req.stock).totalUsd;

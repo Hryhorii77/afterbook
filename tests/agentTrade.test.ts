@@ -29,6 +29,7 @@ const fx = vi.hoisted(() => ({
   fill: null as string | null,
   poolFails: false,
   kyberFails: false,
+  poolCostBp: 5,
   costBp: 5,
   depthUsd: 2_000_000,
   usdc: BigInt(0) as bigint,
@@ -59,6 +60,11 @@ vi.mock('../lib/server/redis', () => ({
 }));
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
 vi.mock('../lib/swap/swapFloor', () => ({ poolFillProblem: () => fx.fill }));
+// The pool's own fill at the mock's $100 a token, less fx.poolCostBp (the cost check before KyberSwap is asked).
+vi.mock('../lib/market/swapSim', () => ({
+  simulateBuy: (_s: unknown, _d: unknown, _st: unknown, usdcIn: number) => ({ sharesOut: (usdcIn / 100) * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),
+  simulateSell: (_s: unknown, _d: unknown, _st: unknown, sharesIn: number) => ({ usdcOut: sharesIn * 100 * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),
+}));
 vi.mock('../lib/swap/swapLog', () => ({ rememberBuiltSwap: async (...a: unknown[]) => void fx.remembered.push(a) }));
 vi.mock('../lib/agent/runPlan', () => ({
   checkPlan: async () => ({
@@ -131,7 +137,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5 });
 });
 
 describe('payerOf', () => {
@@ -234,6 +240,18 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/sells are limited to about \$40/);
+    expect(fx.kyberCalls).toBe(0);
+  });
+
+  it('cheap refusals never reach KyberSwap: a sell under $10 at the pool’s price, and a trade the pool alone fills over the cost limit', async () => {
+    let res = await call('symbol=NVDAc&side=sell&tokensIn=0.00000001&maxCostBp=1&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/at least \$10/);
+    fx.poolCostBp = 45;
+    res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/pool would fill this sell at about 45\.0 bp/);
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(422);
     expect(fx.kyberCalls).toBe(0);
   });
 
