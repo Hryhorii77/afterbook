@@ -57,18 +57,18 @@ async function handler(request: NextRequest) {
     if (first === undefined) return refuse('the trade store is unavailable, try again shortly', 503);
     if (!first) return refuse('this payment was already used for a trade; sign a new one', 409);
   }
-  const stage = { kyber: false };
+  const stage: Stage = { kyber: false, failKey: null };
   const res = await build(params, account, stage, payment.undeployed);
   // A failure before KyberSwap was asked (a tape or pool read, 5xx) frees the payment for a retry with the same header.
   // Once KyberSwap was asked the payment stays used, so free retries can't spend its shared budget (review of #267).
   if (usedKey && res.status >= 500 && !stage.kyber) await redis.del(usedKey).catch(() => undefined);
-  // A refusal or failure after KyberSwap was asked is free, so it counts against the paying wallet; a KyberSwap failure
-  // (5xx) also adds the wallet to the breaker's set of failing wallets (fifth review of #267). Bookkeeping, never fails.
-  if (stage.kyber && res.status >= 400) {
-    const wallet = account.toLowerCase();
-    const fk = failKey(wallet);
-    const p = redis.pipeline().incr(fk).expire(fk, 2 * 3600);
-    if (res.status >= 500) p.sadd(breakerKey(), wallet).expire(breakerKey(), 3 * 600);
+  // A refusal or failure after KyberSwap was asked is free, so it counts against the paying wallet. The count was already
+  // taken before KyberSwap was asked (so parallel calls can't all get past the cap, sixth review of #267): a built trade
+  // gives it back. A KyberSwap failure (5xx) also adds the wallet to the breaker's set of failing wallets. Bookkeeping.
+  if (stage.failKey) {
+    const p = redis.pipeline();
+    if (res.status < 400) p.decr(stage.failKey);
+    else if (res.status >= 500) p.sadd(breakerKey(), account.toLowerCase()).expire(breakerKey(), 3 * 600);
     await p.exec().catch(() => undefined);
   }
   return res;
@@ -94,30 +94,44 @@ const HALF_HOUR = 30 * 60_000;
 const TEN_MIN = 10 * 60_000;
 const failKey = (wallet: string, slot = Math.floor(Date.now() / HALF_HOUR)) => `agenttrade:fails:${wallet}:${slot}`;
 const breakerKey = (slot = Math.floor(Date.now() / TEN_MIN)) => `agenttrade:kyberfailwallets:${slot}`;
-async function walletFailures(wallet: string): Promise<number> {
-  const s = Math.floor(Date.now() / HALF_HOUR);
-  const [a, b] = await Promise.all([redis!.get<number>(failKey(wallet, s)), redis!.get<number>(failKey(wallet, s - 1))]).catch(() => [0, 0]);
-  return Number(a ?? 0) + Number(b ?? 0);
-}
 async function breakerWallets(): Promise<number> {
   const s = Math.floor(Date.now() / TEN_MIN);
   const [a, b] = await Promise.all([redis!.scard(breakerKey(s)), redis!.scard(breakerKey(s - 1))]).catch(() => [0, 0]);
   return Math.max(Number(a ?? 0), Number(b ?? 0));
 }
 
-async function beforeKyber(stage: { kyber: boolean }, account: `0x${string}`) {
+interface Stage {
+  /** KyberSwap was asked for a route (the payment then stays used). */
+  kyber: boolean;
+  /** The wallet's failure count taken for this build, given back if it succeeds. */
+  failKey: string | null;
+}
+
+async function beforeKyber(stage: Stage, account: `0x${string}`) {
   if (!agentTradeKyberLimiter || !agentTradeWalletLimiter || !redis) throw new SwapError('rate limiter unavailable', 503);
   const wallet = account.toLowerCase();
-  const [breaker, mine] = await Promise.all([breakerWallets(), walletFailures(wallet)]);
-  if (breaker >= BREAKER_WALLETS) throw new SwapError('agent trades are paused for a few minutes after KyberSwap failed for several wallets; try again in about 10 minutes', 503);
-  if (mine >= MAX_WALLET_FAILURES) throw new SwapError(`this wallet had ${MAX_WALLET_FAILURES} trades refused or failed after a route was built in the last 30 to 60 minutes; try again later`, 429);
+  if ((await breakerWallets()) >= BREAKER_WALLETS) throw new SwapError('agent trades are paused for a few minutes after KyberSwap failed for several wallets; try again in about 10 minutes', 503);
   // The wallet's own hourly builds first: a wallet over them must never take a site-wide slot (fifth review of #267).
   if (!(await agentTradeWalletLimiter.limit(wallet)).success) throw new SwapError('this wallet has built 20 trades in the last hour; try again later', 429);
-  if (!(await agentTradeKyberLimiter.limit('all')).success) throw new SwapError('agent trades are busy right now, try again later', 503);
+  // Take one failure up front, atomically (INCR), and check the total with it: parallel calls each see the others'.
+  const slot = Math.floor(Date.now() / HALF_HOUR);
+  const key = failKey(wallet, slot);
+  const taken = await redis.pipeline().incr(key).expire(key, 2 * 3600).get<number>(failKey(wallet, slot - 1)).exec<[number, number, number | null]>().catch(() => null);
+  if (!taken) throw new SwapError('the trade store is unavailable, try again shortly', 503);
+  if (Number(taken[0]) + Number(taken[2] ?? 0) > MAX_WALLET_FAILURES) {
+    await redis.decr(key).catch(() => undefined);
+    throw new SwapError(`this wallet had ${MAX_WALLET_FAILURES} trades refused or failed after a route was built in the last 30 to 60 minutes; try again later`, 429);
+  }
+  stage.failKey = key;
+  if (!(await agentTradeKyberLimiter.limit('all')).success) {
+    await redis.decr(key).catch(() => undefined);
+    stage.failKey = null;
+    throw new SwapError('agent trades are busy right now, try again later', 503);
+  }
   stage.kyber = true;
 }
 
-async function build(params: URLSearchParams, account: `0x${string}`, stage: { kyber: boolean }, undeployed: boolean): Promise<NextResponse> {
+async function build(params: URLSearchParams, account: `0x${string}`, stage: Stage, undeployed: boolean): Promise<NextResponse> {
 
   const stock = getStock(params.get('symbol') ?? '');
   if (!stock) return refuse('unknown symbol');
@@ -164,7 +178,7 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: { k
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
     // A record of the eligibility declaration behind each built trade (owner, 2026-12-04): when this wallet first and last
-    // declared notUsPerson=true. Kept with no expiry, one small hash per wallet. Bookkeeping: never fails the trade.
+    // declared notUsPerson=true. One small hash per wallet (expiry below). Bookkeeping: never fails the trade.
     const now = Date.now();
     const decl = `agenttrade:declared:${account.toLowerCase()}`;
     // Kept 400 days from the last build, like the swap log; `version` names the declaration's wording, so a record shows
@@ -202,7 +216,7 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
         ...bazaarListing('trade'),
         accepts: { scheme: 'exact', price: X402_PRICE, network: X402_NETWORK, payTo: X402_PAYOUT_ADDRESS! },
         description:
-          'A checked swap between USDC and one of Afterbook’s tracked Coinbase tokenized stocks on Base, built for the wallet that pays for this call: an exact approval if needed, then the KyberSwap router call, each with Afterbook’s Builder Code, dry-run on Base. Buys pass the trade plan’s checks first. The agent’s wallet signs and sends; Afterbook never does. Requires notUsPerson=true.',
+          'A checked swap between USDC and one of Afterbook’s tracked Coinbase tokenized stocks on Base, built for the wallet that pays for this call: an exact approval if needed, then the KyberSwap router call, each with Afterbook’s Builder Code, and simulated on Base first when the node supports it. Buys pass the trade plan’s checks first. The agent’s wallet signs and sends; Afterbook never does. Requires notUsPerson=true.',
       }),
       getX402Server(),
     ))

@@ -62,27 +62,35 @@ vi.mock('../lib/server/ratelimit', () => ({
   agentTradeWalletLimiter: { limit: async () => ({ success: fx.walletOk }) },
 }));
 vi.mock('../lib/server/readGuard', () => ({ limitRead: () => null }));
-vi.mock('../lib/server/redis', () => ({
-  redis: {
-    set: async (k: string) => (fx.nonces.has(k) ? null : (fx.nonces.add(k), 'OK')),
-    del: async (k: string) => void fx.nonces.delete(k),
-    get: async (k: string) => fx.counts.get(k) ?? null,
-    scard: async (k: string) => fx.sets.get(k)?.size ?? 0,
-    pipeline: () => {
-      const d = (k: string) => fx.declared.get(k) ?? (fx.declared.set(k, {}), fx.declared.get(k)!);
-      const p = {
-        incr: (k: string) => (fx.counts.set(k, (fx.counts.get(k) ?? 0) + 1), p),
-        sadd: (k: string, v: string) => ((fx.sets.get(k) ?? (fx.sets.set(k, new Set()), fx.sets.get(k)!)).add(v), p),
-        expire: () => p,
-        hsetnx: (k: string, f: string, v: number) => ((d(k)[f] ??= v), p),
-        hset: (k: string, o: Record<string, number | string>) => (Object.assign(d(k), o), p),
-        hincrby: (k: string, f: string, n: number) => ((d(k)[f] = Number(d(k)[f] ?? 0) + n), p),
-        exec: async () => [],
-      };
-      return p;
+vi.mock('../lib/server/redis', () => {
+  const bump = (k: string, n: number) => (fx.counts.set(k, (fx.counts.get(k) ?? 0) + n), fx.counts.get(k)!);
+  return {
+    redis: {
+      set: async (k: string) => (fx.nonces.has(k) ? null : (fx.nonces.add(k), 'OK')),
+      del: async (k: string) => void fx.nonces.delete(k),
+      get: async (k: string) => fx.counts.get(k) ?? null,
+      decr: async (k: string) => bump(k, -1),
+      scard: async (k: string) => fx.sets.get(k)?.size ?? 0,
+      pipeline: () => {
+        // Each command runs at once, as one atomic step would, and exec returns their results in order.
+        const out: unknown[] = [];
+        const d = (k: string) => fx.declared.get(k) ?? (fx.declared.set(k, {}), fx.declared.get(k)!);
+        const p = {
+          incr: (k: string) => (out.push(bump(k, 1)), p),
+          decr: (k: string) => (out.push(bump(k, -1)), p),
+          get: (k: string) => (out.push(fx.counts.get(k) ?? null), p),
+          sadd: (k: string, v: string) => (out.push((fx.sets.get(k) ?? (fx.sets.set(k, new Set()), fx.sets.get(k)!)).add(v).size), p),
+          expire: () => (out.push(1), p),
+          hsetnx: (k: string, f: string, v: number) => (out.push((d(k)[f] ??= v)), p),
+          hset: (k: string, o: Record<string, number | string>) => (out.push(Object.assign(d(k), o)), p),
+          hincrby: (k: string, f: string, n: number) => (out.push((d(k)[f] = Number(d(k)[f] ?? 0) + n)), p),
+          exec: async () => out,
+        };
+        return p;
+      },
     },
-  },
-}));
+  };
+});
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
 vi.mock('../lib/swap/swapFloor', () => ({ poolFillProblem: () => fx.fill }));
 // The pool's own fill at the mock's $100 a token, less fx.poolCostBp (the cost check before KyberSwap is asked).
@@ -292,7 +300,7 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
   });
 
   it('refusals and KyberSwap failures after a route count against the wallet: 5, then a 429 before KyberSwap; others unaffected', async () => {
-    const hits = () => [...fx.counts.entries()].filter(([k]) => k.startsWith('agenttrade:fails:')).reduce((a, [, v]) => a + v, 0);
+    const hits = () => [...fx.counts.entries()].filter(([k]) => k.startsWith('agenttrade:fails:') && k.includes(PAYER.toLowerCase())).reduce((a, [, v]) => a + v, 0);
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
     expect(hits()).toBe(0); // a good build never counts
     fx.sim = 'reverts';
@@ -306,6 +314,15 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(429);
     expect(fx.kyberCalls).toBe(before);
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', getAddress('0x00000000000000000000000000000000000000c3'))).status).toBe(200);
+  });
+
+  it('parallel calls can’t all get past the cap: the failure is counted before KyberSwap is asked', async () => {
+    fx.sim = 'reverts';
+    const results = await Promise.all(Array.from({ length: 20 }, () => call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')));
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((x) => x === 422)).toHaveLength(5);
+    expect(statuses.filter((x) => x === 429)).toHaveLength(15);
+    expect(fx.kyberCalls).toBe(5);
   });
 
   it('a wallet over its 20 an hour never takes a site-wide slot (the wallet is checked first)', async () => {
