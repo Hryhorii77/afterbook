@@ -59,14 +59,26 @@ async function handler(request: NextRequest) {
   // A failure before KyberSwap was asked (a tape or pool read, 5xx) frees the payment for a retry with the same header.
   // Once KyberSwap was asked the payment stays used, so free retries can't spend its shared budget (review of #267).
   if (usedKey && res.status >= 500 && !stage.kyber) await redis.del(usedKey).catch(() => undefined);
+  // A refusal after KyberSwap was asked is free: it counts toward the hour's low site-wide cap (bookkeeping, never fails).
+  if (stage.kyber && res.status >= 400) {
+    const key = refusalKey();
+    await redis.pipeline().incr(key).expire(key, 2 * 3600).exec().catch(() => undefined);
+  }
   return res;
 }
 
 /** The x402 fee in raw USDC ("$0.02" → 20000), which the paying wallet must keep besides a buy. */
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
 
+/** Free refusals after KyberSwap was asked, site-wide, per hour (third review of #267): only these count toward the low
+ *  cap, so paid builds can't be bought to block every agent, and free ones can't spend the shared KyberSwap budget. */
+const MAX_KYBER_REFUSALS_PER_HOUR = 120;
+const refusalKey = (now = Date.now()) => `agenttrade:kyberrefusals:${Math.floor(now / 3_600_000)}`;
+
 async function beforeKyber(stage: { kyber: boolean }, account: `0x${string}`) {
-  if (!agentTradeKyberLimiter || !agentTradeWalletLimiter) throw new SwapError('rate limiter unavailable', 503);
+  if (!agentTradeKyberLimiter || !agentTradeWalletLimiter || !redis) throw new SwapError('rate limiter unavailable', 503);
+  const refusals = Number((await redis.get<number>(refusalKey()).catch(() => 0)) ?? 0);
+  if (refusals >= MAX_KYBER_REFUSALS_PER_HOUR) throw new SwapError('agent trades are busy right now, try again later', 503);
   if (!(await agentTradeWalletLimiter.limit(account.toLowerCase())).success) throw new SwapError('this wallet has built 20 trades in the last hour; try again later', 429);
   if (!(await agentTradeKyberLimiter.limit('all')).success) throw new SwapError('agent trades are busy right now, try again later', 503);
   stage.kyber = true;

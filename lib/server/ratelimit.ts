@@ -93,9 +93,11 @@ export const shareLimiter = redis ? new SafeLimiter('ratelimit:share', 20, '10 m
 // so one visitor's open swap panel (a quote every 15 s plus builds) must not use it up for everyone.
 export const swapLimiter = redis ? new SafeLimiter('ratelimit:swap', 30, '1 m', MINUTE, 15) : null;
 
-// Agent trades (/api/v1/x402/trade) that reach KyberSwap, site-wide (2026-12-03, review of #267): the route shares the
-// panel's KyberSwap budget, and its refusals are free, so the whole route gets one hourly cap on top of the per-wallet one.
-export const agentTradeKyberLimiter = redis ? new SafeLimiter('ratelimit:agenttrade:kyber', 120, '1 h', 60 * 60_000, 30) : null;
+// Agent trades (/api/v1/x402/trade) that reach KyberSwap, site-wide (2026-12-03, reviews of #267): the route shares the
+// panel's KyberSwap budget. Every build that reaches it counts here, with a high cap (a paid build is $0.02, so a low
+// one could be bought out to block every agent); refusals after KyberSwap, which are free, have their own lower hourly
+// count in the route (agentTradeRefusals).
+export const agentTradeKyberLimiter = redis ? new SafeLimiter('ratelimit:agenttrade:kyber', 1200, '1 h', 60 * 60_000, 300) : null;
 // And per paying wallet, so one wallet signing free refusals can't use up the site-wide hour by itself (re-review of #267).
 export const agentTradeWalletLimiter = redis ? new SafeLimiter('ratelimit:agenttrade:wallet', 20, '1 h', 60 * 60_000, 20) : null;
 

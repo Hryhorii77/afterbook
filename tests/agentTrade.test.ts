@@ -30,6 +30,7 @@ const fx = vi.hoisted(() => ({
   poolFails: false,
   kyberFails: false,
   poolCostBp: 5,
+  refusals: 0,
   costBp: 5,
   depthUsd: 2_000_000,
   usdc: BigInt(0) as bigint,
@@ -56,7 +57,15 @@ vi.mock('../lib/server/ratelimit', () => ({
 }));
 vi.mock('../lib/server/readGuard', () => ({ limitRead: () => null }));
 vi.mock('../lib/server/redis', () => ({
-  redis: { set: async (k: string) => (fx.nonces.has(k) ? null : (fx.nonces.add(k), 'OK')), del: async (k: string) => void fx.nonces.delete(k) },
+  redis: {
+    set: async (k: string) => (fx.nonces.has(k) ? null : (fx.nonces.add(k), 'OK')),
+    del: async (k: string) => void fx.nonces.delete(k),
+    get: async () => fx.refusals,
+    pipeline: () => {
+      const p = { incr: () => (fx.refusals++, p), expire: () => p, exec: async () => [] };
+      return p;
+    },
+  },
 }));
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
 vi.mock('../lib/swap/swapFloor', () => ({ poolFillProblem: () => fx.fill }));
@@ -137,7 +146,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5 });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, refusals: 0 });
 });
 
 describe('payerOf', () => {
@@ -253,6 +262,26 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect((await res.json()).error).toMatch(/pool would fill this sell at about 45\.0 bp/);
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(422);
     expect(fx.kyberCalls).toBe(0);
+  });
+
+  it('a sell over $25k is refused before KyberSwap; only refusals after KyberSwap count toward the hour’s site-wide cap', async () => {
+    fx.depthUsd = 10_000_000;
+    let res = await call('symbol=NVDAc&side=sell&tokensIn=270&notUsPerson=true'); // $27,000 at $100
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/limited to \$25,000/);
+    expect(fx.kyberCalls).toBe(0);
+    // A good build doesn't count; a refusal after KyberSwap does.
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
+    expect(fx.refusals).toBe(0);
+    fx.costBp = 45;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(422);
+    expect(fx.refusals).toBe(1);
+    // At the hour's cap, nothing more reaches KyberSwap.
+    fx.costBp = 5;
+    fx.refusals = 120;
+    const calls = fx.kyberCalls;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(503);
+    expect(fx.kyberCalls).toBe(calls);
   });
 
   it('the site-wide KyberSwap cap; a payment that reached KyberSwap stays used even after a 5xx', async () => {

@@ -21,7 +21,7 @@ import { poolFillProblem } from './swapFloor';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
 import { dryRunVerdict } from './dryRun';
 import { buildSwap } from './swapBuild';
-import { decodeSwapDesc, KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, SwapError, tokensFor, type SwapRequest, type SwapTx } from './swap';
+import { decodeSwapDesc, KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD, SwapError, tokensFor, type SwapRequest, type SwapTx } from './swap';
 
 export const BASE_CHAIN_ID = 8453;
 
@@ -154,6 +154,8 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
   const tokenUsd = midPriceUsd(pool.state, req.stock) * (Number(pool.state.multiplier) / MULTIPLIER_ONE);
   const valueUsd = req.side === 'buy' ? Number(req.amountIn) / 10 ** USDC.decimals : (Number(req.amountIn) / 10 ** req.stock.decimals) * tokenUsd;
   if (!(valueUsd >= PLAN_LIMITS.minLegUsd)) throw new SwapError(`a trade must be worth at least $${PLAN_LIMITS.minLegUsd} at the pool's price`, 422);
+  // The build's own $25k cap, here too, so an oversized sell is refused before KyberSwap is asked (third review of #267).
+  if (valueUsd > MAX_SWAP_USD) throw new SwapError(`swaps are limited to $${MAX_SWAP_USD.toLocaleString('en-US')} each`, 422);
   const sim = poolSimCostBp(req, pool.state, pool.dist);
   if (!(sim <= opts.maxCostBp + COST_BUFFER_BP)) {
     throw new SwapError(

@@ -243,7 +243,7 @@ export function buildAgentsMd(): string {
     `| x402 plan, basket, loan-health | ${per(READ_LIMITS.lots)} per IP | HTTP 429 with Retry-After, checked before the payment settles, so a 429 is not charged. |`,
     `| x402 history, lp-range, liquidation-capacity | ${per(READ_LIMITS.lots)} per IP | HTTP 429 with Retry-After, not charged. |`,
     `| x402 tape, quote, execute-link | ${per(READ_LIMITS.read)} per IP | HTTP 429 with Retry-After, not charged. |`,
-    `| x402 trade | ${per(READ_LIMITS.lots)} per IP, 30 a minute and 20 builds an hour per paying wallet, and one build per payment | HTTP 429, or 409 for a payment already used (sign a new one; after a 502 or 503 the same payment can be retried). Not charged. |`,
+    `| x402 trade | ${per(READ_LIMITS.lots)} per IP, 30 a minute and 20 builds an hour per paying wallet, one build per payment, and site-wide caps on builds that reach KyberSwap | HTTP 429, or 409 for a payment already used (sign a new one; after a 502 or 503 the same payment can be retried). Not charged. |`,
     `| The site's own read routes | ${per(READ_LIMITS.read)} per IP for most, ${per(READ_LIMITS.lots)} for /api/lots and /api/loans, ${per(READ_LIMITS.basename)} for /api/basename | HTTP 429 with Retry-After. |`,
     '',
     '- Limits counted in memory (the MCP loan tools, the x402 routes, the site\'s read routes) are per server instance, so they are a brake, not an exact count. Wait for Retry-After before trying again.',
