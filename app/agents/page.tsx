@@ -133,8 +133,9 @@ export default function AgentsPage() {
         <h2>Trade from the agent&apos;s own wallet</h2>
         <p className="geo-note" style={{ marginTop: 0 }}>
           <code>/api/v1/x402/trade</code> builds a checked trade for the wallet that pays for the call, and that wallet signs and sends it. A buy
-          passes the same checks as a plan first; every trade gets the same caps and calldata checks as the site, and is tried on Base before it
-          is handed over. The agent&apos;s operator declares the owner is not a US person (<code>notUsPerson=true</code>). Any refusal is free.
+          passes the same checks as a plan first. Every trade gets the site&apos;s calldata checks and caps ($25,000, and 10% of the pool, for sells
+          too), and is tried on Base before it is handed over when the node supports it. The agent&apos;s operator declares the owner is not a US
+          person (<code>notUsPerson=true</code>). Any refusal is free.
         </p>
         <ol className="agent-steps">
           <li>Call it with the stock, buy or sell, and the amount, paying from the wallet that will trade.</li>
@@ -171,7 +172,7 @@ export default function AgentsPage() {
           <li>Sign for anyone else: a link ends with a person signing in their own wallet, and a paid trade is built only for the wallet that paid for it.</li>
           <li>Pick amounts past the checks: the code caps every trade at $25,000, 10% of the pool and your cost limit.</li>
           <li>Put its own numbers in a link: a link carries only what the code decided, and the page checks it again.</li>
-          <li>Trade for US persons: buying is off in the US and its territories.</li>
+          <li>Trade for US persons: the site&apos;s own swap is off in the US and its territories; the trade route has no IP check and needs the agent&apos;s operator to declare the owner isn&apos;t a US person.</li>
         </ul>
         <p className="geo-note">
           <Link href="/traction" className="page-link">

@@ -61,7 +61,7 @@ The one paid route that returns transactions, for the paying wallet to sign. Fre
 built or paid):
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" https://afterbook.app/api/v1/x402/trade                       # 402 (bare GET: price and payTo)
+curl -s -D - -o /dev/null https://afterbook.app/api/v1/x402/trade | grep -i -E '^HTTP|^payment-required'  # 402, with the header to decode
 curl -s "https://afterbook.app/api/v1/x402/trade?symbol=NVDAc&side=buy&usdcIn=100"                       # free 400: missing notUsPerson
 curl -s "https://afterbook.app/api/v1/x402/trade?symbol=NVDAc&side=sell&usdcIn=100&notUsPerson=true"     # free 400: a sell takes tokensIn
 curl -s -o /dev/null -w "%{http_code}\n" "https://afterbook.app/api/v1/x402/trade?symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true"  # 402
