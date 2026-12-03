@@ -184,6 +184,14 @@ describe('buildBrief', () => {
     const b = run(input({ minStocks: 4 }), steadyOf({ NVDAc: 1_000_000, MUc: 500_000, AMDc: 400_000 }, 0));
     expect(b.picks).toBeNull();
     expect(b.suggestion).toEqual({ minStocks: 3, text: '3 passed. Spread over at least 3?' });
+    // No basket: the legs that passed are not buys and carry no amount (agents' feedback, 2026-12-03).
+    expect(b.legs.length).toBeGreaterThan(0);
+    for (const l of b.legs) {
+      expect(l.verdict).toBe('skip');
+      expect(l.usd).toBeUndefined();
+      expect(l.shares).toBeUndefined();
+    }
+    expect(b.legs[0].decidedBy).toMatch(/no basket, so nothing is bought: 3 stocks pass/);
     const again = run(input({ minStocks: 3 }), steadyOf({ NVDAc: 1_000_000, MUc: 500_000, AMDc: 400_000 }, 0));
     expect(again.picks?.length).toBe(3);
   });

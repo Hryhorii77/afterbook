@@ -4,6 +4,7 @@
 // Every limit here is the route's own check; tests/x402Routes.test.ts holds each example to its schema and runs the plan's
 // and basket's through the routes' own parsers.
 import { SECTORS, THEMES } from '../stocks/sectors';
+import type { SessionState } from '../market/marketClock';
 import { BRIEF_DEFAULTS, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from '../agent/limits';
 
 export interface ParamSchema {
@@ -31,6 +32,18 @@ const WALLET: ParamSchema = { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$', de
 
 /** The stocks' fixed themes, as the basket takes them ("Any" = no theme). */
 export const BASKET_THEMES = ['Any', ...THEMES] as const;
+
+/** history's session filter (2026-12-03, agents' feedback: closed-market gaps read as noise). */
+export const HISTORY_SESSIONS = ['all', 'open', 'extended', 'closed'] as const;
+export type HistorySession = (typeof HISTORY_SESSIONS)[number];
+
+/** Whether a sample taken in `state` is kept by history's `session` filter. */
+export function keepsSession(filter: HistorySession, state: SessionState): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'open') return state === 'open';
+  if (filter === 'extended') return state === 'open' || state === 'pre-market' || state === 'after-hours';
+  return state.startsWith('closed');
+}
 
 const LIMITS: Record<string, ParamSchema> = {
   maxPremiumBp: { type: 'number', minimum: 0, maximum: PLAN_LIMITS.maxPremiumBp, description: `Most the token may trade above the real stock, in bp (default ${PLAN_DEFAULTS.maxPremiumBp})` },
@@ -85,11 +98,16 @@ export const X402_DISCOVERY = {
   history: {
     tags: ['market-data', 'history'],
     input: { symbol: 'NVDAc' },
-    properties: { symbol: SYMBOL, since: { type: 'integer', description: 'Start, in epoch milliseconds (default and earliest: 30 days ago)' } },
+    properties: {
+      symbol: SYMBOL,
+      since: { type: 'integer', description: 'Start, in epoch milliseconds (default and earliest: 30 days ago)' },
+      session: { type: 'string', enum: [...HISTORY_SESSIONS], description: 'Which samples: all (default), open (regular US hours only, when the gap is against a live price), extended (open plus pre-market and after-hours) or closed (nights, weekends and holidays, against the last price)' },
+    },
     required: ['symbol'],
     output: {
       symbol: 'NVDAc',
       since: 1761400000000,
+      sessionFilter: 'all',
       basisHistory: [{ ts: 1764000000000, basisBp: 4.4, depthUsd: 1790160, session: 'open' as const, thinPool: false }],
       tickDistribution: { currentTick: 50210, currentPriceUsd: 153.4, buckets: [] },
     },
