@@ -101,9 +101,12 @@ export async function runBrief(input: BriefInput, request: Request, { paid = fal
     }),
   );
   const brief = buildBrief(input, tape, steady, costs, earningsSyncedAt, swapFee()?.bps ?? 0, now);
-  const blocked = explain ? await whyNotExplain(request) : 'not-requested';
+  // A paid call with no basket is answered free (the route returns a 422, which x402 doesn't settle, owner 2026-12-03):
+  // fixed words, never a billed Claude call, and not counted as a paid plan.
+  const free = paid && brief.basket == null;
+  const blocked = free ? 'not-requested' : explain ? await whyNotExplain(request) : 'not-requested';
   const explained = blocked ? { text: null, why: blocked } : await explainBrief(brief, input.note);
-  await countPlanBriefly({ explainedBy: explained.text != null ? 'claude' : 'fixed', buys: brief.picks?.length ?? 0, paid });
+  await countPlanBriefly({ explainedBy: explained.text != null ? 'claude' : 'fixed', buys: brief.picks?.length ?? 0, paid: paid && !free });
   return {
     brief,
     estCostUsd: estCostUsd(brief.picks ?? []),

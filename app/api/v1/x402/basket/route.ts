@@ -3,7 +3,7 @@
 // first, and sizes them (lib/agent/runPlan.ts, the same as the page); Claude only explains. Read-only:
 // the basket is saved and `buyUrl` (afterbook.app/plan/<id>) opens it for a person, who signs the buy
 // there after the checks run again (lib/agent/planLink.ts); `buildUrl` is its /build page. A 400 or 502
-// isn't charged. Counted as a paid plan for traction.
+// isn't charged, and neither is an answer with no basket (422, 2026-12-03). Counted as a paid plan for traction.
 import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
 import { limitRead } from '@/lib/server/readGuard';
@@ -31,6 +31,9 @@ async function handler(request: NextRequest) {
   try {
     const out = await runBrief(input, request, { paid: true });
     const basket = out.brief.basket;
+    // No basket (brief.shortfall says why): nothing to buy, so it isn't charged (owner, 2026-12-03). x402 settles only
+    // answers under 400, so a 422 with the same body costs the caller nothing; runBrief used the fixed words for it.
+    if (!basket) return NextResponse.json({ ...out, buyUrl: null, buildUrl: null, charged: false }, { status: 422 });
     const id = await saveBasket(out, 'x402');
     const buildUrl = basket ? `${request.nextUrl.origin}${buildPath(basket)}` : null;
     return NextResponse.json({

@@ -45,6 +45,30 @@ export function keepsSession(filter: HistorySession, state: SessionState): boole
   return state.startsWith('closed');
 }
 
+export interface SessionGroupSummary {
+  samples: number;
+  medianAbsGapBp: number | null;
+  p90AbsGapBp: number | null;
+  /** Of these, samples taken while the pool held under $250k (its price may be stale). */
+  thinPoolSamples: number;
+}
+
+/** history's per-session summary (owner, 2026-12-03): gap sizes in regular hours, pre-market and after-hours, and while
+ *  the market is shut, so a caller sees at once that the wide gaps are the closed hours without filtering. Over the
+ *  samples the answer returns; a group with none is left out. */
+export function sessionSummary(samples: { basisBp: number; session: SessionState; thinPool: boolean | null }[]): Partial<Record<'open' | 'extendedHours' | 'closed', SessionGroupSummary>> {
+  const groups: Record<'open' | 'extendedHours' | 'closed', typeof samples> = { open: [], extendedHours: [], closed: [] };
+  for (const s of samples) groups[s.session === 'open' ? 'open' : s.session.startsWith('closed') ? 'closed' : 'extendedHours'].push(s);
+  const out: Partial<Record<keyof typeof groups, SessionGroupSummary>> = {};
+  const at = (sorted: number[], q: number) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] * 10) / 10;
+  for (const [k, g] of Object.entries(groups) as [keyof typeof groups, typeof samples][]) {
+    if (!g.length) continue;
+    const abs = g.map((s) => Math.abs(s.basisBp)).sort((a, b) => a - b);
+    out[k] = { samples: g.length, medianAbsGapBp: at(abs, 0.5), p90AbsGapBp: at(abs, 0.9), thinPoolSamples: g.filter((s) => s.thinPool === true).length };
+  }
+  return out;
+}
+
 const LIMITS: Record<string, ParamSchema> = {
   maxPremiumBp: { type: 'number', minimum: 0, maximum: PLAN_LIMITS.maxPremiumBp, description: `Most the token may trade above the real stock, in bp (default ${PLAN_DEFAULTS.maxPremiumBp})` },
   maxCostBp: { type: 'number', minimum: 1, maximum: PLAN_LIMITS.maxCostBp, description: `Most a fill may cost, price impact plus pool fee, in bp (default ${PLAN_DEFAULTS.maxCostBp})` },
@@ -108,6 +132,7 @@ export const X402_DISCOVERY = {
       symbol: 'NVDAc',
       since: 1761400000000,
       sessionFilter: 'all',
+      sessionSummary: { open: { samples: 1950, medianAbsGapBp: 6.1, p90AbsGapBp: 19.4, thinPoolSamples: 0 }, closed: { samples: 5200, medianAbsGapBp: 48.2, p90AbsGapBp: 160.3, thinPoolSamples: 0 } },
       basisHistory: [{ ts: 1764000000000, basisBp: 4.4, depthUsd: 1790160, session: 'open' as const, thinPool: false }],
       tickDistribution: { currentTick: 50210, currentPriceUsd: 153.4, buckets: [] },
     },

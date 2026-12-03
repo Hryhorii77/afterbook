@@ -246,6 +246,22 @@ describe('buildBrief', () => {
     expect(b.dropped.find((d) => d.symbol === 'NVDAc')?.why).toMatch(/under 1% of the basket/);
   });
 
+  it('with no basket, a stock sized and then dropped keeps no amount or sizing text either (review of #264)', () => {
+    const costs = costsFor();
+    costs.set('NVDAc', { estimate: (u) => ({ sharesOut: u / 100, impactBp: u <= 50 ? 5 : 500 }), sizeForImpact: () => 50 });
+    const b = run(input({ minStocks: 3, budgetUsd: 25_000, maxCostBp: 200 }), steadyOf({ NVDAc: 2_000_000, MUc: 1_500_000, AMDc: 1_000_000 }, 0), allRows(), costs);
+    expect(b.basket).toBeNull();
+    const nvda = b.legs.find((l) => l.symbol === 'NVDAc')!;
+    expect(nvda.verdict).toBe('skip');
+    expect(nvda.decidedBy).toMatch(/under 1% of the basket/);
+    for (const l of b.legs) {
+      expect(l.usd).toBeUndefined();
+      expect(l.shares).toBeUndefined();
+      expect(l.costBp).toBeUndefined();
+      expect(l.reasons.join(' ')).not.toMatch(/buy would cost|Sized down|Capped at/);
+    }
+  });
+
   it('never shows a stock under the $10 swap minimum after the split', () => {
     // Sized $10 / $702 / $10 → whole percents 2/97/1 would cut one to $5: it is dropped with its reason.
     const costs = costsFor();
