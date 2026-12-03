@@ -39,7 +39,12 @@ async function kyber<T>(path: string, init?: { body: unknown }): Promise<T> {
   logKyberFailure(res.status, path);
   // KyberSwap's message describes our request (e.g. "route not found"); it is passed on, with the API key
   // blanked out in case an auth or rate-limit error ever quotes it.
-  if (!res.ok || !json?.data) throw new SwapError(json?.message ? `KyberSwap: ${redactKyber(String(json.message)).slice(0, 120)}` : `KyberSwap answered ${res.status}`);
+  // Only KyberSwap's 400 and 422 (a route it can't find, an amount it won't route) are about this request: a 422, so the
+  // agent trade route counts it against the caller's wallet. Everything else stays 502, toward the site-wide breaker: a 401,
+  // 403 or 404 is our own key or gateway broken (logKyberFailure in kyberClient.ts logs them as setup failures), and a 429,
+  // a 5xx or a 200 without data is KyberSwap's side (reviews of #269, 2026-12-04). The panels show the message either way.
+  const status = [400, 422].includes(res.status) ? 422 : 502;
+  if (!res.ok || !json?.data) throw new SwapError(json?.message ? `KyberSwap: ${redactKyber(String(json.message)).slice(0, 120)}` : `KyberSwap answered ${res.status}`, status);
   return json.data;
 }
 

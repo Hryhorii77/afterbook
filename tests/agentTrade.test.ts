@@ -279,10 +279,22 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(fx.kyberCalls).toBe(0);
   });
 
-  it('cheap refusals never reach KyberSwap: a sell under $10 at the pool’s price, and a trade the pool alone fills over the cost limit', async () => {
+  it('agent trades go down to $1 (owner, 2026-12-04): a $2 buy is sized by the plan at $2, and a $2 sell goes through', async () => {
+    fx.legUsd = 2;
+    let res = await call('symbol=SPCXc&side=buy&usdcIn=2&notUsPerson=true');
+    expect(res.status).toBe(200);
+    expect(fx.built.at(-1)).toMatchObject({ side: 'buy', amountIn: BigInt(2_000_000) });
+    fx.legUsd = 1.15; // the plan's cent amount reaches the build exactly
+    expect((await call('symbol=SPCXc&side=buy&usdcIn=1.15&notUsPerson=true')).status).toBe(200);
+    expect(fx.built.at(-1)).toMatchObject({ amountIn: BigInt(1_150_000) });
+    res = await call('symbol=NVDAc&side=sell&tokensIn=0.02&notUsPerson=true'); // $2 at $100
+    expect(res.status).toBe(200);
+  });
+
+  it('cheap refusals never reach KyberSwap: a sell under $1 at the pool’s price, and a trade the pool alone fills over the cost limit', async () => {
     let res = await call('symbol=NVDAc&side=sell&tokensIn=0.00000001&maxCostBp=1&notUsPerson=true');
     expect(res.status).toBe(422);
-    expect((await res.json()).error).toMatch(/at least \$10/);
+    expect((await res.json()).error).toMatch(/at least \$1 at/);
     fx.poolCostBp = 45;
     res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
     expect(res.status).toBe(422);

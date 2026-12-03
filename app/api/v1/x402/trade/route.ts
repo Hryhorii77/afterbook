@@ -4,7 +4,7 @@
 // site, owner 2026-12-04; each wallet's declaration is recorded). There is no IP gate: an
 // agent's server location says nothing about its user (Bankr's stock gate is per account, and a raw transaction its
 // skill sends isn't documented as gated). A buy passes the trade plan's own checks first (checkPlan: the gap, earnings,
-// the cost limit, the $25k and 10%-of-pool caps), and may be sized down by them; a sell must be worth $10 to $25k and
+// the cost limit, the $25k and 10%-of-pool caps), and may be sized down by them; a trade must be worth $1 to $25k (the plan's $10 minimum isn't used here) and
 // at most 10% of the pool. Both sides are held to maxCostBp, first on the pool's own simulated fill (before KyberSwap is
 // asked), then on the real quote, and must be within 1% of the pool.
 // Built by lib/swap/agentTrade.ts on the same buildSwap/checkSwapCalldata path as the site. Read-only: Afterbook never
@@ -149,6 +149,7 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
       const input = parsePlanInput(
         { symbols: [stock.symbol], budgetUsd: params.get('usdcIn'), maxPremiumBp: params.get('maxPremiumBp') || undefined, maxCostBp: params.get('maxCostBp') || undefined, earningsDays: params.get('earningsDays') || undefined },
         (s) => !!getStock(s),
+        { minUsd: PLAN_LIMITS.agentTradeMinUsd },
       );
       if (typeof input === 'string') return refuse(input);
       maxCostBp = input.maxCostBp;
@@ -158,7 +159,8 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
       if (!leg || leg.verdict !== 'buy' || !((leg.usd ?? 0) > 0)) {
         return refuse(`the plan's checks say ${leg?.verdict ?? 'skip'}: ${leg?.decidedBy ?? 'this stock could not be checked'}`, 422, { plan });
       }
-      amountIn = parseUnits(String(Math.floor(leg.usd! * 100) / 100), USDC.decimals);
+      // The plan already sized it to the cent: toFixed(2), not a second floor, so 1.15 stays 1.15 (review of #269).
+      amountIn = parseUnits(leg.usd!.toFixed(2), USDC.decimals);
     } else {
       const raw = params.get('tokensIn') ?? '';
       const decimals = raw.split('.')[1]?.length ?? 0;
