@@ -36,7 +36,7 @@ const fx = vi.hoisted(() => ({
   walletOk: true,
   eth: BigInt(10) ** BigInt(18),
   code: undefined as string | undefined,
-  declared: new Map<string, Record<string, number>>(),
+  declared: new Map<string, Record<string, number | string>>(),
   costBp: 5,
   depthUsd: 2_000_000,
   usdc: BigInt(0) as bigint,
@@ -75,8 +75,8 @@ vi.mock('../lib/server/redis', () => ({
         sadd: (k: string, v: string) => ((fx.sets.get(k) ?? (fx.sets.set(k, new Set()), fx.sets.get(k)!)).add(v), p),
         expire: () => p,
         hsetnx: (k: string, f: string, v: number) => ((d(k)[f] ??= v), p),
-        hset: (k: string, o: Record<string, number>) => (Object.assign(d(k), o), p),
-        hincrby: (k: string, f: string, n: number) => ((d(k)[f] = (d(k)[f] ?? 0) + n), p),
+        hset: (k: string, o: Record<string, number | string>) => (Object.assign(d(k), o), p),
+        hincrby: (k: string, f: string, n: number) => ((d(k)[f] = Number(d(k)[f] ?? 0) + n), p),
         exec: async () => [],
       };
       return p;
@@ -338,6 +338,9 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/too little ETH on Base for gas/);
     expect(fx.kyberCalls).toBe(0);
+    // A smart wallet signing before it is deployed (ERC-6492 signature): no code yet, but a paymaster may pay.
+    const undeployed = encodePaymentSignatureHeader({ x402Version: 2, payload: { signature: `0xabcd${'6492'.repeat(16)}`, authorization: { from: PAYER, to: '0x01', value: '20000', nonce: '0x6492' } } } as never);
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, undeployed)).status).toBe(200);
     fx.code = '0x6080'; // a smart-contract wallet: a paymaster may pay
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
   });
@@ -351,7 +354,8 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
     const rec = fx.declared.get(`agenttrade:declared:${PAYER.toLowerCase()}`)!;
     expect(rec.builds).toBe(2);
-    expect(rec.firstAt).toBeLessThanOrEqual(rec.lastAt);
+    expect(String(rec.version)).toMatch(/^2026-12-04: not a US person/);
+    expect(Number(rec.firstAt)).toBeLessThanOrEqual(Number(rec.lastAt));
     // A refused call records nothing.
     fx.declared.clear();
     await call('symbol=NVDAc&side=buy&usdcIn=100');

@@ -58,7 +58,7 @@ async function handler(request: NextRequest) {
     if (!first) return refuse('this payment was already used for a trade; sign a new one', 409);
   }
   const stage = { kyber: false };
-  const res = await build(params, account, stage);
+  const res = await build(params, account, stage, payment.undeployed);
   // A failure before KyberSwap was asked (a tape or pool read, 5xx) frees the payment for a retry with the same header.
   // Once KyberSwap was asked the payment stays used, so free retries can't spend its shared budget (review of #267).
   if (usedKey && res.status >= 500 && !stage.kyber) await redis.del(usedKey).catch(() => undefined);
@@ -75,7 +75,10 @@ async function handler(request: NextRequest) {
 }
 
 /** The x402 fee in raw USDC ("$0.02" → 20000), which the paying wallet must keep besides a buy. */
-/** How long a built trade is offered for: KyberSwap's route goes stale. */
+/** The wording behind notUsPerson=true (x402Routes.ts' description): bump it when that changes. */
+const DECLARATION_VERSION = '2026-12-04: not a US person; not in a sanctioned country or region, or where local law prohibits tokenized stocks';
+
+/** How long a built trade is offered for: KyberSwap's route goes stale. Advice only: nothing onchain enforces it. */
 const VALID_FOR_MS = 60_000;
 
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
@@ -114,7 +117,7 @@ async function beforeKyber(stage: { kyber: boolean }, account: `0x${string}`) {
   stage.kyber = true;
 }
 
-async function build(params: URLSearchParams, account: `0x${string}`, stage: { kyber: boolean }): Promise<NextResponse> {
+async function build(params: URLSearchParams, account: `0x${string}`, stage: { kyber: boolean }, undeployed: boolean): Promise<NextResponse> {
 
   const stock = getStock(params.get('symbol') ?? '');
   if (!stock) return refuse('unknown symbol');
@@ -157,14 +160,16 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: { k
     }
 
     const req: SwapRequest = { stock, side, amountIn, slippageBps };
-    const { swap, transactions, check } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, beforeKyber: () => beforeKyber(stage, account) });
+    const { swap, transactions, check } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account) });
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
     // A record of the eligibility declaration behind each built trade (owner, 2026-12-04): when this wallet first and last
     // declared notUsPerson=true. Kept with no expiry, one small hash per wallet. Bookkeeping: never fails the trade.
     const now = Date.now();
     const decl = `agenttrade:declared:${account.toLowerCase()}`;
-    await redis!.pipeline().hsetnx(decl, 'firstAt', now).hset(decl, { lastAt: now }).hincrby(decl, 'builds', 1).exec().catch((err) => console.error('[/api/v1/x402/trade] declaration record', err instanceof Error ? err.message : err));
+    // Kept 400 days from the last build, like the swap log; `version` names the declaration's wording, so a record shows
+    // what was declared (review of #267).
+    await redis!.pipeline().hsetnx(decl, 'firstAt', now).hset(decl, { lastAt: now, version: DECLARATION_VERSION }).hincrby(decl, 'builds', 1).expire(decl, 400 * 86_400).exec().catch((err) => console.error('[/api/v1/x402/trade] declaration record', err instanceof Error ? err.message : err));
     return NextResponse.json({
       symbol: stock.symbol,
       side,

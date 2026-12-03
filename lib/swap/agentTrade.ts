@@ -29,11 +29,15 @@ export const BASE_CHAIN_ID = 8453;
  *  exact header (withX402 reads only PAYMENT-SIGNATURE). The form is picked the way the exact-scheme facilitator picks
  *  it (`permit2Authorization` when that key is there, else `authorization`), and a payload carrying both is refused:
  *  reading the other one could name a wallet that never paid (real-money review, 2026-12-03). */
-export function paymentOf(headers: Headers): { payer: `0x${string}`; nonce: string } | null {
+/** ERC-6492's magic suffix: a signature from a smart wallet that isn't deployed yet (it deploys with its first call). */
+const ERC6492_SUFFIX = '6492649264926492649264926492649264926492649264926492649264926492';
+
+export function paymentOf(headers: Headers): { payer: `0x${string}`; nonce: string; undeployed: boolean } | null {
   const raw = headers.get('payment-signature');
   if (!raw) return null;
   try {
     const p = decodePaymentSignatureHeader(raw) as { payload?: Record<string, unknown> };
+    const sig = typeof p.payload?.signature === 'string' ? p.payload.signature.toLowerCase() : '';
     const payload = p.payload;
     if (!payload || typeof payload !== 'object') return null;
     const hasPermit2 = 'permit2Authorization' in payload;
@@ -42,7 +46,7 @@ export function paymentOf(headers: Headers): { payer: `0x${string}`; nonce: stri
     const from = auth?.from;
     if (typeof from !== 'string' || !isAddress(from)) return null;
     const nonce = auth?.nonce;
-    return { payer: getAddress(from), nonce: typeof nonce === 'string' || typeof nonce === 'number' ? String(nonce) : '' };
+    return { payer: getAddress(from), nonce: typeof nonce === 'string' || typeof nonce === 'number' ? String(nonce) : '', undeployed: sig.endsWith(ERC6492_SUFFIX) };
   } catch {
     return null;
   }
@@ -77,6 +81,9 @@ export interface AgentTradeOptions {
   maxCostBp: number;
   /** USDC (raw) the wallet must keep besides a buy's amount: the x402 fee, settled from it after this answer. */
   keepUsdcRaw: bigint;
+  /** The payer signed as a smart wallet that isn't deployed yet (ERC-6492): it has no code yet, but its gas may be paid
+   *  by a paymaster, so the ETH check is skipped as for a deployed one. */
+  undeployedSmartWallet?: boolean;
   /** Called once, right before KyberSwap is asked for a route (the site-wide cap); may throw a SwapError. */
   beforeKyber: () => Promise<void>;
 }
@@ -145,11 +152,12 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     );
   }
   if (usdcBalance != null && usdcBalance < opts.keepUsdcRaw) throw new SwapError(`the paying wallet ${account} needs $${(Number(opts.keepUsdcRaw) / 1e6).toFixed(2)} of USDC for this call's fee`, 422);
-  // Gas (owner, 2026-12-04): a plain wallet with too little ETH couldn't send what it is given. A smart-contract wallet
-  // is not checked: its gas may be paid by someone else (a paymaster).
+  // Gas (owner, 2026-12-04): a plain wallet with too little ETH couldn't send what it is given. A smart-contract wallet,
+  // deployed or signing as one that isn't yet (ERC-6492), is not checked: a paymaster may pay. Twice the L2 estimate, as
+  // room for Base's L1 data fee (review of #267).
   const [ethWei, code, gasPrice] = await Promise.all([client.getBalance({ address: account }), client.getCode({ address: account }), client.getGasPrice()]);
-  const needWei = gasPrice * GAS_FOR_TRADE;
-  if (!code && ethWei < needWei) {
+  const needWei = gasPrice * GAS_FOR_TRADE * BigInt(2);
+  if (!code && !opts.undeployedSmartWallet && ethWei < needWei) {
     throw new SwapError(`the paying wallet ${account} has too little ETH on Base for gas (about ${(Number(needWei) / 1e18).toFixed(6)} ETH needed)`, 422);
   }
 
