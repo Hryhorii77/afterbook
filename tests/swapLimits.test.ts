@@ -147,9 +147,15 @@ describe('which KyberSwap host and header a quote uses', () => {
 describe('KyberSwap errors (2026-12-04)', () => {
   afterEach(() => vi.unstubAllGlobals());
   const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })));
-  it('its own 4xx is a 422 (about this request); its 429 and 5xx stay 502', async () => {
+  it('only its 400 and 422 are a 422 (about this request); our key or URL broken (401, 403, 404), its 429 and 5xx stay 502', async () => {
     answer(400, { code: 4008, message: 'route not found' });
     await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 422, message: 'KyberSwap: route not found' });
+    answer(422, { message: 'amount too small' });
+    await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 422 });
+    for (const s of [401, 403, 404]) {
+      answer(s, { message: 'invalid api key' });
+      await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 502 });
+    }
     answer(429, { message: 'rate limited' });
     await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 502 });
     answer(503, {});

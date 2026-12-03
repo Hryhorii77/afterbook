@@ -121,6 +121,11 @@ describe('sizeLegs', () => {
     const agent = input({ symbols: ['NVDAc'], budgetUsd: 2, minLegUsd: 1 });
     const legs = sizeLegs(screen(agent, tape), agent, new Map([['NVDAc', linear]]));
     expect(legs[0]).toMatchObject({ verdict: 'buy', usd: 2 });
+    // To the cent for the agent route ($1.99 stays $1.99); plans stay whole dollars.
+    const cents = input({ symbols: ['NVDAc'], budgetUsd: 1.99, minLegUsd: 1 });
+    expect(sizeLegs(screen(cents, tape), cents, new Map([['NVDAc', linear]]))[0].usd).toBe(1.99);
+    const whole = input({ symbols: ['NVDAc'], budgetUsd: 12.99 });
+    expect(sizeLegs(screen(whole, tape), whole, new Map([['NVDAc', linear]]))[0].usd).toBe(12);
     // The parser: $5 is under a plan's minimum; with the route's own minimum it is fine, and $0.50 still isn't.
     expect(typeof parsePlanInput({ symbols: ['NVDAc'], budgetUsd: 5 }, () => true)).toBe('string');
     expect(parsePlanInput({ symbols: ['NVDAc'], budgetUsd: 5 }, () => true, { minUsd: 1 })).toMatchObject({ budgetUsd: 5, minLegUsd: 1 });

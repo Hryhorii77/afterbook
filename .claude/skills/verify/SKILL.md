@@ -70,7 +70,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "https://afterbook.app/api/v1/x402/trad
 Decode the 402's `payment-required` header as for the other x402 routes (amount 20000 = $0.02, the owner's payTo). The
 handler logic (the payer, the caps, the cost checks, the refusal counts) is covered by `tests/agentTrade.test.ts` with a
 mocked KyberSwap, the chain and Redis. A real end-to-end trade costs real money: the owner runs it from their own wallet
-with an x402 client (about $10 of a deep stock plus the $0.02 fee and gas), never this session.
+with an x402 client (about $1–2 of a deep stock such as SPCXc, plus the $0.02 fee and a few cents of ETH for gas; the minimum is $1), never this session.
 
 ## Bypassing the x402 paywall to test handler logic
 
