@@ -3,9 +3,20 @@
 // and the Builder Code inside every transaction's data.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { concat, decodeFunctionData, erc20Abi, getAddress, type Hex } from 'viem';
+import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, parseAbi, type Hex } from 'viem';
+import { STOCKS } from '../lib/stocks/tokens';
 
 const PAYER = getAddress('0x00000000000000000000000000000000000000a1');
+const USDC_ADDR = getAddress('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
+const NVDA_ADDR = getAddress(STOCKS.find((x) => x.symbol === 'NVDAc')!.tokenAddress);
+const routerAbi = parseAbi([
+  'struct SwapDescriptionV2 { address srcToken; address dstToken; address[] srcReceivers; uint256[] srcAmounts; address[] feeReceivers; uint256[] feeAmounts; address dstReceiver; uint256 amount; uint256 minReturnAmount; uint256 flags; bytes permit; }',
+  'function swapSimpleMode(address caller, SwapDescriptionV2 desc, bytes executorData, bytes clientData) returns (uint256, uint256)',
+]);
+function swapData(side: string, amount: bigint, account: string): Hex {
+  const [src, dst] = side === 'buy' ? [USDC_ADDR, NVDA_ADDR] : [NVDA_ADDR, USDC_ADDR];
+  return encodeFunctionData({ abi: routerAbi, functionName: 'swapSimpleMode', args: [account as `0x${string}`, { srcToken: src, dstToken: dst, srcReceivers: [], srcAmounts: [], feeReceivers: [], feeAmounts: [], dstReceiver: account as `0x${string}`, amount, minReturnAmount: BigInt(1), flags: BigInt(0), permit: '0x' }, '0x', '0x'] });
+}
 const fx = vi.hoisted(() => ({
   balance: BigInt(0),
   allowance: BigInt(0),
@@ -17,6 +28,12 @@ const fx = vi.hoisted(() => ({
   built: [] as { side: string; amountIn: bigint; account: string }[],
   fill: null as string | null,
   poolFails: false,
+  kyberFails: false,
+  costBp: 5,
+  depthUsd: 2_000_000,
+  usdc: BigInt(0) as bigint,
+  kyberOk: true,
+  kyberCalls: 0,
   nonces: new Set<string>(),
 }));
 
@@ -31,7 +48,11 @@ vi.mock('../lib/server/x402', () => ({
   X402_PRICE: '$0.02',
 }));
 vi.mock('../lib/share/siteUrl', () => ({ siteUrl: 'https://afterbook.app' }));
-vi.mock('../lib/server/ratelimit', () => ({ swapLimiter: { limit: async () => ({ success: true }) } }));
+vi.mock('../lib/server/ratelimit', () => ({
+  swapLimiter: { limit: async () => ({ success: true }) },
+  agentTradeKyberLimiter: { limit: async () => ({ success: fx.kyberOk }) },
+  agentTradeWalletLimiter: { limit: async () => ({ success: true }) },
+}));
 vi.mock('../lib/server/readGuard', () => ({ limitRead: () => null }));
 vi.mock('../lib/server/redis', () => ({
   redis: { set: async (k: string) => (fx.nonces.has(k) ? null : (fx.nonces.add(k), 'OK')), del: async (k: string) => void fx.nonces.delete(k) },
@@ -48,26 +69,45 @@ vi.mock('../lib/agent/runPlan', () => ({
     ],
   }),
 }));
-vi.mock('../lib/swap/swapBuild', () => ({
+const { SwapErr } = vi.hoisted(() => ({ SwapErr: class extends Error {} }));
+vi.mock('../lib/swap/swapBuild', async () => {
+  const { SwapError } = await import('../lib/swap/swap');
+  Object.setPrototypeOf(SwapErr.prototype, SwapError.prototype);
+  return {
   buildSwap: async (req: { side: string; amountIn: bigint; stock: { tokenAddress: string } }, account: string) => {
+    fx.kyberCalls++;
+    if (fx.kyberFails) throw new SwapErr('KyberSwap answered 500');
     fx.built.push({ side: req.side, amountIn: req.amountIn, account });
     return {
-      quote: { symbol: 'NVDAc', side: req.side, amountIn: req.amountIn.toString(), amountOut: '1', amountInUsd: 100, amountOutUsd: 100, gasUsd: 0, feeBps: 0, venues: [] },
+      quote: {
+        symbol: 'NVDAc', side: req.side, amountIn: req.amountIn.toString(),
+        // At the mock pool's $100 a token, less fx.costBp: a buy's tokens (8 decimals) or a sell's USDC (6).
+        amountOut: (req.side === 'buy'
+          ? (req.amountIn * BigInt(100) * BigInt(10_000 - fx.costBp)) / BigInt(10_000) / BigInt(100)
+          : (req.amountIn * BigInt(100) * BigInt(10_000 - fx.costBp)) / BigInt(10_000) / BigInt(100)
+        ).toString(),
+        amountInUsd: 100, amountOutUsd: 100, gasUsd: 0, feeBps: 0, venues: [],
+      },
       to: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5',
-      data: '0xdeadbeef',
+      data: swapData(req.side, req.amountIn, account),
       minAmountOut: '1',
       spender: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5',
-      tokenIn: req.side === 'buy' ? getAddress('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913') : getAddress(req.stock.tokenAddress),
+      tokenIn: req.side === 'buy' ? USDC_ADDR : getAddress(req.stock.tokenAddress),
     };
   },
-}));
+};
+});;
 vi.mock('../lib/market/quote', () => ({
+  MULTIPLIER_ONE: 10 ** 18,
+  midPriceUsd: () => 100,
+  poolDepth: () => ({ totalUsd: fx.depthUsd }),
   readPoolState: async () => {
     if (fx.poolFails) throw new Error('rpc down');
-    return {};
+    return { multiplier: BigInt(10) ** BigInt(18) };
   },
   getClient: () => ({
-    readContract: async ({ functionName }: { functionName: string }) => (functionName === 'balanceOf' ? fx.balance : fx.allowance),
+    readContract: async ({ functionName, address }: { functionName: string; address: string }) =>
+      functionName === 'allowance' ? fx.allowance : getAddress(address) === USDC_ADDR && fx.usdc > BigInt(0) ? fx.usdc : fx.balance,
     simulateCalls: async ({ calls }: { calls: { to: string; data: string }[] }) => {
       fx.simCalls = calls;
       if (fx.sim === 'unknown') throw new Error('method not supported');
@@ -91,7 +131,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set() });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false });
 });
 
 describe('payerOf', () => {
@@ -125,7 +165,14 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     const decoded = decodeFunctionData({ abi: erc20Abi, data: approve.data.slice(0, approve.data.length - (BUILDER_CODE_SUFFIX.length - 2)) as Hex });
     expect(decoded.functionName).toBe('approve');
     expect(decoded.args).toEqual([KYBER_ROUTER, BigInt(100_000_000)]);
-    expect(body.transactions[1]).toMatchObject({ to: KYBER_ROUTER, data: concat(['0xdeadbeef', BUILDER_CODE_SUFFIX]) });
+    expect(body.transactions[1]).toMatchObject({ to: KYBER_ROUTER, data: concat([swapData('buy', BigInt(100_000_000), PAYER), BUILDER_CODE_SUFFIX]) });
+    // The summary is decoded from the returned data: what an agent checks before signing.
+    expect(body.check).toMatchObject({
+      router: KYBER_ROUTER,
+      approval: { token: USDC_ADDR, spender: KYBER_ROUTER, amount: '100000000' },
+      swap: { to: KYBER_ROUTER, tokenIn: USDC_ADDR, tokenOut: NVDA_ADDR, amountIn: '100000000', recipient: PAYER, minAmountOut: '1' },
+    });
+    expect(body.check.costBp).toBeCloseTo(5, 1);
     expect(fx.simCalls).toHaveLength(2);
     expect(fx.remembered).toEqual([[expect.anything(), PAYER, 'x402']]);
   });
@@ -158,6 +205,56 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     const res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/^refused: the quote is over 1% worse/);
+  });
+
+  it('a buy keeps the $0.02 fee: an all-in buy is refused before KyberSwap; a sell needs the fee in USDC', async () => {
+    fx.balance = BigInt(100_000_000); // exactly $100
+    let res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/plus the \$0\.02 fee/);
+    expect(fx.kyberCalls).toBe(0);
+    fx.balance = BigInt(100_020_000);
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
+    fx.balance = BigInt(10) ** BigInt(12);
+    fx.usdc = BigInt(10_000); // a cent of USDC, under the fee
+    res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    expect(res.status).toBe(422);
+  });
+
+  it('the real quote is held to maxCostBp (plus 10 bp), sells too; a sell over 10% of the pool is refused before KyberSwap', async () => {
+    fx.costBp = 45; // over the default 30 + 10
+    let res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/cost about 45\.0 bp .*over your 30 bp limit/);
+    expect((await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true')).status).toBe(422);
+    expect((await call('symbol=NVDAc&side=sell&tokensIn=0.5&maxCostBp=50&notUsPerson=true')).status).toBe(200);
+    fx.costBp = 5;
+    fx.depthUsd = 400; // 10% is $40; 0.5 tokens at $100 is $50
+    fx.kyberCalls = 0;
+    res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/sells are limited to about \$40/);
+    expect(fx.kyberCalls).toBe(0);
+  });
+
+  it('the site-wide KyberSwap cap; a payment that reached KyberSwap stays used even after a 5xx', async () => {
+    fx.kyberOk = false;
+    const h = paid()!;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, h)).status).toBe(503);
+    fx.kyberOk = true;
+    // Refused before KyberSwap was asked: the same payment works.
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, h)).status).toBe(200);
+    fx.sim = 'reverts';
+    const h2 = paid()!;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, h2)).status).toBe(422);
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, h2)).status).toBe(409);
+    // KyberSwap itself failing (502): its budget was spent, so the payment stays used.
+    fx.sim = 'ok';
+    fx.kyberFails = true;
+    const h3 = paid()!;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, h3)).status).toBe(502);
+    fx.kyberFails = false;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, h3)).status).toBe(409);
   });
 
   it('refuses, with a 4xx that isn’t charged: no declaration, no payer, a plan that says wait, too little in the wallet, a revert', async () => {

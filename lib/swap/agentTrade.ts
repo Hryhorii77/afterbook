@@ -10,15 +10,16 @@
 //  - the Builder Code is inside each transaction's data (the agent sends the raw call; nothing appends it later),
 //    so /api/swap/log can verify and count the trade from its hash, like the site's.
 import 'server-only';
-import { concat, encodeFunctionData, erc20Abi, getAddress, isAddress, type Hex } from 'viem';
+import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, isAddress, type Hex } from 'viem';
 import { decodePaymentSignatureHeader } from '@x402/core/http';
-import { getClient, readPoolState } from '../market/quote';
+import { getClient, midPriceUsd, MULTIPLIER_ONE, poolDepth, readPoolState, type PoolState } from '../market/quote';
+import { USDC, type CbStock } from '../stocks/tokens';
 import { getLiquidityDistribution } from '../market/depth';
 import { poolFillProblem } from './swapFloor';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
 import { dryRunVerdict } from './dryRun';
 import { buildSwap } from './swapBuild';
-import { KYBER_ROUTER, SwapError, tokensFor, type SwapRequest, type SwapTx } from './swap';
+import { decodeSwapDesc, KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, SwapError, tokensFor, type SwapRequest, type SwapTx } from './swap';
 
 export const BASE_CHAIN_ID = 8453;
 
@@ -59,30 +60,100 @@ export interface AgentTx {
 
 const withCode = (data: Hex): Hex => concat([data, BUILDER_CODE_SUFFIX]);
 
-/** Builds the trade for `account`: refuses (SwapError, a 4xx, not charged) when the wallet holds too little, or the
- *  dry run on Base says the calls would revert. A dry run the node can't do doesn't block, as on the site. */
-export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`): Promise<{ swap: SwapTx; transactions: AgentTx[] }> {
+/** What an agent should check before it signs, decoded from the very data returned (the site's browser re-checks every
+ *  build; an agent has only this and AGENTS.md's recipe, review of #267). */
+export interface TradeCheck {
+  router: typeof KYBER_ROUTER;
+  approval: { token: `0x${string}`; spender: `0x${string}`; amount: string } | null;
+  swap: { to: `0x${string}`; tokenIn: `0x${string}`; tokenOut: `0x${string}`; amountIn: string; recipient: `0x${string}`; minAmountOut: string };
+  /** What the quote costs against the pool's mid price, in bp (price impact plus the pool fee). */
+  costBp: number;
+}
+
+export interface AgentTradeOptions {
+  /** The most the quote may cost against the pool's mid, in bp; refused above this plus COST_BUFFER_BP. */
+  maxCostBp: number;
+  /** USDC (raw) the wallet must keep besides a buy's amount: the x402 fee, settled from it after this answer. */
+  keepUsdcRaw: bigint;
+  /** Called once, right before KyberSwap is asked for a route (the site-wide cap); may throw a SwapError. */
+  beforeKyber: () => Promise<void>;
+}
+
+/** Room between the plan's cost model and KyberSwap's real route (a route can split across venues). */
+export const COST_BUFFER_BP = 10;
+/** A sell is capped like a buy (MAX_BUY_DEPTH_SHARE of the live pool, at the pool's mid): the site shows a person the
+ *  fill first, an agent gets only this (review of #267). */
+export const MAX_SELL_DEPTH_SHARE = MAX_BUY_DEPTH_SHARE;
+
+/** The quote's cost against the pool's mid price, in bp: what was lost to price impact and the pool fee. */
+export function quoteCostBp(swap: Pick<SwapTx, 'quote'>, stock: CbStock, state: PoolState): number {
+  const tokenUsd = midPriceUsd(state, stock) * (Number(state.multiplier) / MULTIPLIER_ONE); // USD per stock token
+  const tokens = (raw: string) => Number(raw) / 10 ** stock.decimals;
+  const usdc = (raw: string) => Number(raw) / 10 ** USDC.decimals;
+  const q = swap.quote;
+  const [paid, got] = q.side === 'buy' ? [usdc(q.amountIn), tokens(q.amountOut) * tokenUsd] : [tokens(q.amountIn) * tokenUsd, usdc(q.amountOut)];
+  return paid > 0 ? Math.round((1 - got / paid) * 100_000) / 10 : Infinity;
+}
+
+/** Builds the trade for `account`. Refuses (SwapError, 400 or more, not charged) when the wallet holds too little (a buy
+ *  keeps the x402 fee too), a sell is over 10% of the pool, the quote is over 1% worse than the stock's own pool would
+ *  pay or costs more than `maxCostBp`, or the dry run on Base says the calls would revert. A dry run the node can't do
+ *  doesn't block, as on the site. */
+export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, opts: AgentTradeOptions): Promise<{ swap: SwapTx; transactions: AgentTx[]; check: TradeCheck }> {
   const client = getClient();
   // The wallet first (two reads), so a trade it can't pay for never asks KyberSwap for a route.
   const token = tokensFor(req).tokenIn;
-  const [balance, allowance] = await Promise.all([
+  const usdc = getAddress(USDC.address);
+  const [balance, allowance, usdcBalance] = await Promise.all([
     client.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
     client.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [account, KYBER_ROUTER] }),
+    token === usdc ? null : client.readContract({ address: usdc, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
   ]);
-  if (balance < req.amountIn) {
-    throw new SwapError(`the paying wallet ${account} holds less than this trade spends (${req.side === 'buy' ? 'USDC' : req.stock.symbol})`, 422);
+  // The x402 fee is settled from the payer's USDC after this answer, before the agent sends anything: an all-in buy
+  // would pass every check here and then revert (review of #267).
+  const keep = token === usdc ? opts.keepUsdcRaw : BigInt(0);
+  if (balance < req.amountIn + keep) {
+    throw new SwapError(
+      req.side === 'buy'
+        ? `the paying wallet ${account} needs the buy's USDC plus the $${(Number(opts.keepUsdcRaw) / 1e6).toFixed(2)} fee for this call`
+        : `the paying wallet ${account} holds less ${req.stock.symbol} than this sell spends`,
+      422,
+    );
   }
-  const swap = await buildSwap(req, account);
-  if (getAddress(swap.tokenIn) !== token) throw new SwapError('refused: the swap spends a different token');
-  // The site's browser refuses a quote more than 1% worse than the stock's own pool would pay for this amount
-  // (poolFillProblem, walked through the pool's real liquidity); here the server is the only check, so it runs it
-  // itself, both sides, with a strict liquidity read. A read that fails refuses (real-money review, 2026-12-03).
+  if (usdcBalance != null && usdcBalance < opts.keepUsdcRaw) throw new SwapError(`the paying wallet ${account} needs $${(Number(opts.keepUsdcRaw) / 1e6).toFixed(2)} of USDC for this call's fee`, 422);
+
+  // The pool, read strictly before KyberSwap is asked: the sell cap needs it, and the fill check after the build.
   const pool = await readPoolState(req.stock, client)
     .then(async (state) => ({ state, dist: await getLiquidityDistribution(req.stock, state, client, true) }))
     .catch(() => null);
-  if (!pool) throw new SwapError(`could not read ${req.stock.symbol}'s pool to check the quote; try again`, 503);
+  if (!pool) throw new SwapError(`could not read ${req.stock.symbol}'s pool to check the trade; try again`, 503);
+  if (req.side === 'sell') {
+    const sellUsd = (Number(req.amountIn) / 10 ** req.stock.decimals) * midPriceUsd(pool.state, req.stock) * (Number(pool.state.multiplier) / MULTIPLIER_ONE);
+    const depth = poolDepth(pool.state, req.stock).totalUsd;
+    if (!(depth > 0) || sellUsd > depth * MAX_SELL_DEPTH_SHARE) {
+      throw new SwapError(
+        depth > 0
+          ? `${req.stock.symbol} sells are limited to about $${Math.floor(depth * MAX_SELL_DEPTH_SHARE).toLocaleString('en-US')} here: ${MAX_SELL_DEPTH_SHARE * 100}% of its pool's liquidity`
+          : `could not read ${req.stock.symbol}'s pool depth; try again`,
+        depth > 0 ? 422 : 503,
+      );
+    }
+  }
+
+  await opts.beforeKyber();
+  const swap = await buildSwap(req, account);
+  if (getAddress(swap.tokenIn) !== token) throw new SwapError('refused: the swap spends a different token');
+  // The site's browser refuses a quote more than 1% worse than the stock's own pool would pay for this amount
+  // (poolFillProblem, walked through the pool's real liquidity); here the server is the only check, so it runs it itself,
+  // both sides (real-money review, 2026-12-03). Then the agent's own cost limit, against the real quote: the plan sized a
+  // buy with its model, and a sell had no cost check at all (review of #267).
   const fill = poolFillProblem(swap, req.stock, pool.state, pool.dist);
   if (fill) throw new SwapError(`refused: ${fill}`, 422);
+  const costBp = quoteCostBp(swap, req.stock, pool.state);
+  if (!(costBp <= opts.maxCostBp + COST_BUFFER_BP)) {
+    throw new SwapError(`refused: this ${req.side} would cost about ${costBp.toFixed(1)} bp against the pool's price, over your ${opts.maxCostBp} bp limit; try a smaller amount or a higher maxCostBp`, 422);
+  }
+
   const transactions: AgentTx[] = [];
   if (allowance < req.amountIn) {
     // Exact, and only for the router, like the site: never unlimited.
@@ -96,5 +167,26 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`):
     .then((r) => dryRunVerdict({ results: r.results }))
     .catch((error: unknown) => dryRunVerdict({ error }));
   if (verdict === 'reverts') throw new SwapError('the trade would revert on Base as built (the pool moved, or the wallet can’t send it); nothing to sign, try again', 422);
-  return { swap, transactions };
+  return { swap, transactions, check: tradeCheck(transactions, costBp) };
+}
+
+/** The summary, decoded back from the returned transactions themselves (not from what was meant to be built). */
+export function tradeCheck(transactions: AgentTx[], costBp: number): TradeCheck {
+  const strip = (d: Hex) => d.slice(0, d.length - (BUILDER_CODE_SUFFIX.length - 2)) as Hex;
+  const a = transactions.find((t) => t.step === 'approve');
+  let approval: TradeCheck['approval'] = null;
+  if (a) {
+    const d = decodeFunctionData({ abi: erc20Abi, data: strip(a.data) });
+    if (d.functionName !== 'approve') throw new SwapError('refused: the approval does not decode');
+    approval = { token: getAddress(a.to), spender: getAddress(d.args[0]), amount: d.args[1].toString() };
+  }
+  const s = transactions.find((t) => t.step === 'swap')!;
+  const desc = decodeSwapDesc(strip(s.data));
+  if (!desc) throw new SwapError('refused: the swap does not decode');
+  return {
+    router: KYBER_ROUTER,
+    approval,
+    swap: { to: getAddress(s.to), tokenIn: desc.srcToken, tokenOut: desc.dstToken, amountIn: desc.amountIn.toString(), recipient: desc.recipient, minAmountOut: desc.minReturn.toString() },
+    costBp,
+  };
 }

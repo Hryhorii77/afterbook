@@ -28,6 +28,7 @@ Read https://afterbook.app/AGENTS.md first for the routing rules, every token an
 - /api/v1/x402/tape ($0.02): get_tape, without an API key
 - /api/v1/x402/quote ($0.02): get_quote, without an API key: a buy quote (for a sell, execute-link with direction=sell)
 - /api/v1/x402/execute-link ($0.02): A buy or sell estimate, priced live, and a link to the stock’s own page on Afterbook (a buy’s amount filled in); the person signs
+- /api/v1/x402/trade ($0.02): A checked swap for the paying wallet to sign and send itself, buy or sell (notUsPerson=true required); Afterbook never signs
 
 ## Free API key
 

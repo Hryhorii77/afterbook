@@ -16,7 +16,8 @@ import { parsePlanInput } from '@/lib/agent/plan';
 import { buildAgentTrade, paymentOf } from '@/lib/swap/agentTrade';
 import { parseSlippageBps, SwapError, type SwapRequest } from '@/lib/swap/swap';
 import { rememberBuiltSwap } from '@/lib/swap/swapLog';
-import { swapLimiter } from '@/lib/server/ratelimit';
+import { agentTradeKyberLimiter, agentTradeWalletLimiter, swapLimiter } from '@/lib/server/ratelimit';
+import { PLAN_DEFAULTS, PLAN_LIMITS } from '@/lib/agent/limits';
 import { redis } from '@/lib/server/redis';
 import { limitRead } from '@/lib/server/readGuard';
 import { siteUrl } from '@/lib/share/siteUrl';
@@ -51,14 +52,25 @@ async function handler(request: NextRequest) {
     const first = await redis.set(usedKey, 1, { nx: true, ex: 3600 }).catch(() => 'OK');
     if (!first) return refuse('this payment was already used for a trade; sign a new one', 409);
   }
-  const res = await build(request, params, account);
-  // A failure on our side or KyberSwap's (5xx) frees the payment for a retry with the same header; a refusal (4xx)
-  // or a built trade keeps it used (re-review, 2026-12-03).
-  if (usedKey && res.status >= 500) await redis.del(usedKey).catch(() => undefined);
+  const stage = { kyber: false };
+  const res = await build(params, account, stage);
+  // A failure before KyberSwap was asked (a tape or pool read, 5xx) frees the payment for a retry with the same header.
+  // Once KyberSwap was asked the payment stays used, so free retries can't spend its shared budget (review of #267).
+  if (usedKey && res.status >= 500 && !stage.kyber) await redis.del(usedKey).catch(() => undefined);
   return res;
 }
 
-async function build(request: NextRequest, params: URLSearchParams, account: `0x${string}`): Promise<NextResponse> {
+/** The x402 fee in raw USDC ("$0.02" → 20000), which the paying wallet must keep besides a buy. */
+const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
+
+async function beforeKyber(stage: { kyber: boolean }, account: `0x${string}`) {
+  if (!agentTradeKyberLimiter || !agentTradeWalletLimiter) throw new SwapError('rate limiter unavailable', 503);
+  if (!(await agentTradeWalletLimiter.limit(account.toLowerCase())).success) throw new SwapError('this wallet has built 20 trades in the last hour; try again later', 429);
+  if (!(await agentTradeKyberLimiter.limit('all')).success) throw new SwapError('agent trades are busy right now, try again later', 503);
+  stage.kyber = true;
+}
+
+async function build(params: URLSearchParams, account: `0x${string}`, stage: { kyber: boolean }): Promise<NextResponse> {
 
   const stock = getStock(params.get('symbol') ?? '');
   if (!stock) return refuse('unknown symbol');
@@ -68,6 +80,7 @@ async function build(request: NextRequest, params: URLSearchParams, account: `0x
   if (typeof slippageBps === 'string') return refuse(slippageBps);
 
   let amountIn: bigint;
+  let maxCostBp: number = PLAN_DEFAULTS.maxCostBp;
   let plan: Record<string, unknown> | null = null;
   try {
     if (side === 'buy') {
@@ -77,6 +90,7 @@ async function build(request: NextRequest, params: URLSearchParams, account: `0x
         (s) => !!getStock(s),
       );
       if (typeof input === 'string') return refuse(input);
+      maxCostBp = input.maxCostBp;
       const { legs } = await checkPlan(input);
       const leg = legs[0];
       plan = { verdict: leg?.verdict ?? 'skip', usd: leg?.usd ?? null, costBp: leg?.costBp ?? null, gapBp: leg?.gapBp ?? null, decidedBy: leg?.decidedBy ?? null, reasons: leg?.reasons ?? [] };
@@ -90,10 +104,16 @@ async function build(request: NextRequest, params: URLSearchParams, account: `0x
       if (!/^[0-9]{1,12}(\.[0-9]{1,18})?$/.test(raw) || decimals > stock.decimals) return refuse(`tokensIn must be a number of ${stock.symbol} tokens with at most ${stock.decimals} decimals`);
       amountIn = parseUnits(raw, stock.decimals);
       if (amountIn <= BigInt(0)) return refuse('tokensIn must be above zero');
+      const cost = params.get('maxCostBp');
+      if (cost) {
+        const n = Number(cost);
+        if (!Number.isFinite(n) || n < 1 || n > PLAN_LIMITS.maxCostBp) return refuse(`maxCostBp must be between 1 and ${PLAN_LIMITS.maxCostBp}`);
+        maxCostBp = n;
+      }
     }
 
     const req: SwapRequest = { stock, side, amountIn, slippageBps };
-    const { swap, transactions } = await buildAgentTrade(req, account);
+    const { swap, transactions, check } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, beforeKyber: () => beforeKyber(stage, account) });
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
     return NextResponse.json({
@@ -107,6 +127,9 @@ async function build(request: NextRequest, params: URLSearchParams, account: `0x
       // Send in order from `account`, each after the one before is mined. The swap's minimum protects the fill; a
       // route goes stale, so send within a minute or call again.
       transactions,
+      // Decoded back from `transactions` themselves. Before signing, check them against the constants in AGENTS.md
+      // (router, token addresses, your own wallet): the site's browser re-checks every build; an agent has to.
+      check,
       report: { method: 'POST', url: `${siteUrl}/api/swap/log`, body: { hash: '<the swap transaction hash>' } },
     });
   } catch (err) {

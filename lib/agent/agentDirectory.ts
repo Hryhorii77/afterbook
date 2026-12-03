@@ -27,6 +27,7 @@ export const PAID: { route: string; price: string; does: string }[] = [
   { route: '/api/v1/x402/tape', price: X402_PRICE, does: 'get_tape, without an API key' },
   { route: '/api/v1/x402/quote', price: X402_PRICE, does: 'get_quote, without an API key: a buy quote (for a sell, execute-link with direction=sell)' },
   { route: '/api/v1/x402/execute-link', price: X402_PRICE, does: 'A buy or sell estimate, priced live, and a link to the stock’s own page on Afterbook (a buy’s amount filled in); the person signs' },
+  { route: '/api/v1/x402/trade', price: X402_PRICE, does: 'A checked swap for the paying wallet to sign and send itself, buy or sell (notUsPerson=true required); Afterbook never signs' },
 ];
 
 /** The free key for the plain JSON tape (app/api/v1/keys, app/api/v1/tape): POST once, then a Bearer header. */
