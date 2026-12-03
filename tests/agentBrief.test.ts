@@ -190,6 +190,9 @@ describe('buildBrief', () => {
       expect(l.verdict).toBe('skip');
       expect(l.usd).toBeUndefined();
       expect(l.shares).toBeUndefined();
+      expect(l.costBp).toBeUndefined();
+      // Nothing was sized, so no sizing sentence is left ("A $333 buy would cost about…").
+      expect(l.reasons.join(' ')).not.toMatch(/buy would cost|Sized down|Capped at/);
     }
     expect(b.legs[0].decidedBy).toMatch(/no basket, so nothing is bought: 3 stocks pass/);
     const again = run(input({ minStocks: 3 }), steadyOf({ NVDAc: 1_000_000, MUc: 500_000, AMDc: 400_000 }, 0));
