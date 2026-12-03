@@ -167,11 +167,12 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     .catch(() => null);
   if (!pool) throw new SwapError(`could not read ${req.stock.symbol}'s pool to check the trade; try again`, 503);
   // Before KyberSwap is asked (re-review of #267: a free refusal after it spends the shared budget, and enough of them
-  // could fill the site-wide hour): a sell worth under the plan's $10 minimum, and a trade the stock's own pool would
+  // could fill the site-wide hour): a trade worth under the route's $1 minimum, and a trade the stock's own pool would
   // already fill over the cost limit, are refused here from the pool read alone.
   const tokenUsd = midPriceUsd(pool.state, req.stock) * (Number(pool.state.multiplier) / MULTIPLIER_ONE);
   const valueUsd = req.side === 'buy' ? Number(req.amountIn) / 10 ** USDC.decimals : (Number(req.amountIn) / 10 ** req.stock.decimals) * tokenUsd;
-  if (!(valueUsd >= PLAN_LIMITS.minLegUsd)) throw new SwapError(`a trade must be worth at least $${PLAN_LIMITS.minLegUsd} at the pool's price`, 422);
+  // $1 for agent trades (owner, 2026-12-04; the site's and plans' $10 stays). Dust below it never reaches KyberSwap.
+  if (!(valueUsd >= PLAN_LIMITS.agentTradeMinUsd)) throw new SwapError(`a trade must be worth at least $${PLAN_LIMITS.agentTradeMinUsd} at the pool's price`, 422);
   // The build's own $25k cap, here too, so an oversized sell is refused before KyberSwap is asked (third review of #267).
   if (valueUsd > MAX_SWAP_USD) throw new SwapError(`swaps are limited to $${MAX_SWAP_USD.toLocaleString('en-US')} each`, 422);
   const sim = poolSimCostBp(req, pool.state, pool.dist);

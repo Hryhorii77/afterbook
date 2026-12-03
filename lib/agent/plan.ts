@@ -28,6 +28,9 @@ export interface PlanInput {
   earningsDays: number;
   /** Free text for the explanation only; it never reaches the numbers. */
   note: string;
+  /** The smallest buy, and budget, this plan may size: PLAN_LIMITS.minLegUsd unless set. Only the agent trade route sets
+   *  it (PLAN_LIMITS.agentTradeMinUsd); a saved plan never carries it. */
+  minLegUsd?: number;
 }
 
 export type Verdict = 'buy' | 'wait' | 'skip';
@@ -75,7 +78,7 @@ export interface Plan {
 export const given = (v: unknown, fallback: number): unknown => (v === undefined ? fallback : v);
 
 /** Parses the request body; returns the input or a message for a 400. */
-export function parsePlanInput(body: unknown, known: (symbol: string) => boolean): PlanInput | string {
+export function parsePlanInput(body: unknown, known: (symbol: string) => boolean, { minUsd }: { minUsd?: number } = {}): PlanInput | string {
   if (!body || typeof body !== 'object') return 'expected a JSON object';
   const b = body as Record<string, unknown>;
   const symbols = b.symbols ?? [];
@@ -90,7 +93,8 @@ export function parsePlanInput(body: unknown, known: (symbol: string) => boolean
     if (!Number.isFinite(n) || n < lo || n > hi) return message;
     return n;
   };
-  const budgetUsd = num(b.budgetUsd, PLAN_LIMITS.minBudgetUsd, PLAN_LIMITS.maxBudgetUsd, `the budget must be between $${PLAN_LIMITS.minBudgetUsd} and $${PLAN_LIMITS.maxBudgetUsd.toLocaleString('en-US')}`);
+  const minBudget = minUsd ?? PLAN_LIMITS.minBudgetUsd;
+  const budgetUsd = num(b.budgetUsd, minBudget, PLAN_LIMITS.maxBudgetUsd, `the budget must be between $${minBudget} and $${PLAN_LIMITS.maxBudgetUsd.toLocaleString('en-US')}`);
   if (typeof budgetUsd === 'string') return budgetUsd;
   const maxPremiumBp = num(given(b.maxPremiumBp, PLAN_DEFAULTS.maxPremiumBp), 0, PLAN_LIMITS.maxPremiumBp, `the most you'll pay over the real stock must be between 0% and ${PLAN_LIMITS.maxPremiumBp / 100}%`);
   if (typeof maxPremiumBp === 'string') return maxPremiumBp;
@@ -101,7 +105,7 @@ export function parsePlanInput(body: unknown, known: (symbol: string) => boolean
   const note = b.note ?? '';
   if (typeof note !== 'string') return 'the note must be text';
   if (note.length > PLAN_LIMITS.maxNoteChars) return `the note must be at most ${PLAN_LIMITS.maxNoteChars} characters`;
-  return { symbols: uniq, budgetUsd, maxPremiumBp, maxCostBp, earningsDays: Math.floor(earningsDays), note: note.trim() };
+  return { symbols: uniq, budgetUsd, maxPremiumBp, maxCostBp, earningsDays: Math.floor(earningsDays), note: note.trim(), ...(minUsd != null ? { minLegUsd: minUsd } : {}) };
 }
 
 /** Whole days from the New York date `todayKey` to `isoDate` (both YYYY-MM-DD). */
@@ -197,9 +201,10 @@ export function sizeLegs(legs: PlanLeg[], input: PlanInput, costs: Map<string, C
   const buys = legs.filter((l) => l.verdict === 'buy');
   if (!buys.length) return legs;
   const share = input.budgetUsd / buys.length;
-  if (share < PLAN_LIMITS.minLegUsd) {
+  const minLeg = input.minLegUsd ?? PLAN_LIMITS.minLegUsd;
+  if (share < minLeg) {
     for (const leg of buys) {
-      block(leg, 'skip', `Your ${usd(input.budgetUsd, 0)} split over ${buys.length} stocks is ${usd(share)} each, under the ${usd(PLAN_LIMITS.minLegUsd, 0)} minimum for a swap. Pick fewer stocks or raise the budget.`);
+      block(leg, 'skip', `Your ${usd(input.budgetUsd, 0)} split over ${buys.length} stocks is ${usd(share)} each, under the ${usd(minLeg, 0)} minimum for a swap. Pick fewer stocks or raise the budget.`);
     }
     return legs;
   }
@@ -226,8 +231,8 @@ export function sizeLegs(legs: PlanLeg[], input: PlanInput, costs: Map<string, C
       est = model.estimate(size);
       shrunk = true;
     }
-    if (size < PLAN_LIMITS.minLegUsd || est.impactBp > poolLimitBp) {
-      block(leg, 'skip', `Even a ${usd(PLAN_LIMITS.minLegUsd, 0)} buy would cost more than your ${costPct(input.maxCostBp)} limit to trade in this pool.`);
+    if (size < minLeg || est.impactBp > poolLimitBp) {
+      block(leg, 'skip', `Even a ${usd(minLeg, 0)} buy would cost more than your ${costPct(input.maxCostBp)} limit to trade in this pool.`);
       continue;
     }
     size = Math.floor(size);

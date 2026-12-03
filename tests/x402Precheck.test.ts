@@ -46,7 +46,7 @@ describe('precheck', () => {
     expect(precheck('trade', q('symbol=NVDAc&side=sell&tokensIn=0.5&earningsDays=2&notUsPerson=true'))).toMatch(/a sell takes only maxCostBp/);
     expect(precheck('trade', q('symbol=NVDAc&side=sell&tokensIn=0.5&maxCostBp=20&notUsPerson=true'))).toBeNull(); // a sell's cost limit
     expect(precheck('trade', q('symbol=NVDAc&side=sell&tokensIn=0.123456789&notUsPerson=true'))).toBe('tokensIn is not in the right form');
-    expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=30000&notUsPerson=true'))).toMatch(/usdcIn must be a number, at least 10 and at most 25000/);
+    expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=30000&notUsPerson=true'))).toMatch(/usdcIn must be a number, at least 1 and at most 25000/);
     expect(precheck('trade', q('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true'))).toBeNull();
     expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=100&slippageBps=30&notUsPerson=true'))).toBeNull();
   });

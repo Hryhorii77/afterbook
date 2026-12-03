@@ -115,6 +115,18 @@ describe('sizeLegs', () => {
     expect(legs.map((l) => l.usd)).toEqual([500, 500]);
     expect(legs[0].costBp).toBeCloseTo(5.5);
   });
+  it('keeps the $10 minimum unless the input sets its own (only the agent trade route does: $1)', () => {
+    const plan = input({ symbols: ['NVDAc'], budgetUsd: 5 });
+    expect(sizeLegs(screen(plan, tape), plan, new Map([['NVDAc', linear]]))[0].verdict).toBe('skip');
+    const agent = input({ symbols: ['NVDAc'], budgetUsd: 2, minLegUsd: 1 });
+    const legs = sizeLegs(screen(agent, tape), agent, new Map([['NVDAc', linear]]));
+    expect(legs[0]).toMatchObject({ verdict: 'buy', usd: 2 });
+    // The parser: $5 is under a plan's minimum; with the route's own minimum it is fine, and $0.50 still isn't.
+    expect(typeof parsePlanInput({ symbols: ['NVDAc'], budgetUsd: 5 }, () => true)).toBe('string');
+    expect(parsePlanInput({ symbols: ['NVDAc'], budgetUsd: 5 }, () => true, { minUsd: 1 })).toMatchObject({ budgetUsd: 5, minLegUsd: 1 });
+    expect(typeof parsePlanInput({ symbols: ['NVDAc'], budgetUsd: 0.5 }, () => true, { minUsd: 1 })).toBe('string');
+    expect(parsePlanInput({ symbols: ['NVDAc'], budgetUsd: 50 }, () => true)).not.toHaveProperty('minLegUsd');
+  });
   it('sizes down to the cost limit, within 10% of the pool and $25k', () => {
     const big = input({ symbols: ['NVDAc', 'AAPLc'], budgetUsd: 100_000, maxCostBp: 20 });
     const legs = sizeLegs(screen(big, tape), big, new Map([['NVDAc', linear], ['AAPLc', linear]]));

@@ -13,6 +13,9 @@ export const PLAN_LIMITS = {
   maxNoteChars: 280,
   /** A leg smaller than this is not worth a transaction. */
   minLegUsd: 10,
+  /** The agent trade route's own minimum (owner, 2026-12-04): an agent paying for its own trade may go down to $1. Only
+   *  /api/v1/x402/trade sets it (PlanInput.minLegUsd); plans, baskets, rules and the site keep minLegUsd. */
+  agentTradeMinUsd: 1,
   /** A gap wider than this either way waits: the pool may be stale, or something happened to the stock. */
   maxAbsGapBp: 300,
 } as const;

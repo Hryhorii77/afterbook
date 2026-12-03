@@ -143,3 +143,16 @@ describe('which KyberSwap host and header a quote uses', () => {
     expect(headers).toEqual({ 'x-client-id': 'afterbook' });
   });
 });
+
+describe('KyberSwap errors (2026-12-04)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })));
+  it('its own 4xx is a 422 (about this request); its 429 and 5xx stay 502', async () => {
+    answer(400, { code: 4008, message: 'route not found' });
+    await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 422, message: 'KyberSwap: route not found' });
+    answer(429, { message: 'rate limited' });
+    await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 502 });
+    answer(503, {});
+    await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 502, message: 'KyberSwap answered 503' });
+  });
+});
