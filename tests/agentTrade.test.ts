@@ -31,6 +31,9 @@ const fx = vi.hoisted(() => ({
   kyberFails: false,
   poolCostBp: 5,
   counts: new Map<string, number>(),
+  sets: new Map<string, Set<string>>(),
+  siteTokens: 0,
+  walletOk: true,
   eth: BigInt(10) ** BigInt(18),
   code: undefined as string | undefined,
   declared: new Map<string, Record<string, number>>(),
@@ -55,8 +58,8 @@ vi.mock('../lib/server/x402', () => ({
 vi.mock('../lib/share/siteUrl', () => ({ siteUrl: 'https://afterbook.app' }));
 vi.mock('../lib/server/ratelimit', () => ({
   swapLimiter: { limit: async () => ({ success: true }) },
-  agentTradeKyberLimiter: { limit: async () => ({ success: fx.kyberOk }) },
-  agentTradeWalletLimiter: { limit: async () => ({ success: true }) },
+  agentTradeKyberLimiter: { limit: async () => (fx.siteTokens++, { success: fx.kyberOk }) },
+  agentTradeWalletLimiter: { limit: async () => ({ success: fx.walletOk }) },
 }));
 vi.mock('../lib/server/readGuard', () => ({ limitRead: () => null }));
 vi.mock('../lib/server/redis', () => ({
@@ -64,10 +67,12 @@ vi.mock('../lib/server/redis', () => ({
     set: async (k: string) => (fx.nonces.has(k) ? null : (fx.nonces.add(k), 'OK')),
     del: async (k: string) => void fx.nonces.delete(k),
     get: async (k: string) => fx.counts.get(k) ?? null,
+    scard: async (k: string) => fx.sets.get(k)?.size ?? 0,
     pipeline: () => {
       const d = (k: string) => fx.declared.get(k) ?? (fx.declared.set(k, {}), fx.declared.get(k)!);
       const p = {
         incr: (k: string) => (fx.counts.set(k, (fx.counts.get(k) ?? 0) + 1), p),
+        sadd: (k: string, v: string) => ((fx.sets.get(k) ?? (fx.sets.set(k, new Set()), fx.sets.get(k)!)).add(v), p),
         expire: () => p,
         hsetnx: (k: string, f: string, v: number) => ((d(k)[f] ??= v), p),
         hset: (k: string, o: Record<string, number>) => (Object.assign(d(k), o), p),
@@ -160,7 +165,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
 });
 
 describe('payerOf', () => {
@@ -278,36 +283,52 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(fx.kyberCalls).toBe(0);
   });
 
-  it('a sell over $25k is refused before KyberSwap; only refusals after KyberSwap count toward the hour’s site-wide cap', async () => {
+  it('a sell over $25k is refused before KyberSwap', async () => {
     fx.depthUsd = 10_000_000;
-    let res = await call('symbol=NVDAc&side=sell&tokensIn=270&notUsPerson=true'); // $27,000 at $100
+    const res = await call('symbol=NVDAc&side=sell&tokensIn=270&notUsPerson=true'); // $27,000 at $100
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/limited to \$25,000/);
     expect(fx.kyberCalls).toBe(0);
-    // A good build doesn't count; a refusal the caller can cause (4xx) counts for its wallet only, and after 3 that wallet
-    // gets a 429 before KyberSwap; another wallet is unaffected. Only a 5xx after KyberSwap counts site-wide.
-    const wallet = (n: number) => [...fx.counts.entries()].filter(([k]) => !k.includes(':all:')).reduce((a, [, v]) => a + v, n);
+  });
+
+  it('refusals and KyberSwap failures after a route count against the wallet: 5, then a 429 before KyberSwap; others unaffected', async () => {
+    const hits = () => [...fx.counts.entries()].filter(([k]) => k.startsWith('agenttrade:fails:')).reduce((a, [, v]) => a + v, 0);
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
-    expect(fx.counts.size).toBe(0);
+    expect(hits()).toBe(0); // a good build never counts
     fx.sim = 'reverts';
     for (let i = 0; i < 3; i++) expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(422);
-    expect(wallet(0)).toBe(3);
     fx.sim = 'ok';
+    fx.kyberFails = true;
+    for (let i = 0; i < 2; i++) expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(502);
+    fx.kyberFails = false;
+    expect(hits()).toBe(5);
     const before = fx.kyberCalls;
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(429);
     expect(fx.kyberCalls).toBe(before);
-    const other = getAddress('0x00000000000000000000000000000000000000c3');
-    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', other)).status).toBe(200);
-    expect([...fx.counts.keys()].some((k) => k.includes(':all:'))).toBe(false);
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', getAddress('0x00000000000000000000000000000000000000c3'))).status).toBe(200);
+  });
+
+  it('a wallet over its 20 an hour never takes a site-wide slot (the wallet is checked first)', async () => {
+    fx.walletOk = false;
+    const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
+    expect(res.status).toBe(429);
+    expect(fx.siteTokens).toBe(0);
+    expect(fx.kyberCalls).toBe(0);
+  });
+
+  it('the circuit breaker: KyberSwap failing for 10 different wallets pauses builds; fewer don’t', async () => {
     fx.kyberFails = true;
-    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', other)).status).toBe(502);
+    const w = (i: number) => getAddress(`0x${(0xd00 + i).toString(16).padStart(40, '0')}`);
+    for (let i = 0; i < 9; i++) expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', w(i))).status).toBe(502);
     fx.kyberFails = false;
-    expect([...fx.counts.entries()].find(([k]) => k.includes(':all:'))?.[1]).toBe(1);
-    // At the site-wide cap (failures no caller caused), nothing more reaches KyberSwap.
-    const hour = Math.floor(Date.now() / 3_600_000);
-    fx.counts.set(`agenttrade:kyberrefusals:all:${hour - 1}`, 119);
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', w(20))).status).toBe(200); // 9 wallets: still open
+    fx.kyberFails = true;
+    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', w(9))).status).toBe(502);
+    fx.kyberFails = false;
     const calls = fx.kyberCalls;
-    expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', other)).status).toBe(503);
+    const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', w(21));
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toMatch(/paused for a few minutes/);
     expect(fx.kyberCalls).toBe(calls);
   });
 
