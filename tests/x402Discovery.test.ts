@@ -21,12 +21,12 @@ X402_DISCOVERY.tape.output satisfies DeepPartial<PublicTape>;
 X402_DISCOVERY.plan.output satisfies DeepPartial<{ plan: Plan; estCostUsd: number; explanation: string; planUrl: string }>;
 X402_DISCOVERY.quote.output satisfies DeepPartial<LotEstimate & { symbol: string; curve: unknown[] }>;
 
-// Bazaar listings for the nine paid routes (2026-11-25): each must pass the x402 library's own check, carry the
+// Bazaar listings for the ten paid routes (2026-11-25; trade added 2026-12-03): each must pass the x402 library's own check, carry the
 // service name, tags and icon, and require only parameters the route reads.
 describe('x402 Bazaar listings', () => {
   const routes = Object.keys(X402_DISCOVERY) as X402Route[];
-  it('covers all nine paid routes', () => {
-    expect(routes.sort()).toEqual(['basket', 'execute-link', 'history', 'liquidation-capacity', 'loan-health', 'lp-range', 'plan', 'quote', 'tape']);
+  it('covers all ten paid routes', () => {
+    expect(routes.sort()).toEqual(['basket', 'execute-link', 'history', 'liquidation-capacity', 'loan-health', 'lp-range', 'plan', 'quote', 'tape', 'trade']);
   });
   for (const route of routes) {
     it(`${route}: a valid discovery extension with Afterbook's service metadata`, () => {

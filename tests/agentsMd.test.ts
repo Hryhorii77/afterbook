@@ -89,7 +89,9 @@ describe('AGENTS.md', () => {
 
   it('says the safety rules', () => {
     expect(md).toContain('non-custodial');
-    expect(md).toContain('Agents never sign');
+    // Since 2026-12-03 an agent's own wallet can sign a trade it paid for (the x402 trade route); Afterbook never signs.
+    expect(md).toContain('Afterbook never holds a key or signs');
+    expect(md).toContain('the wallet that paid for the call (never any other)');
     expect(md).toContain('A gap is not risk-free arbitrage');
     expect(md).toContain('not available in the US or its territories');
     expect(md).toContain('new enrollments are paused');

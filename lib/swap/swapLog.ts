@@ -55,8 +55,9 @@ export async function planFills(planId: string): Promise<SwapRecord[]> {
  *  whatever it is labelled. */
 /** 'agent': a buy from an agent's saved plan link (/plan/<id>, lib/agent/planLink.ts), stock or basket.
  *  'telegram': a buy from a plan link the person asked the Telegram bot's /plan for (2026-11-22, owner: not an agent). */
-export type SwapSource = 'stock' | 'basket' | 'meme' | 'plan' | 'rule' | 'agent' | 'telegram';
-export const SWAP_SOURCES: readonly SwapSource[] = ['stock', 'basket', 'meme', 'plan', 'rule', 'agent', 'telegram'];
+/** 'x402': a trade an agent's own wallet signed, built by /api/v1/x402/trade (2026-12-03). */
+export type SwapSource = 'stock' | 'basket' | 'meme' | 'plan' | 'rule' | 'agent' | 'telegram' | 'x402';
+export const SWAP_SOURCES: readonly SwapSource[] = ['stock', 'basket', 'meme', 'plan', 'rule', 'agent', 'telegram', 'x402'];
 
 interface BuiltSwap {
   account: string;

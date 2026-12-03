@@ -48,6 +48,12 @@ export function precheck(route: X402Route, params: URLSearchParams): string | nu
     const why = badValue(k, props[k], v);
     if (why) return why;
   }
+  if (route === 'trade') {
+    const side = params.get('side');
+    if (side === 'buy' && (!params.get('usdcIn') || params.has('tokensIn'))) return 'a buy takes usdcIn (and no tokensIn)';
+    if (side === 'sell' && (!params.get('tokensIn') || params.has('usdcIn'))) return 'a sell takes tokensIn (and no usdcIn)';
+    if (side === 'sell' && ['maxPremiumBp', 'earningsDays'].some((k) => params.has(k))) return 'maxPremiumBp and earningsDays are a buy’s checks; a sell takes only maxCostBp';
+  }
   if (route === 'liquidation-capacity' && params.has('collateralShares') !== params.has('borrowUsd')) {
     return 'pass both collateralShares and borrowUsd, or neither';
   }

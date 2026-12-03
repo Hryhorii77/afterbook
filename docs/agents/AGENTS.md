@@ -2,7 +2,7 @@
 
 # Afterbook AGENTS.md
 
-> Coinbase's tokenized stocks on Base: how far each token trades from the real stock, what a trade would cost in its pool, checked buy plans, and stock-loan health. Agents propose, Afterbook's code checks every number, and a person signs in their own wallet. No agent gets a key, a wallet or a way to sign. Trading is not available in the US or its territories.
+> Coinbase's tokenized stocks on Base: how far each token trades from the real stock, what a trade would cost in its pool, checked buy plans, and stock-loan health. Agents propose, Afterbook's code checks every number, and the trade is signed in the trader's own wallet: a person's on Afterbook, or an agent's own wallet through the paid trade route. Afterbook never holds a key or signs. Trading is not available in the US or its territories.
 
 This is the entry point for AI agents and the models behind them: what Afterbook does, how to route a request, where its MCP server and APIs are, every token and pool address, and the rules that keep people safe. It is built from the code, so it always matches what the site does.
 
@@ -18,12 +18,13 @@ This is the entry point for AI agents and the models behind them: what Afterbook
 - For each one: the real stock's price, the token's onchain mid price in its pool, the gap between them in basis points (100 bp = 1%), and the pool's real depth.
 - The real stock's price is the live regular-session price while the US market is open. When it is shut, it is the latest pre-market or after-hours print if there is one, otherwise the last close; the tape labels which.
 - Trade plans and baskets: the code checks and sizes every buy; Claude only explains the finished plan in words. A person opens the plan link and signs each buy in their own wallet.
+- Agent trades: the paid x402 trade route builds a checked swap for the wallet that paid for the call; that wallet signs and sends it. Buys pass the trade plan's checks first.
 - Stock loans: Aave and Morpho loans backed by stock tokens, their health now and if the next open matches Base's price, and in-app Aave borrowing and USDC lending.
 - The Basis Tilt basket: new enrollments are paused since 2026-11-19. Do not tell anyone they can join it.
 
 ## Safety
 
-- Afterbook is non-custodial. It never holds funds or keys. Agents never sign: every trade, loan and approval is signed by a person in their own wallet, after Afterbook's checks.
+- Afterbook is non-custodial. It never holds funds or keys. Every trade, loan and approval is signed in the trader's own wallet after Afterbook's checks: a person's on Afterbook, or, through the x402 trade route, the wallet that paid for the call (never any other).
 - A gap is not risk-free arbitrage. While the cash market is shut there is nothing to hedge with, and the gap can widen before it closes.
 - The trade plan waits instead of buying when a stock's gap is wider than 3% (300 bp) either way: the pool may be stale, or something happened to the stock.
 - The real stock's price comes from Yahoo Finance, an unofficial source. Treat it as a reference, not an exchange feed.
@@ -39,6 +40,7 @@ This is the entry point for AI agents and the models behind them: what Afterbook
 - For prices, gaps and depth, use get_tape (MCP), the free-key /api/v1/tape, or the x402 tape. Do not scrape the pages.
 - Use the c-suffixed onchain symbols (NVDAc) and the addresses in the table below. Do not guess token addresses: many tokens share the 0xb200… prefix.
 - To help someone buy, make a plan (make_plan, make_basket, or the x402 plan and basket routes) or an execute link, and give the person the link. They review it on Afterbook and sign.
+- To trade from your own wallet, call the x402 trade route with notUsPerson=true (you declare the wallet's owner is not a US person and not in a sanctioned region or anywhere tokenized stocks are prohibited; you are responsible for that; Afterbook keeps a record of each wallet's declaration, with no IP, for 400 days after its last trade). Pay from the wallet that will trade, send the transactions it returns in order from that wallet, then report the swap's hash to /api/swap/log.
 - For a stock loan over a weekend or holiday, use check_loan_health; for an Aave loan near its limit, make_rescue_link.
 - New listings (ANTc) are left out of automatic picks. Naming one still works, under the same caps.
 - Never present a plan, a gap or a basket as a recommendation or a forecast.
@@ -143,6 +145,7 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 | x402 plan, basket, loan-health | 10 a minute per IP | HTTP 429 with Retry-After, checked before the payment settles, so a 429 is not charged. |
 | x402 history, lp-range, liquidation-capacity | 10 a minute per IP | HTTP 429 with Retry-After, not charged. |
 | x402 tape, quote, execute-link | 60 a minute per IP | HTTP 429 with Retry-After, not charged. |
+| x402 trade | 10 a minute per IP, 30 a minute and 20 builds an hour per paying wallet, one build per payment, 5 refusals or failures after a route was built per wallet in 30 to 60 minutes, and a site-wide cap on builds that reach KyberSwap | HTTP 429, or 409 for a payment already used (sign a new one; only a 502 or 503 that came before KyberSwap was asked can be retried with the same payment); 503 for a pause of about 10 minutes when KyberSwap fails for many wallets. Not charged. |
 | The site's own read routes | 60 a minute per IP for most, 10 a minute for /api/lots and /api/loans, 20 a minute for /api/basename | HTTP 429 with Retry-After. |
 
 - Limits counted in memory (the MCP loan tools, the x402 routes, the site's read routes) are per server instance, so they are a brake, not an exact count. Wait for Retry-After before trying again.
@@ -166,6 +169,7 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 | /api/v1/x402/tape | $0.02 | get_tape, without an API key |
 | /api/v1/x402/quote | $0.02 | get_quote, without an API key: a buy quote (for a sell, execute-link with direction=sell) |
 | /api/v1/x402/execute-link | $0.02 | A buy or sell estimate, priced live, and a link to the stock’s own page on Afterbook (a buy’s amount filled in); the person signs |
+| /api/v1/x402/trade | $0.02 | A checked swap for the paying wallet to sign and send itself, buy or sell (notUsPerson=true required); Afterbook never signs |
 
 #### How to call one
 
@@ -178,6 +182,12 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 
 #### What the answers mean
 
+- trade: transactions lists what to send, in order, from the paying wallet (account): an approval of exactly the amount for the KyberSwap router ([0x6131B5fae19EA4f9D964eAc0408E4408b66337b5](https://basescan.org/address/0x6131B5fae19EA4f9D964eAc0408E4408b66337b5)) when the allowance is short, then the swap. Each has to, data, value 0 and chainId 8453, and its data ends with Afterbook's Builder Code. A buy is first checked like a plan (plan.verdict, its reasons; it may be sized down to stay inside maxCostBp) and is capped at the lower of $25,000 and 10% of its pool's live depth; a sell spends exactly tokensIn, must be worth at least $10 at the pool's price, and is capped at 10% of the pool's live depth. Both sides are held to maxCostBp (default 30 bp, plus 10 bp of room), first on what the stock's own pool would fill (before KyberSwap is asked), then on the real quote against the pool's mid price (check.costBp; that is the expected fill: the worst fill the swap accepts is up to slippageBps lower still), and the quote must be within 1% of what the stock's own pool would pay. The wallet must also hold the $0.02 fee for the call in USDC: it is taken from the payer after this answer, so a buy needs its amount plus the fee. minAmountOut is the least the swap will accept (the slippage limit, default 0.5%). The route is read from KyberSwap and goes stale: send before validUntil (a minute), or call again with a new payment. validUntil is advice: nothing onchain enforces it, and the swap's minimum (minAmountOut) is what protects the price if it is sent later. A plain wallet (not a contract, and not a smart wallet signing before it is deployed) must also hold enough ETH on Base for the gas of both, with room for Base's L1 fee, or the call is refused. Every refusal is free (a status of 400 or more, charged: false): 400 for a bad call or no notUsPerson=true; 422 for a plan that says wait or skip, a wallet that holds too little, a sell over 10% of the pool, a quote over the cost limit or over 1% worse than the pool, or a dry run on Base that reverts; 409 for a payment already used (one build per payment; only a 502 or 503 that came before KyberSwap was asked frees it for a retry with the same payment, otherwise sign a new one); 429 when limited, including after 5 refusals or failures for your wallet once a route was built (in the last 30 to 60 minutes); 502 or 503 when a read or KyberSwap fails, or when the route pauses for about 10 minutes because KyberSwap failed for many wallets. Afterbook never signs or sends. After the swap is mined, POST {"hash": "<swap tx hash>"} to https://afterbook.app/api/swap/log so it counts (free; Afterbook reads it from the chain; a swap sent straight from the wallet or from a Coinbase Smart Wallet counts).
+- trade, before you sign: check the transactions yourself, not only the answer's check summary (it is decoded from the same data, but it comes from the same server). The site's own page re-checks every build in the browser; an agent has to do it itself:
+  1. Both have value 0 and chainId 8453. The swap's to is the KyberSwap router, 0x6131B5fae19EA4f9D964eAc0408E4408b66337b5, exactly. Its data starts with 0xe21fd0e9 (swap) or 0x8af033fb (swapSimpleMode); the approval's with 0x095ea7b3 (approve).
+  2. The approval, if there is one: to is the token you are spending (USDC, 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913, for a buy; the stock's token address from the table below for a sell), and its data decodes as approve(address spender, uint256 amount) with spender = 0x6131B5fae19EA4f9D964eAc0408E4408b66337b5 and amount = exactly what the swap spends. Never sign an approval for any other spender or for more.
+  3. The swap's data decodes with the router's functions, swap((address,address,bytes,(address,address,address[],uint256[],address[],uint256[],address,uint256,uint256,uint256,bytes),bytes)) or swapSimpleMode(address,(address,address,address[],uint256[],address[],uint256[],address,uint256,uint256,uint256,bytes),bytes,bytes), into a description whose fields are srcToken, dstToken, srcReceivers, srcAmounts, feeReceivers, feeAmounts, dstReceiver, amount, minReturnAmount, flags, permit. Check: srcToken and dstToken are the two tokens you asked for, dstReceiver is your own wallet, amount is what you asked to spend, minReturnAmount is no lower than you accept, feeReceivers and feeAmounts are empty when the answer's quote.feeBps is 0 (otherwise one entry each, feeAmounts[0] = quote.feeBps), srcAmounts add up to no more than amount, and permit is 0x. The Builder Code bytes after the arguments are ignored by a decoder.
+  4. If anything differs, do not send it.
 - plan and basket return estCostUsd: what the buys should cost to trade (each buy's amount times its price impact, pool fee and any Afterbook fee), an estimate. The person's wallet shows the real fill before they sign.
 - quote is a buy quote only (USDC in, shares out). For a sell, call execute-link with direction=sell: it answers sharesIn and usdcOut for about usdcIn dollars of the stock, and a link to the stock's page (with no amount filled in).
 - basket: each pick's usd is what the basket buy spends on that stock, and the stock's leg says the same. Weights are whole percents and no stock gets more than it was sized for, so investedUsd can be a few dollars under the budget; the rest is cashUsd.
@@ -261,6 +271,20 @@ Example: `GET https://afterbook.app/api/v1/x402/quote?symbol=NVDAc&usdcIn=1000`
 - `direction` (optional): one of "buy", "sell". buy (default) or sell. A sell answers sharesIn and usdcOut, and its link has no amount filled in
 
 Example: `GET https://afterbook.app/api/v1/x402/execute-link?symbol=NVDAc&usdcIn=100`
+
+#### GET /api/v1/x402/trade
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `side` (required): one of "buy", "sell". buy: USDC for the stock token; sell: the stock token for USDC
+- `usdcIn` (optional): number, 10 to 25,000. A buy: USDC to spend (the plan's checks may size it down to stay inside maxCostBp)
+- `tokensIn` (optional): string. A sell: how many stock tokens to sell, e.g. 0.5 (at most 8 decimals, the tokens’ own)
+- `slippageBps` (optional): integer, 10 to 100. The most the fill may come in under the quote, in bp (default 50)
+- `notUsPerson` (required): one of "true". Required: the agent’s operator declares the paying wallet’s owner is not a US person and not in a sanctioned country or region, or anywhere local law prohibits tokenized stocks
+- `maxPremiumBp` (optional): number, 0 to 500. Most the token may trade above the real stock, in bp (default 50)
+- `maxCostBp` (optional): number, 1 to 200. Most a fill may cost, price impact plus pool fee, in bp (default 30)
+- `earningsDays` (optional): integer, 0 to 14. Wait if the company reports within this many days (default 2; 0 ignores earnings)
+
+Example: `GET https://afterbook.app/api/v1/x402/trade?symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true`
 
 ## Network reference
 
