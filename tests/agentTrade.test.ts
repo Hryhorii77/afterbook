@@ -284,6 +284,9 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     let res = await call('symbol=SPCXc&side=buy&usdcIn=2&notUsPerson=true');
     expect(res.status).toBe(200);
     expect(fx.built.at(-1)).toMatchObject({ side: 'buy', amountIn: BigInt(2_000_000) });
+    fx.legUsd = 1.15; // the plan's cent amount reaches the build exactly
+    expect((await call('symbol=SPCXc&side=buy&usdcIn=1.15&notUsPerson=true')).status).toBe(200);
+    expect(fx.built.at(-1)).toMatchObject({ amountIn: BigInt(1_150_000) });
     res = await call('symbol=NVDAc&side=sell&tokensIn=0.02&notUsPerson=true'); // $2 at $100
     expect(res.status).toBe(200);
   });

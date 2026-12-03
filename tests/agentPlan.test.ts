@@ -124,6 +124,10 @@ describe('sizeLegs', () => {
     // To the cent for the agent route ($1.99 stays $1.99); plans stay whole dollars.
     const cents = input({ symbols: ['NVDAc'], budgetUsd: 1.99, minLegUsd: 1 });
     expect(sizeLegs(screen(cents, tape), cents, new Map([['NVDAc', linear]]))[0].usd).toBe(1.99);
+    for (const v of [1.15, 2.01, 4.35, 9.07]) {
+      const c = input({ symbols: ['NVDAc'], budgetUsd: v, minLegUsd: 1 });
+      expect(sizeLegs(screen(c, tape), c, new Map([['NVDAc', linear]]))[0].usd).toBe(v);
+    }
     const whole = input({ symbols: ['NVDAc'], budgetUsd: 12.99 });
     expect(sizeLegs(screen(whole, tape), whole, new Map([['NVDAc', linear]]))[0].usd).toBe(12);
     // The parser: $5 is under a plan's minimum; with the route's own minimum it is fine, and $0.50 still isn't.

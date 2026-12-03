@@ -237,7 +237,8 @@ export function sizeLegs(legs: PlanLeg[], input: PlanInput, costs: Map<string, C
     }
     // Whole dollars, as plans have always been sized; to the cent when the input sets its own minimum (only the agent trade
     // route, down to $1: a $1.99 buy must not become $1, review of #269).
-    size = input.minLegUsd != null ? Math.floor(size * 100) / 100 : Math.floor(size);
+    // (The 1e-8 nudge keeps float error from turning 1.15 into 1.14; it can never add a whole cent.)
+    size = input.minLegUsd != null ? Math.floor(size * 100 + 1e-8) / 100 : Math.floor(size);
     est = model.estimate(size);
     leg.usd = size;
     leg.shares = est.sharesOut;

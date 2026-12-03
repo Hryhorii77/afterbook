@@ -159,7 +159,8 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
       if (!leg || leg.verdict !== 'buy' || !((leg.usd ?? 0) > 0)) {
         return refuse(`the plan's checks say ${leg?.verdict ?? 'skip'}: ${leg?.decidedBy ?? 'this stock could not be checked'}`, 422, { plan });
       }
-      amountIn = parseUnits(String(Math.floor(leg.usd! * 100) / 100), USDC.decimals);
+      // The plan already sized it to the cent: toFixed(2), not a second floor, so 1.15 stays 1.15 (review of #269).
+      amountIn = parseUnits(leg.usd!.toFixed(2), USDC.decimals);
     } else {
       const raw = params.get('tokensIn') ?? '';
       const decimals = raw.split('.')[1]?.length ?? 0;
