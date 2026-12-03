@@ -358,6 +358,13 @@ export function buildBrief(
         ? `No stock on Base meets this brief right now, so there is nothing to buy.`
         : `${n === 1 ? 'Only 1 stock passes' : `${n} stocks pass`} (${list(passed.map((l) => l.symbol))})${costDropped.length ? `, your ${pctText(input.maxCostBp)} cost limit left out ${list(costDropped)},` : ''} and you asked to spread over at least ${input.minStocks}, so there is no basket.`;
     const suggestion = n >= BRIEF_LIMITS.minStocks ? { minStocks: n, text: `${n} passed. Spread over at least ${n}?` } : null;
+    // No basket means nothing is bought: a leg that passed its checks keeps no amount and isn't a buy, so the
+    // answer can't read as one (agents' feedback, 2026-12-03: "$100 SNDKc and $100 MUc legs with no plan link").
+    for (const l of legs) {
+      if (l.verdict !== 'buy') continue;
+      const why = `It passed its checks, but there is no basket, so nothing is bought: ${shortfall}`;
+      Object.assign(l, { verdict: 'skip' as const, decidedBy: why, reasons: [...l.reasons, why], usd: undefined, shares: undefined, cutBy: undefined });
+    }
     return { ...base, picks: null, shortfall, suggestion, investedUsd: 0, cashUsd: input.budgetUsd, basket: null, assumptions: [] };
   }
 

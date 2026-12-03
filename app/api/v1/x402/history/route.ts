@@ -9,7 +9,7 @@ import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
 import { withPrecheck } from '@/lib/server/x402Precheck';
 import { sessionStateAt } from '@/lib/market/marketClock';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
-import { unknownParam } from '@/lib/server/x402Routes';
+import { unknownParam, HISTORY_SESSIONS, keepsSession, type HistorySession } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
 export const revalidate = 0;
@@ -31,6 +31,11 @@ async function handler(request: NextRequest) {
     return NextResponse.json({ error: 'unknown symbol' }, { status: 400 });
   }
 
+  const sessionParam = searchParams.get('session') || 'all';
+  if (!(HISTORY_SESSIONS as readonly string[]).includes(sessionParam)) {
+    return NextResponse.json({ error: `session must be one of: ${HISTORY_SESSIONS.join(', ')}` }, { status: 400 });
+  }
+  const session = sessionParam as HistorySession;
   const sinceParam = searchParams.get('since');
   const requestedSince = sinceParam && Number.isFinite(Number(sinceParam)) ? Number(sinceParam) : Date.now() - MAX_LOOKBACK_MS;
   // lib/market/history.ts only retains 30 days server-side anyway — clamp here too
@@ -49,11 +54,15 @@ async function handler(request: NextRequest) {
       // pre-market or closing price; not bad data. Samples whose real-stock price was stale are never recorded.
       // thinPool (2026-12-02): the pool held under $250k when the sample was taken, so its price may be stale; null for
       // samples from before depth was recorded.
-      basisHistory: samples.map((s) => ({
-        ...s,
-        session: sessionStateAt(new Date(s.ts)),
-        thinPool: s.depthUsd == null ? null : s.depthUsd < TAPE_MAIN_DEPTH_USD,
-      })),
+      // session=open keeps only regular-hours samples, the ones measured against a live price (2026-12-03).
+      sessionFilter: session,
+      basisHistory: samples
+        .map((s) => ({
+          ...s,
+          session: sessionStateAt(new Date(s.ts)),
+          thinPool: s.depthUsd == null ? null : s.depthUsd < TAPE_MAIN_DEPTH_USD,
+        }))
+        .filter((s) => keepsSession(session, s.session)),
       tickDistribution: distribution,
     });
   } catch (err) {
