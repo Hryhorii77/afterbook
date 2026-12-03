@@ -363,9 +363,12 @@ export function buildBrief(
     const suggestion = n >= BRIEF_LIMITS.minStocks ? { minStocks: n, text: `${n} passed. Spread over at least ${n}?` } : null;
     // No basket means nothing is bought: a leg that passed its checks keeps no amount and isn't a buy, so the
     // answer can't read as one (agents' feedback, 2026-12-03: "$100 SNDKc and $100 MUc legs with no plan link").
+    // A leg sized and then dropped (under 1% of the basket, or its share under the swap minimum) is cleared the same
+    // way, keeping only the reason it was dropped (review of #264).
     for (const l of legs) {
-      if (l.verdict !== 'buy') continue;
-      const why = `It passed its checks, but there is no basket, so nothing is bought: ${shortfall}`;
+      const sizedThenDropped = l.verdict !== 'buy' && l.usd !== undefined;
+      if (l.verdict !== 'buy' && !sizedThenDropped) continue;
+      const why = sizedThenDropped ? l.decidedBy ?? 'It didn’t pass your limits.' : `It passed its checks, but there is no basket, so nothing is bought: ${shortfall}`;
       Object.assign(l, { verdict: 'skip' as const, decidedBy: why, reasons: [...(checkedReasons.get(l.symbol) ?? []), why], usd: undefined, shares: undefined, costBp: undefined, cutBy: undefined });
     }
     return { ...base, picks: null, shortfall, suggestion, investedUsd: 0, cashUsd: input.budgetUsd, basket: null, assumptions: [] };

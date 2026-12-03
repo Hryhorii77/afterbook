@@ -138,6 +138,18 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     expect(body.buildUrl).toMatch(/^https:\/\/afterbook\.app\/build\/.+/);
     expect(fx.counted).toEqual([expect.objectContaining({ paid: true })]);
   });
+  it('no basket is a free 422 (x402 doesn’t settle it): fixed words, no link, nothing saved, not a paid plan', async () => {
+    const res = await get(basketGET, '/api/v1/x402/basket?theme=AI+chips&budgetUsd=900&minStocks=4');
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.brief.basket).toBeNull();
+    expect(body.brief.shortfall).toMatch(/no basket/);
+    expect(body.brief.suggestion).toMatchObject({ minStocks: 3 });
+    expect([body.buyUrl, body.buildUrl, body.charged]).toEqual([null, null, false]);
+    expect([body.explainedBy, body.fixedBecause]).toEqual(['fixed', 'not-requested']);
+    expect(fx.store.size).toBe(0);
+    expect(fx.counted).toEqual([expect.objectContaining({ paid: false })]);
+  });
   it('the link’s page runs the checks again: what still passes, never over the saved amount', async () => {
     const plan = await (await get(planGET, '/api/v1/x402/plan?symbols=NVDAc,MUc&budgetUsd=1000')).json();
     const saved = (await readSavedPlan(plan.planUrl.split('/').pop()))!;

@@ -9,7 +9,7 @@ import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
 import { withPrecheck } from '@/lib/server/x402Precheck';
 import { sessionStateAt } from '@/lib/market/marketClock';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
-import { unknownParam, HISTORY_SESSIONS, keepsSession, type HistorySession } from '@/lib/server/x402Routes';
+import { unknownParam, HISTORY_SESSIONS, keepsSession, sessionSummary, type HistorySession } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
 export const revalidate = 0;
@@ -46,6 +46,13 @@ async function handler(request: NextRequest) {
   try {
     const [samples, state] = await Promise.all([getHistory(stock.symbol, sinceMs), getCachedPoolState(stock)]);
     const distribution = await getCachedLiquidityDistribution(stock, state);
+    const basisHistory = samples
+      .map((s) => ({
+        ...s,
+        session: sessionStateAt(new Date(s.ts)),
+        thinPool: s.depthUsd == null ? null : s.depthUsd < TAPE_MAIN_DEPTH_USD,
+      }))
+      .filter((s) => keepsSession(session, s.session));
     return NextResponse.json({
       symbol: stock.symbol,
       since: sinceMs,
@@ -56,13 +63,9 @@ async function handler(request: NextRequest) {
       // samples from before depth was recorded.
       // session=open keeps only regular-hours samples, the ones measured against a live price (2026-12-03).
       sessionFilter: session,
-      basisHistory: samples
-        .map((s) => ({
-          ...s,
-          session: sessionStateAt(new Date(s.ts)),
-          thinPool: s.depthUsd == null ? null : s.depthUsd < TAPE_MAIN_DEPTH_USD,
-        }))
-        .filter((s) => keepsSession(session, s.session)),
+      // Gap sizes per session group, over the samples below (owner, 2026-12-03).
+      sessionSummary: sessionSummary(basisHistory),
+      basisHistory,
       tickDistribution: distribution,
     });
   } catch (err) {

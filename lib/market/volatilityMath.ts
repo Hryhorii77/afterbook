@@ -6,14 +6,19 @@
 
 const MIN_SAMPLES = 20;
 
-/** A step between two samples that is a stock split or a reverse split, not a price move: the price changed by
- *  a whole-number ratio of 2 or more (or its inverse), within 3% (the pool also moves over 5 minutes). SNDKc's
- *  8-for-1 on 2026-11-20 (718 → 89.78) made its 30-day volatility 737% instead of about 130% (agents' feedback,
- *  2026-12-03); no tracked stock moves 2x between two 5-minute samples. */
-export function isSplitStep(ratio: number): boolean {
+/** A step between two samples that is a stock split or a reverse split, not a price move: the price changed by a
+ *  whole-number ratio of 2 or more (or its inverse) within 1%, and the next samples hold the new level (within 5% of it,
+ *  `after`: up to an hour of them), which a pool flicker that snaps back doesn't. SNDKc's 8-for-1 on 2026-11-20
+ *  (718 → 89.78, ratio 8.0007) made its 30-day volatility 737% instead of about 130% (agents' feedback, 2026-12-03).
+ *  Tightened from 3% with no hold check after review of #262: a real 2x move would have to land within 1% of a whole
+ *  ratio in one 5-minute step and then stay there. */
+export function isSplitStep(ratio: number, newPrice?: number, after: number[] = []): boolean {
   if (!(ratio > 0)) return false;
   const r = ratio >= 1 ? ratio : 1 / ratio;
-  return r >= 1.9 && Math.abs(r - Math.round(r)) <= 0.03 * Math.round(r);
+  const n = Math.round(r);
+  if (n < 2 || Math.abs(r - n) > 0.01 * n) return false;
+  if (newPrice == null || !after.length) return true;
+  return after.every((p) => Math.abs(p / newPrice - 1) <= 0.05);
 }
 
 /** LPs plan in week-ish increments, and a 7-day horizon keeps the realized-
@@ -53,7 +58,8 @@ export function computeAnnualizedVol(samples: PriceSample[]): number | null {
     const dtYears = (sorted[i].ts - sorted[i - 1].ts) / (365 * 86_400_000);
     if (dtYears <= 0) continue;
     const ratio = sorted[i].priceUsd / sorted[i - 1].priceUsd;
-    if (isSplitStep(ratio)) continue;
+    const after = sorted.slice(i + 1, i + 13).map((x) => x.priceUsd);
+    if (isSplitStep(ratio, sorted[i].priceUsd, after)) continue;
     const logReturn = Math.log(ratio);
     sumSqReturns += logReturn * logReturn;
     sumYears += dtYears;
