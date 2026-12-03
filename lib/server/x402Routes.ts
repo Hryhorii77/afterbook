@@ -186,6 +186,33 @@ export const X402_DISCOVERY = {
     required: ['symbol', 'usdcIn'],
     output: { symbol: 'NVDAc', direction: 'buy', usdcIn: 100, sharesOut: 0.65, execPriceUsd: 153.5, impactBp: 0.4, largeTradeCaveat: false, swapUrl: 'https://afterbook.app/NVDAc?side=buy&usdc=100#execute' },
   },
+  trade: {
+    tags: ['trading', 'swap', 'agents'],
+    input: { symbol: 'NVDAc', side: 'buy', usdcIn: 100, notUsPerson: 'true' },
+    properties: {
+      symbol: SYMBOL,
+      side: { type: 'string', enum: ['buy', 'sell'], description: 'buy: USDC for the stock token; sell: the stock token for USDC' },
+      usdcIn: { type: 'number', minimum: PLAN_LIMITS.minLegUsd, maximum: 25_000, description: `A buy: USDC to spend (the plan's checks may size it down to stay inside maxCostBp)` },
+      tokensIn: { type: 'string', pattern: '^[0-9]{1,12}(\\.[0-9]{1,8})?$', description: 'A sell: how many stock tokens to sell, e.g. 0.5 (at most 8 decimals, the tokens’ own)' },
+      slippageBps: { type: 'integer', minimum: 10, maximum: 100, description: 'The most the fill may come in under the quote, in bp (default 50)' },
+      notUsPerson: { type: 'string', enum: ['true'], description: 'Required: the agent’s operator declares the paying wallet’s owner is not in the US, the UK, a sanctioned country or region, or anywhere local law prohibits tokenized stocks' },
+      ...LIMITS,
+    },
+    required: ['symbol', 'side', 'notUsPerson'],
+    output: {
+      symbol: 'NVDAc',
+      side: 'buy',
+      account: '0x00000000000000000000000000000000000000a1',
+      plan: { verdict: 'buy', usd: 100, costBp: 5.2, gapBp: 3.1 },
+      quote: { amountIn: '100000000', amountOut: '650000000000000000', amountInUsd: 100, amountOutUsd: 99.9, gasUsd: 0.01, feeBps: 0, venues: ['aerodrome-cl'] },
+      minAmountOut: '646750000000000000',
+      transactions: [
+        { step: 'approve', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', data: '0x095ea7b3…', value: '0', chainId: 8453 },
+        { step: 'swap', to: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5', data: '0xe21fd0e9…', value: '0', chainId: 8453 },
+      ],
+      report: { method: 'POST', url: 'https://afterbook.app/api/swap/log', body: { hash: '<the swap transaction hash>' } },
+    },
+  },
 } satisfies Record<string, RouteDiscovery>;
 
 export type X402Route = keyof typeof X402_DISCOVERY;

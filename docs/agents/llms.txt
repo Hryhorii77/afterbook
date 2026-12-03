@@ -1,6 +1,6 @@
 # Afterbook
 
-> Coinbase's tokenized stocks on Base: how far each token trades from the real stock, what a trade would cost in its pool, checked buy plans, and stock-loan health. Agents propose, Afterbook's code checks every number, and a person signs in their own wallet. No agent gets a key, a wallet or a way to sign. Trading is not available in the US or its territories.
+> Coinbase's tokenized stocks on Base: how far each token trades from the real stock, what a trade would cost in its pool, checked buy plans, and stock-loan health. Agents propose, Afterbook's code checks every number, and the trade is signed in the trader's own wallet: a person's on Afterbook, or an agent's own wallet through the paid trade route. Afterbook never holds a key or signs. Trading is not available in the US or its territories.
 
 Read https://afterbook.app/AGENTS.md first for the routing rules, every token and pool address, the network and the safety rules.
 

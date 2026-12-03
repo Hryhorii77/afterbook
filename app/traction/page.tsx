@@ -19,6 +19,7 @@ export const metadata = shareMetadata({
 });
 
 const SOURCES: { key: SwapSource; label: string; note: string }[] = [
+  { key: 'x402', label: 'Signed by an agent’s own wallet', note: 'An agent paid for a checked trade over x402 (/api/v1/x402/trade), and its own wallet signed and sent it' },
   { key: 'agent', label: 'From an agent’s plan link', note: 'An agent made a plan (free over MCP, or paid over x402); a person opened its link and signed' },
   { key: 'telegram', label: 'From the Telegram bot', note: 'A person asked the bot for a plan with /plan, opened its link and signed' },
   { key: 'plan', label: 'Trade plan', note: '/plan, checked by the code, signed by the person' },
@@ -38,6 +39,7 @@ const PAID_ROUTES: { key: PaidCall['route']; label: string }[] = [
   { key: 'quote', label: 'Quote' },
   { key: 'tape', label: 'Tape' },
   { key: 'execute-link', label: 'Trade link' },
+  { key: 'trade', label: 'Agent trade' },
   { key: 'other', label: 'Other' },
 ];
 

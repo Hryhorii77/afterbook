@@ -37,6 +37,19 @@ describe('precheck', () => {
     expect(precheck('history', q('symbol=NVDAc&since='))).toBeNull();
     expect(precheck('quote', q('symbol=NVDAc&usdcIn='))).toMatch(/^usdcIn must be a number/);
   });
+  it('trade: the declaration, and the amount that goes with the side, before any payment (2026-12-03)', () => {
+    expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=100'))).toBe('missing parameter: notUsPerson');
+    expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=yes'))).toBe('notUsPerson must be one of: true');
+    expect(precheck('trade', q('symbol=NVDAc&side=buy&notUsPerson=true'))).toMatch(/a buy takes usdcIn/);
+    expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=100&tokensIn=1&notUsPerson=true'))).toMatch(/a buy takes usdcIn/);
+    expect(precheck('trade', q('symbol=NVDAc&side=sell&usdcIn=100&notUsPerson=true'))).toMatch(/a sell takes tokensIn/);
+    expect(precheck('trade', q('symbol=NVDAc&side=sell&tokensIn=0.5&maxCostBp=20&notUsPerson=true'))).toMatch(/a sell takes none/);
+    expect(precheck('trade', q('symbol=NVDAc&side=sell&tokensIn=0.123456789&notUsPerson=true'))).toBe('tokensIn is not in the right form');
+    expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=30000&notUsPerson=true'))).toMatch(/usdcIn must be a number, at least 10 and at most 25000/);
+    expect(precheck('trade', q('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true'))).toBeNull();
+    expect(precheck('trade', q('symbol=NVDAc&side=buy&usdcIn=100&slippageBps=30&notUsPerson=true'))).toBeNull();
+  });
+
   it('lets a good call through', () => {
     expect(precheck('execute-link', q('symbol=NVDAc&usdcIn=50&direction=sell'))).toBeNull();
     expect(precheck('liquidation-capacity', q('symbol=NVDAc&collateralShares=2&borrowUsd=100&marketId=aave:3'))).toBeNull();

@@ -39,9 +39,9 @@ permission.
      | sed 's/payment-required: //' | base64 -d
    ```
    (For `X402_PAYOUT_ADDRESS` specifically, check the decoded `payTo`
-   field on all nine `/api/v1/x402/*` routes — `quote`, `tape`,
+   field on all ten `/api/v1/x402/*` routes — `quote`, `tape`,
    `history`, `lp-range`, `execute-link`, `liquidation-capacity`, `plan`,
-   `basket`, `loan-health` (curl each bare, with no query: since 2026-12-02 a call
+   `basket`, `loan-health`, `trade` (curl each bare, with no query: since 2026-12-02 a call
    with bad parameters gets a free 400 before the paywall, but a bare one still gets the 402) —
    they're independent route handlers, each
    with its own `withX402(...)` call, so each needs to reflect the
