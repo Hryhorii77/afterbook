@@ -1,6 +1,7 @@
 // /agents (2026-11-25, for the Stocks Maxxing quest): how an agent uses Afterbook. The free MCP server and the paid
 // x402 routes, on one page instead of only in the README. The rule throughout: the agent proposes, Afterbook's code
-// checks, the person signs. Nothing here gives an agent a key, a wallet or a way to sign. Static text; every tool,
+// checks, and the trade is signed in the trader's own wallet: a person's, or, since 2026-12-03, through the paid trade
+// route, the agent's own wallet that paid for it. Afterbook never holds a key or signs. Static text; every tool,
 // route and price is the code's own (app/api/mcp/route.ts, app/api/v1/x402/*, lib/server/x402.ts).
 import Link from 'next/link';
 import { shareMetadata } from '@/lib/share/shareMeta';
@@ -8,7 +9,7 @@ import { FREE_KEY, MCP_URL, PAID, TOOLS } from '@/lib/agent/agentDirectory';
 
 export const metadata = shareMetadata({
   title: 'Afterbook for agents',
-  description: 'Free MCP tools and paid x402 routes for Coinbase tokenized stocks on Base. The agent proposes, the code checks, the person signs.',
+  description: 'Free MCP tools and paid x402 routes for Coinbase tokenized stocks on Base. The agent proposes, the code checks, and the trader signs in their own wallet.',
   path: '/agents',
   card: { page: 'agents' },
 });
@@ -26,8 +27,9 @@ export default function AgentsPage() {
         <h1>Afterbook for agents</h1>
       </header>
       <p className="plan-intro">
-        Your agent can plan trades in Coinbase&apos;s tokenized stocks on Base, check loans and hand a person a link to act. The agent proposes,
-        Afterbook&apos;s code checks every number, and the person signs in their own wallet. No agent ever gets a key, a wallet or a way to sign.
+        Your agent can plan trades in Coinbase&apos;s tokenized stocks on Base, check loans, and hand a person a link to act, or trade from its own
+        wallet. The agent proposes, Afterbook&apos;s code checks every number, and the trade is signed in the trader&apos;s own wallet. Afterbook never
+        holds a key or signs.
       </p>
 
       <section className="panel">
@@ -128,6 +130,28 @@ export default function AgentsPage() {
       </section>
 
       <section className="panel">
+        <h2>Trade from the agent&apos;s own wallet</h2>
+        <p className="geo-note" style={{ marginTop: 0 }}>
+          <code>/api/v1/x402/trade</code> builds a checked trade for the wallet that pays for the call, and that wallet signs and sends it. A buy
+          passes the same checks as a plan first. Every trade gets the site&apos;s calldata checks and caps ($25,000, and 10% of the pool, for sells
+          too), and is tried on Base before it is handed over when the node supports it. The agent&apos;s operator declares the owner is not a US
+          person (<code>notUsPerson=true</code>). Any refusal is free.
+        </p>
+        <ol className="agent-steps">
+          <li>Call it with the stock, buy or sell, and the amount, paying from the wallet that will trade.</li>
+          <li>Check the transactions it returns against the router and token addresses in AGENTS.md, then send them in order from that wallet.</li>
+          <li>
+            Report the swap&apos;s hash to <code>/api/swap/log</code>, so it counts.
+          </li>
+        </ol>
+        <p className="geo-note">
+          <a className="emph-link" href="/AGENTS.md">
+            How to call it and what to check, in AGENTS.md
+          </a>
+        </p>
+      </section>
+
+      <section className="panel">
         <h2>Free API key</h2>
         <p className="geo-note" style={{ marginTop: 0 }}>
           For the plain JSON tape without MCP or payment. {FREE_KEY.note}
@@ -145,10 +169,10 @@ export default function AgentsPage() {
       <section className="panel">
         <h2>What an agent can&apos;t do</h2>
         <ul className="agent-steps">
-          <li>Sign, send or approve anything: every link ends with a person signing in their own wallet.</li>
-          <li>Pick amounts past the checks: the code caps every buy at $25,000, 10% of the pool and your cost limit.</li>
+          <li>Sign for anyone else: a link ends with a person signing in their own wallet, and a paid trade is built only for the wallet that paid for it.</li>
+          <li>Pick amounts past the checks: the code caps every trade at $25,000, 10% of the pool and your cost limit.</li>
           <li>Put its own numbers in a link: a link carries only what the code decided, and the page checks it again.</li>
-          <li>Trade for US persons: buying is off in the US and its territories.</li>
+          <li>Trade for US persons: the site&apos;s own swap is off in the US and its territories; the trade route has no IP check and needs the agent&apos;s operator to declare the owner isn&apos;t a US person.</li>
         </ul>
         <p className="geo-note">
           <Link href="/traction" className="page-link">

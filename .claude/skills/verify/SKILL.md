@@ -55,6 +55,23 @@ lsof -i :3000 -sTCP:LISTEN   # a next-server process may already be running
   when `arbEdge` is non-null — i.e. cash market closed with a basis
   edge; otherwise it's just the "no edge right now" note).
 
+## Agent trades (`/api/v1/x402/trade`, 2026-12-03)
+
+The one paid route that returns transactions, for the paying wallet to sign. Free checks, safe on production (nothing is
+built or paid):
+
+```bash
+curl -s -D - -o /dev/null https://afterbook.app/api/v1/x402/trade | grep -i -E '^HTTP|^payment-required'  # 402, with the header to decode
+curl -s "https://afterbook.app/api/v1/x402/trade?symbol=NVDAc&side=buy&usdcIn=100"                       # free 400: missing notUsPerson
+curl -s "https://afterbook.app/api/v1/x402/trade?symbol=NVDAc&side=sell&usdcIn=100&notUsPerson=true"     # free 400: a sell takes tokensIn
+curl -s -o /dev/null -w "%{http_code}\n" "https://afterbook.app/api/v1/x402/trade?symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true"  # 402
+```
+
+Decode the 402's `payment-required` header as for the other x402 routes (amount 20000 = $0.02, the owner's payTo). The
+handler logic (the payer, the caps, the cost checks, the refusal counts) is covered by `tests/agentTrade.test.ts` with a
+mocked KyberSwap, the chain and Redis. A real end-to-end trade costs real money: the owner runs it from their own wallet
+with an x402 client (about $10 of a deep stock plus the $0.02 fee and gas), never this session.
+
 ## Bypassing the x402 paywall to test handler logic
 
 The `handler()` function inside each `app/api/v1/x402/*/route.ts` is
