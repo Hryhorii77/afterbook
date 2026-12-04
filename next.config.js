@@ -20,7 +20,11 @@ const nextConfig = {
   // external stops Turbopack from bundling into it at all — the unresolved
   // import becomes a plain runtime one inside a code path this app never
   // actually calls (no Solana / CDP usage anywhere here).
-  serverExternalPackages: ['@coinbase/cdp-sdk', '@base-org/account'],
+  // @x402/extensions: @x402/next loads '@x402/extensions/bazaar' with a runtime import the bundler skips (webpackIgnore),
+  // to check the routes' discovery listings; bundled, the package wasn't in the function, and every 402 logged "Failed to
+  // load bazaar extension" (2026-12-04). External, it is traced into the function and that import resolves. The listings
+  // themselves were never affected: lib/server/x402.ts registers the extension itself.
+  serverExternalPackages: ['@coinbase/cdp-sdk', '@base-org/account', '@x402/extensions'],
   // Content-Security-Policy is set in middleware.ts instead of here, because
   // it needs a fresh nonce per request to allow Next's own inline hydration
   // scripts while still blocking everything else.
