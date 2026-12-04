@@ -86,6 +86,8 @@ export interface AgentTradeOptions {
   undeployedSmartWallet?: boolean;
   /** Called once, right before KyberSwap is asked for a route (the site-wide cap); may throw a SwapError. */
   beforeKyber: () => Promise<void>;
+  /** Unix seconds after which the swap must revert onchain (the answer's validUntil). */
+  deadline: number;
 }
 
 /** Gas for an approval plus a router swap, with room (a swap through several pools can use 400k). */
@@ -198,7 +200,7 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
   }
 
   await opts.beforeKyber();
-  const swap = await buildSwap(req, account);
+  const swap = await buildSwap(req, account, { deadline: opts.deadline });
   if (getAddress(swap.tokenIn) !== token) throw new SwapError('refused: the swap spends a different token');
   // The site's browser refuses a quote more than 1% worse than the stock's own pool would pay for this amount
   // (poolFillProblem, walked through the pool's real liquidity); here the server is the only check, so it runs it itself,
@@ -224,6 +226,16 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     .then((r) => dryRunVerdict({ results: r.results }))
     .catch((error: unknown) => dryRunVerdict({ error }));
   if (verdict === 'reverts') throw new SwapError('the trade would revert on Base as built (the pool moved, or the wallet can’t send it); nothing to sign, try again', 422);
+  // The deadline is inside KyberSwap's packed executor data, which we don't decode: prove it instead. The same calls, as
+  // a block just after the deadline, must not go through (owner, 2026-12-04: validUntil is enforced onchain). Only when
+  // the dry run above passed; a node that can't simulate doesn't block, as above.
+  if (verdict === 'ok') {
+    const late = await client
+      .simulateBlocks({ blocks: [{ blockOverrides: { time: BigInt(opts.deadline + 1) }, calls: transactions.map((t) => ({ account, to: t.to, data: t.data })) }] })
+      .then((b) => dryRunVerdict({ results: b[0]?.calls ?? [] }))
+      .catch((error: unknown) => dryRunVerdict({ error }));
+    if (late === 'ok') throw new SwapError('KyberSwap built a swap that still goes through after its deadline; nothing to sign, try again', 502);
+  }
   return { swap, transactions, check: tradeCheck(transactions, costBp) };
 }
 

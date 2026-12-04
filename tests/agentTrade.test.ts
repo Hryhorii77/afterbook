@@ -22,6 +22,10 @@ const fx = vi.hoisted(() => ({
   allowance: BigInt(0),
   sim: 'ok' as 'ok' | 'reverts' | 'unknown',
   simCalls: [] as { to: string; data: string }[],
+  // The dry run as a block just after the deadline: a real swap fails there (checked live, 2026-12-04).
+  lateSim: 'reverts' as 'ok' | 'reverts' | 'unknown',
+  lateTime: null as bigint | null,
+  deadlines: [] as (number | undefined)[],
   remembered: [] as unknown[],
   verdict: 'buy' as 'buy' | 'wait',
   legUsd: 100,
@@ -113,8 +117,9 @@ vi.mock('../lib/swap/swapBuild', async () => {
   const { SwapError } = await import('../lib/swap/swap');
   Object.setPrototypeOf(SwapErr.prototype, SwapError.prototype);
   return {
-  buildSwap: async (req: { side: string; amountIn: bigint; stock: { tokenAddress: string } }, account: string) => {
+  buildSwap: async (req: { side: string; amountIn: bigint; stock: { tokenAddress: string } }, account: string, opts?: { deadline?: number }) => {
     fx.kyberCalls++;
+    fx.deadlines.push(opts?.deadline);
     if (fx.kyberFails) throw new SwapErr('KyberSwap answered 500');
     fx.built.push({ side: req.side, amountIn: req.amountIn, account });
     return {
@@ -155,6 +160,11 @@ vi.mock('../lib/market/quote', () => ({
       if (fx.sim === 'unknown') throw new Error('method not supported');
       return { results: calls.map(() => ({ status: fx.sim === 'ok' ? 'success' : 'failure' })) };
     },
+    simulateBlocks: async ({ blocks }: { blocks: { blockOverrides: { time: bigint }; calls: unknown[] }[] }) => {
+      fx.lateTime = blocks[0].blockOverrides.time;
+      if (fx.lateSim === 'unknown') throw new Error('method not supported');
+      return [{ calls: blocks[0].calls.map((_, i, all) => ({ status: fx.lateSim === 'ok' || i < all.length - 1 ? 'success' : 'failure' })) }];
+    },
   }),
 }));
 
@@ -173,7 +183,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
 });
 
 describe('payerOf', () => {
@@ -374,12 +384,36 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
   });
 
-  it('records each wallet’s declaration on a built trade, and offers the trade until validUntil (a minute)', async () => {
+  it('validUntil is the swap’s onchain deadline (owner, 2026-12-04: two minutes), proved by a dry run just after it', async () => {
+    let body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    const deadline = fx.deadlines.at(-1)!;
+    expect(Date.parse(body.validUntil)).toBe(deadline * 1000);
+    expect(deadline * 1000 - Date.now()).toBeGreaterThan(110_000);
+    expect(fx.lateTime).toBe(BigInt(deadline + 1));
+    // A swap that still goes through after the deadline is refused (KyberSwap ignored it): nothing to sign.
+    fx.lateSim = 'ok';
+    let res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toMatch(/after its deadline/);
+    // A node that can't run the late dry run doesn't block, as for the first one.
+    fx.lateSim = 'unknown';
+    res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    expect(res.status).toBe(200);
+    // Nor is it run when the first dry run couldn't be.
+    fx.lateSim = 'ok';
+    fx.sim = 'unknown';
+    fx.lateTime = null;
+    body = await (await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true')).json();
+    expect(body.transactions).toBeDefined();
+    expect(fx.lateTime).toBeNull();
+  });
+
+  it('records each wallet’s declaration on a built trade, and offers the trade until validUntil (two minutes)', async () => {
     const t0 = Date.now();
     const body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
     const until = Date.parse(body.validUntil);
-    expect(until - t0).toBeGreaterThanOrEqual(59_000);
-    expect(until - t0).toBeLessThan(70_000);
+    expect(until - t0).toBeGreaterThanOrEqual(119_000);
+    expect(until - t0).toBeLessThan(125_000);
     await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
     const rec = fx.declared.get(`agenttrade:declared:${PAYER.toLowerCase()}`)!;
     expect(rec.builds).toBe(2);
