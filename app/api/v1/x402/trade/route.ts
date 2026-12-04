@@ -79,7 +79,7 @@ async function handler(request: NextRequest) {
 const DECLARATION_VERSION = '2026-12-04: not a US person; not in a sanctioned country or region, or where local law prohibits tokenized stocks';
 
 /** How long a built trade is valid: the swap's onchain deadline, so a stale route can't fill after it (owner,
- *  2026-12-04: 2 minutes, room for an agent to check, approve, wait a block and send). Counted from before the build, so the answer has a little less; buildAgentTrade proves it when the node can simulate. */
+ *  2026-12-04: 2 minutes, room for an agent to check, approve, wait a block and send). Counted from the moment KyberSwap is asked to build it, so the answer has nearly all of it; buildAgentTrade proves it when the node can simulate. */
 const VALID_FOR_S = 120;
 
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
@@ -177,8 +177,7 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
     }
 
     const req: SwapRequest = { stock, side, amountIn, slippageBps };
-    const deadline = Math.floor(Date.now() / 1000) + VALID_FOR_S;
-    const { swap, transactions, check } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account), deadline });
+    const { swap, transactions, check, deadline } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account), validForS: VALID_FOR_S });
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
     // A record of the eligibility declaration behind each built trade (owner, 2026-12-04): when this wallet first and last

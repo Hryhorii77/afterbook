@@ -86,8 +86,9 @@ export interface AgentTradeOptions {
   undeployedSmartWallet?: boolean;
   /** Called once, right before KyberSwap is asked for a route (the site-wide cap); may throw a SwapError. */
   beforeKyber: () => Promise<void>;
-  /** Unix seconds after which the swap must revert onchain (the answer's validUntil). */
-  deadline: number;
+  /** How long the swap stays valid onchain, in seconds: its deadline is set this long after the moment KyberSwap is asked
+   *  to build it (not from the request, so the pool reads and checks before don't eat into it) and returned. */
+  validForS: number;
 }
 
 /** Gas for an approval plus a router swap, with room (a swap through several pools can use 400k). */
@@ -132,7 +133,7 @@ export function poolSimCostBp(req: SwapRequest, state: PoolState, dist: Liquidit
  *  keeps the x402 fee too), a sell is over 10% of the pool, the quote is over 1% worse than the stock's own pool would
  *  pay or costs more than `maxCostBp`, or the dry run on Base says the calls would revert. A dry run the node can't do
  *  doesn't block, as on the site. */
-export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, opts: AgentTradeOptions): Promise<{ swap: SwapTx; transactions: AgentTx[]; check: TradeCheck }> {
+export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, opts: AgentTradeOptions): Promise<{ swap: SwapTx; transactions: AgentTx[]; check: TradeCheck; deadline: number }> {
   const client = getClient();
   // The wallet first (two reads), so a trade it can't pay for never asks KyberSwap for a route.
   const token = tokensFor(req).tokenIn;
@@ -200,7 +201,8 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
   }
 
   await opts.beforeKyber();
-  const swap = await buildSwap(req, account, { deadline: opts.deadline });
+  const deadline = Math.floor(Date.now() / 1000) + opts.validForS;
+  const swap = await buildSwap(req, account, { deadline });
   if (getAddress(swap.tokenIn) !== token) throw new SwapError('refused: the swap spends a different token');
   // The site's browser refuses a quote more than 1% worse than the stock's own pool would pay for this amount
   // (poolFillProblem, walked through the pool's real liquidity); here the server is the only check, so it runs it itself,
@@ -227,16 +229,24 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     .catch((error: unknown) => dryRunVerdict({ error }));
   if (verdict === 'reverts') throw new SwapError('the trade would revert on Base as built (the pool moved, or the wallet can’t send it); nothing to sign, try again', 422);
   // The deadline is inside KyberSwap's packed executor data, which we don't decode: prove it instead. The same calls, as
-  // a block just after the deadline, must not go through (owner, 2026-12-04: validUntil is enforced onchain). Only when
-  // the dry run above passed; a node that can't simulate doesn't block, as above.
+  // a block just after the deadline, must show exactly the expiry: every call before the swap (the approval) goes
+  // through and the swap fails (owner, 2026-12-04: validUntil is enforced onchain). Only when the dry run above passed;
+  // a node that can't simulate doesn't block, as above. Anything else (the swap still goes through, or an approval
+  // fails) is refused and logged: a node ignoring the time override or a route without the deadline would refuse every
+  // agent trade, and the log says which.
   if (verdict === 'ok') {
     const late = await client
-      .simulateBlocks({ blocks: [{ blockOverrides: { time: BigInt(opts.deadline + 1) }, calls: transactions.map((t) => ({ account, to: t.to, data: t.data })) }] })
-      .then((b) => dryRunVerdict({ results: b[0]?.calls ?? [] }))
-      .catch((error: unknown) => dryRunVerdict({ error }));
-    if (late === 'ok') throw new SwapError('KyberSwap built a swap that still goes through after its deadline; nothing to sign, try again', 502);
+      .simulateBlocks({ blocks: [{ blockOverrides: { time: BigInt(deadline + 1) }, calls: transactions.map((t) => ({ account, to: t.to, data: t.data })) }] })
+      .then((b) => b[0]?.calls.map((c) => c.status) ?? [])
+      // An error doesn't say which call failed: treated as a node that can't simulate.
+      .catch(() => [] as string[]);
+    const expired = late.length === transactions.length && late.at(-1) === 'failure' && late.slice(0, -1).every((s) => s === 'success');
+    if (late.length > 0 && !expired) {
+      console.warn('[agentTrade] deadline not proved', JSON.stringify({ symbol: req.stock.symbol, side: req.side, late, calls: transactions.map((t) => t.step) }));
+      throw new SwapError('could not confirm the swap expires at validUntil (its deadline); nothing to sign, try again', 502);
+    }
   }
-  return { swap, transactions, check: tradeCheck(transactions, costBp) };
+  return { swap, transactions, check: tradeCheck(transactions, costBp), deadline };
 }
 
 /** The summary, decoded back from the returned transactions themselves (not from what was meant to be built). */

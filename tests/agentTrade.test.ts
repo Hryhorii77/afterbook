@@ -23,7 +23,7 @@ const fx = vi.hoisted(() => ({
   sim: 'ok' as 'ok' | 'reverts' | 'unknown',
   simCalls: [] as { to: string; data: string }[],
   // The dry run as a block just after the deadline: a real swap fails there (checked live, 2026-12-04).
-  lateSim: 'reverts' as 'ok' | 'reverts' | 'unknown',
+  lateSim: 'reverts' as 'ok' | 'reverts' | 'unknown' | 'allFail',
   lateTime: null as bigint | null,
   deadlines: [] as (number | undefined)[],
   remembered: [] as unknown[],
@@ -163,7 +163,7 @@ vi.mock('../lib/market/quote', () => ({
     simulateBlocks: async ({ blocks }: { blocks: { blockOverrides: { time: bigint }; calls: unknown[] }[] }) => {
       fx.lateTime = blocks[0].blockOverrides.time;
       if (fx.lateSim === 'unknown') throw new Error('method not supported');
-      return [{ calls: blocks[0].calls.map((_, i, all) => ({ status: fx.lateSim === 'ok' || i < all.length - 1 ? 'success' : 'failure' })) }];
+      return [{ calls: blocks[0].calls.map((_, i, all) => ({ status: fx.lateSim === 'allFail' || (fx.lateSim === 'reverts' && i === all.length - 1) ? 'failure' : 'success' })) }];
     },
   }),
 }));
@@ -390,11 +390,19 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(Date.parse(body.validUntil)).toBe(deadline * 1000);
     expect(deadline * 1000 - Date.now()).toBeGreaterThan(110_000);
     expect(fx.lateTime).toBe(BigInt(deadline + 1));
-    // A swap that still goes through after the deadline is refused (KyberSwap ignored it): nothing to sign.
+    // Proof is exactly the expiry: the approval goes through and the swap fails. A swap that still goes through (KyberSwap
+    // left the deadline out, or the node ignored the time), or an approval that fails too, is refused and logged.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fx.lateSim = 'ok';
     let res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
     expect(res.status).toBe(502);
-    expect((await res.json()).error).toMatch(/after its deadline/);
+    expect((await res.json()).error).toMatch(/could not confirm the swap expires/);
+    fx.lateSim = 'allFail';
+    res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    expect(res.status).toBe(502);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1][1])).toContain('"late":["failure","failure"]');
+    warn.mockRestore();
     // A node that can't run the late dry run doesn't block, as for the first one.
     fx.lateSim = 'unknown';
     res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
