@@ -402,6 +402,16 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(res.status).toBe(502);
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[1][1])).toContain('"late":["failure","failure"]');
+    // Swap only (the allowance covers it): the lone swap failing is the proof; the lone swap going through is refused.
+    fx.allowance = BigInt(10) ** BigInt(30);
+    fx.lateSim = 'reverts';
+    const only = await (await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true')).json();
+    expect(only.transactions.map((t: { step: string }) => t.step)).toEqual(['swap']);
+    fx.lateSim = 'ok';
+    res = await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true');
+    expect(res.status).toBe(502);
+    expect(String(warn.mock.calls[2][1])).toContain('"late":["success"]');
+    fx.allowance = BigInt(0);
     warn.mockRestore();
     // A node that can't run the late dry run doesn't block, as for the first one.
     fx.lateSim = 'unknown';
