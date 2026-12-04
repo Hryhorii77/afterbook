@@ -124,12 +124,14 @@ export async function quoteSwap(req: SwapRequest): Promise<SwapQuote> {
 /** Builds the swap transaction for `account` and refuses it unless the decoded calldata is exactly
  *  what was asked for: router, function, tokens, recipient, amount, a floor within our slippage of the
  *  quote, Afterbook's fee (or none) and no permit. The browser only ever sees a transaction that passed. */
-export async function buildSwap(req: SwapRequest, account: `0x${string}`): Promise<SwapTx> {
+export async function buildSwap(req: SwapRequest, account: `0x${string}`, { deadline }: { deadline?: number } = {}): Promise<SwapTx> {
   const fee = feeFor(req);
   const { summary, quote } = await getRoute(req, fee);
+  // `deadline` (unix seconds): after it the swap reverts onchain. Only agent trades set it (owner, 2026-12-04: 2 minutes);
+  // without it KyberSwap applies its own default (about 20 minutes), as the site always has.
   const built = await kyber<{ amountIn: string; amountOut: string; data: Hex; routerAddress: string; transactionValue: string }>(
     '/route/build',
-    { body: { routeSummary: summary, sender: account, recipient: account, slippageTolerance: req.slippageBps, source: KYBER_SOURCE } },
+    { body: { routeSummary: summary, sender: account, recipient: account, slippageTolerance: req.slippageBps, source: KYBER_SOURCE, ...(deadline != null ? { deadline } : {}) } },
   );
   if (getAddress(built.routerAddress) !== KYBER_ROUTER) throw new SwapError('unexpected router');
   if (built.transactionValue !== '0') throw new SwapError('swap must not send ETH');

@@ -78,8 +78,9 @@ async function handler(request: NextRequest) {
 /** The wording behind notUsPerson=true (x402Routes.ts' description): bump it when that changes. */
 const DECLARATION_VERSION = '2026-12-04: not a US person; not in a sanctioned country or region, or where local law prohibits tokenized stocks';
 
-/** How long a built trade is offered for: KyberSwap's route goes stale. Advice only: nothing onchain enforces it. */
-const VALID_FOR_MS = 60_000;
+/** How long a built trade is valid: the swap's onchain deadline, so a stale route can't fill after it (owner,
+ *  2026-12-04: 2 minutes, room for an agent to check, approve, wait a block and send). Counted from the moment KyberSwap is asked to build it, so the answer has nearly all of it; buildAgentTrade proves it when the node can simulate. */
+const VALID_FOR_S = 120;
 
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
 
@@ -176,7 +177,7 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
     }
 
     const req: SwapRequest = { stock, side, amountIn, slippageBps };
-    const { swap, transactions, check } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account) });
+    const { swap, transactions, check, deadline } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account), validForS: VALID_FOR_S });
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
     // A record of the eligibility declaration behind each built trade (owner, 2026-12-04): when this wallet first and last
@@ -194,10 +195,10 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
       quote: swap.quote,
       minAmountOut: swap.minAmountOut,
       slippageBps,
-      // When to stop: KyberSwap's route goes stale, so after this call again (with a new payment) rather than send.
-      validUntil: new Date(Date.now() + VALID_FOR_MS).toISOString(),
-      // Send in order from `account`, each after the one before is mined. The swap's minimum protects the fill; a
-      // route goes stale, so send within a minute or call again.
+      // The swap's onchain deadline: mined after it, the swap reverts. Call again (with a new payment) rather than send.
+      validUntil: new Date(deadline * 1000).toISOString(),
+      // Send in order from `account`, each after the one before is mined. The swap's minimum protects the fill; the
+      // deadline stops a stale route, so send within two minutes or call again.
       transactions,
       // Decoded back from `transactions` themselves. Before signing, check them against the constants in AGENTS.md
       // (router, token addresses, your own wallet): the site's browser re-checks every build; an agent has to.

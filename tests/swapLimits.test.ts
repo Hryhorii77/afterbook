@@ -162,3 +162,29 @@ describe('KyberSwap errors (2026-12-04)', () => {
     await expect(quoteSwap(req('NVDAc', 'buy', 2))).rejects.toMatchObject({ status: 502, message: 'KyberSwap answered 503' });
   });
 });
+
+describe('buildSwap deadline (agent trades only, 2026-12-04)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** Captures the /route/build body; answers it with another router so buildSwap stops right after sending it. */
+  function captureBuild(): { bodies: Record<string, unknown>[] } {
+    const seen = { bodies: [] as Record<string, unknown>[] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { body?: string }) => {
+      if (url.includes('/route/build')) {
+        seen.bodies.push(JSON.parse(init!.body!));
+        return new Response(JSON.stringify({ code: 0, data: { routerAddress: '0x0000000000000000000000000000000000000001', transactionValue: '0', data: '0x', amountIn: '1', amountOut: '1' } }), { status: 200 });
+      }
+      const q = new URL(url).searchParams;
+      return new Response(JSON.stringify({ code: 0, data: { routerAddress: KYBER_ROUTER, routeSummary: { tokenIn: q.get('tokenIn'), tokenOut: q.get('tokenOut'), amountIn: q.get('amountIn'), amountOut: '1000', amountInUsd: '100', amountOutUsd: '100', gasUsd: '0.01', route: [[{ exchange: 'aero-cl' }]] } } }), { status: 200 });
+    }));
+    return seen;
+  }
+  it('sends no deadline unless asked (the site keeps KyberSwap’s default), and exactly the one asked for', async () => {
+    const { buildSwap } = await import('../lib/swap/swapBuild');
+    const account = '0x00000000000000000000000000000000000000aa';
+    const seen = captureBuild();
+    await expect(buildSwap(req('NVDAc', 'sell', 100), account)).rejects.toThrow('unexpected router');
+    expect(seen.bodies[0]).not.toHaveProperty('deadline');
+    await expect(buildSwap(req('NVDAc', 'sell', 100), account, { deadline: 1_800_000_000 })).rejects.toThrow('unexpected router');
+    expect(seen.bodies[1].deadline).toBe(1_800_000_000);
+  });
+});
