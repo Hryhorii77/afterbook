@@ -406,8 +406,16 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     fx.code = '0x01';
     body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
     expect(body.transactions[1].gas).toBe('1080000');
-    // No limits when the node couldn't dry-run it.
+    // Already approved: one transaction, the swap, with its own limit (its gasUsed is the dry run's only call).
     fx.code = undefined;
+    fx.eth = BigInt(10) ** BigInt(18);
+    fx.allowance = BigInt(10) ** BigInt(30);
+    fx.gasUsed = [BigInt(304_290)];
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions.map((t: { step: string; gas?: string }) => [t.step, t.gas])).toEqual([['swap', '486435']]);
+    fx.allowance = BigInt(0);
+    fx.gasUsed = [BigInt(55_895), BigInt(700_000)];
+    // No limits when the node couldn't dry-run it.
     fx.eth = BigInt(10) ** BigInt(18);
     fx.sim = 'unknown';
     body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
