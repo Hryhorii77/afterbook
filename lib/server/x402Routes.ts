@@ -207,8 +207,8 @@ export const X402_DISCOVERY = {
       quote: { amountIn: '100000000', amountOut: '650000000000000000', amountInUsd: 100, amountOutUsd: 99.9, gasUsd: 0.01, feeBps: 0, venues: ['aerodrome-cl'] },
       minAmountOut: '646750000000000000',
       transactions: [
-        { step: 'approve', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', data: '0x095ea7b3…', value: '0', chainId: 8453 },
-        { step: 'swap', to: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5', data: '0xe21fd0e9…', value: '0', chainId: 8453 },
+        { step: 'approve', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', data: '0x095ea7b3…', value: '0', chainId: 8453, gas: '114000' },
+        { step: 'swap', to: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5', data: '0xe21fd0e9…', value: '0', chainId: 8453, gas: '486000' },
       ],
       report: { method: 'POST', url: 'https://afterbook.app/api/swap/log', body: { hash: '<the swap transaction hash>' } },
     },

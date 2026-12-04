@@ -62,7 +62,15 @@ export interface AgentTx {
   data: Hex;
   value: '0';
   chainId: typeof BASE_CHAIN_ID;
+  /** A gas limit to send it with (decimal): the server's dry run's figure plus room (gasLimitFor). Left out when the node
+   *  couldn't dry-run it. A fixed limit is wrong: a route through two pools used 536k gas (2026-12-04). */
+  gas?: string;
 }
+
+/** A gas limit from a dry run's gasUsed: plus 50% and 30k. The dry run batches the approval and the swap, which reads a
+ *  little cheaper than two transactions (an SPCXc swap: 304k dry, 340k mined, 2026-12-04), its gasUsed may be after
+ *  refunds (up to a fifth) and the pool can move before it is mined. A limit above what is used costs nothing. */
+export const gasLimitFor = (gasUsed: bigint): bigint => (gasUsed * BigInt(15)) / BigInt(10) + BigInt(30_000);
 
 const withCode = (data: Hex): Hex => concat([data, BUILDER_CODE_SUFFIX]);
 
@@ -91,8 +99,9 @@ export interface AgentTradeOptions {
   validForS: number;
 }
 
-/** Gas for an approval plus a router swap, with room (a swap through several pools can use 400k). */
-export const GAS_FOR_TRADE = BigInt(600_000);
+/** Gas assumed for an approval plus a router swap before KyberSwap is asked (a two-pool swap used 536k mined, 2026-12-04),
+ *  so a wallet short of ETH is refused for free; checked again against the real limits after the dry run. */
+export const GAS_FOR_TRADE = BigInt(900_000);
 
 /** Room between the plan's cost model and KyberSwap's real route (a route can split across venues). */
 export const COST_BUFFER_BP = 10;
@@ -223,11 +232,29 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
   }
   transactions.push({ step: 'swap', to: KYBER_ROUTER, data: withCode(swap.data), value: '0', chainId: BASE_CHAIN_ID });
 
-  const verdict = await client
+  const dry = await client
     .simulateCalls({ account, calls: transactions.map((t) => ({ to: t.to, data: t.data })) })
-    .then((r) => dryRunVerdict({ results: r.results }))
-    .catch((error: unknown) => dryRunVerdict({ error }));
-  if (verdict === 'reverts') throw new SwapError('the trade would revert on Base as built (the pool moved, or the wallet can’t send it); nothing to sign, try again', 422);
+    .then((r) => ({ verdict: dryRunVerdict({ results: r.results }), gasUsed: r.results.map((x) => x.gasUsed) }))
+    .catch((error: unknown) => ({ verdict: dryRunVerdict({ error }), gasUsed: [] as bigint[] }));
+  const verdict = dry.verdict;
+  // What each build did, for the next "why did it fail?" (2026-12-04): no wallet, amount or calldata.
+  const logBuild = (late: string[] | null) =>
+    console.info('[agentTrade] built', JSON.stringify({ symbol: req.stock.symbol, side: req.side, calls: transactions.map((t) => t.step), dryRun: verdict, gasUsed: dry.gasUsed.map(String), late, venues: swap.quote.venues }));
+  if (verdict === 'reverts') {
+    logBuild(null);
+    throw new SwapError('the trade would revert on Base as built (the pool moved, or the wallet can’t send it); nothing to sign, try again', 422);
+  }
+  if (verdict === 'ok' && dry.gasUsed.length === transactions.length && dry.gasUsed.every((g) => typeof g === 'bigint' && g > BigInt(0))) {
+    const limits = dry.gasUsed.map(gasLimitFor);
+    transactions.forEach((t, i) => (t.gas = limits[i].toString()));
+    // The real need, now that it is known (the check above assumed GAS_FOR_TRADE): a plain wallet must hold the gas for
+    // these limits, twice for Base's L1 fee, as above.
+    const realNeedWei = gasPrice * limits.reduce((a, b) => a + b, BigInt(0)) * BigInt(2);
+    if (!code && !opts.undeployedSmartWallet && ethWei < realNeedWei) {
+      logBuild(null);
+      throw new SwapError(`the paying wallet ${account} has too little ETH on Base for this route's gas (about ${(Number(realNeedWei) / 1e18).toFixed(6)} ETH needed)`, 422);
+    }
+  }
   // The deadline is inside KyberSwap's packed executor data, which we don't decode: prove it instead. The same calls, as
   // a block just after the deadline, must show exactly the expiry: every call before the swap (the approval) goes
   // through and the swap fails (owner, 2026-12-04: validUntil is enforced onchain). Only when the dry run above passed;
@@ -241,11 +268,13 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
       // An error doesn't say which call failed: treated as a node that can't simulate.
       .catch(() => [] as string[]);
     const expired = late.length === transactions.length && late.at(-1) === 'failure' && late.slice(0, -1).every((s) => s === 'success');
+    logBuild(late);
     if (late.length > 0 && !expired) {
       console.warn('[agentTrade] deadline not proved', JSON.stringify({ symbol: req.stock.symbol, side: req.side, late, calls: transactions.map((t) => t.step) }));
       throw new SwapError('could not confirm the swap expires at validUntil (its deadline); nothing to sign, try again', 502);
     }
   }
+  if (verdict !== 'ok') logBuild(null);
   return { swap, transactions, check: tradeCheck(transactions, costBp), deadline };
 }
 

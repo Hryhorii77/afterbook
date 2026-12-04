@@ -25,6 +25,7 @@ const fx = vi.hoisted(() => ({
   // The dry run as a block just after the deadline: a real swap fails there (checked live, 2026-12-04).
   lateSim: 'reverts' as 'ok' | 'reverts' | 'unknown' | 'allFail',
   lateTime: null as bigint | null,
+  gasUsed: null as bigint[] | null,
   deadlines: [] as (number | undefined)[],
   remembered: [] as unknown[],
   verdict: 'buy' as 'buy' | 'wait',
@@ -154,11 +155,11 @@ vi.mock('../lib/market/quote', () => ({
       functionName === 'allowance' ? fx.allowance : getAddress(address) === USDC_ADDR && fx.usdc > BigInt(0) ? fx.usdc : fx.balance,
     getBalance: async () => fx.eth,
     getCode: async () => fx.code,
-    getGasPrice: async () => BigInt(10_000_000), // 0.01 gwei: 600k gas = 0.000006 ETH
+    getGasPrice: async () => BigInt(10_000_000), // 0.01 gwei: 900k gas = 0.000009 ETH
     simulateCalls: async ({ calls }: { calls: { to: string; data: string }[] }) => {
       fx.simCalls = calls;
       if (fx.sim === 'unknown') throw new Error('method not supported');
-      return { results: calls.map(() => ({ status: fx.sim === 'ok' ? 'success' : 'failure' })) };
+      return { results: calls.map((_, i) => ({ status: fx.sim === 'ok' ? 'success' : 'failure', ...(fx.gasUsed ? { gasUsed: fx.gasUsed[i] } : {}) })) };
     },
     simulateBlocks: async ({ blocks }: { blocks: { blockOverrides: { time: bigint }; calls: unknown[] }[] }) => {
       fx.lateTime = blocks[0].blockOverrides.time;
@@ -183,7 +184,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, gasUsed: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
 });
 
 describe('payerOf', () => {
@@ -372,7 +373,7 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
   });
 
   it('gas: a plain wallet without ETH for it is refused before KyberSwap; a contract wallet isn’t checked', async () => {
-    fx.eth = BigInt(5_000_000_000_000); // 0.000005 ETH, under 0.000006
+    fx.eth = BigInt(5_000_000_000_000); // 0.000005 ETH, under the 0.000018 needed (900k x 0.01 gwei x 2)
     const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/too little ETH on Base for gas/);
@@ -382,6 +383,45 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true', PAYER, undeployed)).status).toBe(200);
     fx.code = '0x6080'; // a smart-contract wallet: a paymaster may pay
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
+  });
+
+  it('each transaction carries a gas limit from the dry run (plus 50% and 30k); the ETH check uses it; each build is logged without the wallet', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    // A two-pool route like the NVDAc buy of 2026-12-04 (536k mined): a fixed 500k would fail.
+    fx.gasUsed = [BigInt(55_895), BigInt(700_000)];
+    let body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions.map((t: { gas?: string }) => t.gas)).toEqual(['113842', '1080000']);
+    const logged = String(info.mock.calls.at(-1)![1]);
+    expect(logged).toContain('"dryRun":"ok"');
+    expect(logged).toContain('"gasUsed":["55895","700000"]');
+    expect(logged.toLowerCase()).not.toContain(PAYER.toLowerCase().slice(2));
+    expect(logged).not.toContain('100000000');
+    // Enough ETH for the 900k assumed before KyberSwap, not for these limits: refused after the dry run, nothing to sign.
+    // 0.01 gwei x 900k x 2 = 18e12 wei; the limits need 0.01 gwei x 1,193,842 x 2 = ~23.9e12.
+    fx.eth = BigInt(19_000_000_000_000);
+    const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/too little ETH on Base for this route's gas/);
+    // A contract wallet isn't checked (a paymaster may pay), and still gets the limits.
+    fx.code = '0x01';
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions[1].gas).toBe('1080000');
+    // Already approved: one transaction, the swap, with its own limit (its gasUsed is the dry run's only call).
+    fx.code = undefined;
+    fx.eth = BigInt(10) ** BigInt(18);
+    fx.allowance = BigInt(10) ** BigInt(30);
+    fx.gasUsed = [BigInt(304_290)];
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions.map((t: { step: string; gas?: string }) => [t.step, t.gas])).toEqual([['swap', '486435']]);
+    fx.allowance = BigInt(0);
+    fx.gasUsed = [BigInt(55_895), BigInt(700_000)];
+    // No limits when the node couldn't dry-run it.
+    fx.eth = BigInt(10) ** BigInt(18);
+    fx.sim = 'unknown';
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions.every((t: { gas?: string }) => t.gas === undefined)).toBe(true);
+    expect(String(info.mock.calls.at(-1)![1])).toContain('"dryRun":"unknown"');
+    info.mockRestore();
   });
 
   it('validUntil is the swap’s onchain deadline (owner, 2026-12-04: two minutes), proved by a dry run just after it', async () => {
