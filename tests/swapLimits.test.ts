@@ -232,14 +232,18 @@ describe('lighter routes (2026-12-07)', () => {
     return { calls, built };
   }
 
-  it('asks once more without the maker only when building, and builds the lighter route', async () => {
+  it('asks once more without the maker for the site (preview and build alike), and builds the lighter route', async () => {
     const { buildSwap } = await import('../lib/swap/swapBuild');
     const { calls, built } = kyberWithMaker('999800'); // 2 bp less, 43% less gas
-    await quoteSwap(req('NVDAc', 'sell', 100));
+    expect((await quoteSwap(req('NVDAc', 'sell', 100))).amountOut).toBe('1000000');
     expect(calls).toHaveLength(1);
-    await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { lighter: true })).rejects.toThrow('unexpected router');
+    // The site's preview takes the same lighter route the build will, so the review card matches it.
+    expect((await quoteSwap(req('NVDAc', 'sell', 100), { lighter: true })).amountOut).toBe('999800');
     expect(calls).toHaveLength(3);
-    expect(new URL(calls[2]).searchParams.get('excludedSources')).toBe('metric-propamm/aero-cl,metric-propamm');
+    calls.length = 0;
+    await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { lighter: true })).rejects.toThrow('unexpected router');
+    expect(calls).toHaveLength(2);
+    expect(new URL(calls[1]).searchParams.get('excludedSources')).toBe('metric-propamm/aero-cl,metric-propamm');
     expect(built[0].routeSummary.amountOut).toBe('999800');
   });
 

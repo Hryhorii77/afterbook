@@ -89,8 +89,9 @@ export const basketLimiter = redis ? new SafeLimiter('ratelimit:baskets', 20, '1
 // days: generous for a person sharing, tight enough that one client can't fill the store.
 export const shareLimiter = redis ? new SafeLimiter('ratelimit:share', 20, '10 m', 10 * MINUTE) : null;
 
-// /api/swap/* calls KyberSwap's public API (3 requests/s shared by every visitor, from our server's IP),
-// so one visitor's open swap panel (a quote every 15 s plus builds) must not use it up for everyone.
+// /api/swap/* calls KyberSwap through our keyed gateway (since #169; its rate limit is shared by every visitor), so one
+// visitor's open swap panel (a quote every 15 s plus builds; a heavy route's quote or build asks twice since 2026-12-07)
+// must not use it up for everyone.
 export const swapLimiter = redis ? new SafeLimiter('ratelimit:swap', 30, '1 m', MINUTE, 15) : null;
 
 // Agent trades (/api/v1/x402/trade) that reach KyberSwap, site-wide (2026-12-03, reviews of #267): the route shares the
