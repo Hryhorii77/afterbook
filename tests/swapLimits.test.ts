@@ -188,3 +188,104 @@ describe('buildSwap deadline (agent trades only, 2026-12-04)', () => {
     expect(seen.bodies[1].deadline).toBe(1_800_000_000);
   });
 });
+
+describe('lighter routes (2026-12-07)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('names only the market-maker venues, whole and as the maker alone', async () => {
+    const { makerVenues } = await import('../lib/swap/swapBuild');
+    expect(makerVenues(['metric-propamm/aero-cl', 'aero-cl'])).toEqual(['metric-propamm/aero-cl', 'metric-propamm']);
+    expect(makerVenues(['kipseli-prop', 'aero-cl', 'pmm-20', 'pancake-v3', 'uniswap-v4-fee', 'aerodrome-cl-3'])).toEqual(['kipseli-prop', 'pmm-20']);
+    expect(makerVenues(['aero-cl', 'uniswap-v4-fee'])).toEqual([]);
+  });
+
+  it('prefers a route with a quarter less gas that returns at most 5 bp less', async () => {
+    const { preferLighterRoute } = await import('../lib/swap/swapBuild');
+    // Real pairs from 2026-12-07: NVDAc $2 (827k -> 467k, 2.5 bp more), METAc $100 (1.07M -> 581k, 0.9 bp less).
+    expect(preferLighterRoute({ gas: '827247', amountOut: '1533955' }, { gas: '467166', amountOut: '1534344' })).toBe(true);
+    expect(preferLighterRoute({ gas: '1068831', amountOut: '15375558' }, { gas: '581331', amountOut: '15374153' })).toBe(true);
+    // NVDAc $100: 9.8 bp less is too much; keep the heavier route.
+    expect(preferLighterRoute({ gas: '925081', amountOut: '76772916' }, { gas: '576415', amountOut: '76697818' })).toBe(false);
+    // Not a quarter lighter, or no gas figure.
+    expect(preferLighterRoute({ gas: '800000', amountOut: '1000' }, { gas: '700000', amountOut: '1000' })).toBe(false);
+    expect(preferLighterRoute({ amountOut: '1000' }, { gas: '100000', amountOut: '1000' })).toBe(false);
+  });
+
+  /** KyberSwap's /routes: a heavy route through a market maker, and a lighter one when that maker is excluded. */
+  function kyberWithMaker(lightOut: string) {
+    const calls: string[] = [];
+    const built: { routeSummary: { amountOut: string } }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { body?: string }) => {
+      if (url.includes('/route/build')) {
+        built.push(JSON.parse(init!.body!));
+        return new Response(JSON.stringify({ code: 0, data: { routerAddress: '0x0000000000000000000000000000000000000001', transactionValue: '0', data: '0x', amountIn: '1', amountOut: '1' } }), { status: 200 });
+      }
+      calls.push(url);
+      const q = new URL(url).searchParams;
+      const light = (q.get('excludedSources') ?? '').includes('metric-propamm');
+      const summary = { tokenIn: q.get('tokenIn'), tokenOut: q.get('tokenOut'), amountIn: q.get('amountIn'), amountInUsd: '100', amountOutUsd: '100', gasUsd: '0.01',
+        ...(light ? { amountOut: lightOut, gas: '467166', route: [[{ exchange: 'aerodrome-cl-3' }]] } : { amountOut: '1000000', gas: '827247', route: [[{ exchange: 'metric-propamm/aero-cl' }]] }) };
+      return new Response(JSON.stringify({ code: 0, data: { routerAddress: KYBER_ROUTER, routeSummary: summary } }), { status: 200 });
+    }));
+    return { calls, built };
+  }
+
+  it('asks once more without the maker only when building, and builds the lighter route', async () => {
+    const { buildSwap } = await import('../lib/swap/swapBuild');
+    const { calls, built } = kyberWithMaker('999800'); // 2 bp less, 43% less gas
+    await quoteSwap(req('NVDAc', 'sell', 100));
+    expect(calls).toHaveLength(1);
+    await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { lighter: true })).rejects.toThrow('unexpected router');
+    expect(calls).toHaveLength(3);
+    expect(new URL(calls[2]).searchParams.get('excludedSources')).toBe('metric-propamm/aero-cl,metric-propamm');
+    expect(built[0].routeSummary.amountOut).toBe('999800');
+  });
+
+  it('keeps the heavier route when the lighter one returns too little, or the second ask fails', async () => {
+    const { buildSwap } = await import('../lib/swap/swapBuild');
+    const { calls, built } = kyberWithMaker('999000'); // 10 bp less
+    await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { lighter: true })).rejects.toThrow('unexpected router');
+    expect(calls).toHaveLength(2);
+    expect(built[0].routeSummary.amountOut).toBe('1000000');
+    vi.unstubAllGlobals();
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/route/build')) return new Response(JSON.stringify({ code: 0, data: { routerAddress: '0x0000000000000000000000000000000000000001', transactionValue: '0', data: '0x' } }), { status: 200 });
+      if (++n > 1) return new Response(JSON.stringify({ message: 'rate limited' }), { status: 429 });
+      const q = new URL(url).searchParams;
+      return new Response(JSON.stringify({ code: 0, data: { routerAddress: KYBER_ROUTER, routeSummary: { tokenIn: q.get('tokenIn'), tokenOut: q.get('tokenOut'), amountIn: q.get('amountIn'), amountOut: '1000000', amountInUsd: '100', amountOutUsd: '100', gasUsd: '0.01', gas: '827247', route: [[{ exchange: 'metric-propamm/aero-cl' }]] } } }), { status: 200 });
+    }));
+    await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { lighter: true })).rejects.toThrow('unexpected router');
+    expect(n).toBe(2);
+  });
+
+  it('keeps the first route when the second answer is malformed, and agent builds never ask twice', async () => {
+    const { buildSwap } = await import('../lib/swap/swapBuild');
+    for (const bad of [{ routerAddress: 'nope', routeSummary: {} }, { routerAddress: KYBER_ROUTER }, { routerAddress: KYBER_ROUTER, routeSummary: { amountOut: '1.5' } }]) {
+      vi.unstubAllGlobals();
+      let n = 0;
+      const built: { routeSummary: { amountOut: string } }[] = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { body?: string }) => {
+        if (url.includes('/route/build')) {
+          built.push(JSON.parse(init!.body!));
+          return new Response(JSON.stringify({ code: 0, data: { routerAddress: '0x0000000000000000000000000000000000000001', transactionValue: '0', data: '0x' } }), { status: 200 });
+        }
+        const q = new URL(url).searchParams;
+        if (++n > 1) {
+          const second = 'routeSummary' in bad && bad.routeSummary && 'amountOut' in bad.routeSummary
+            ? { ...bad, routeSummary: { tokenIn: q.get('tokenIn'), tokenOut: q.get('tokenOut'), amountIn: q.get('amountIn'), gas: '400000', route: [[{ exchange: 'aero-cl' }]], ...bad.routeSummary } }
+            : bad;
+          return new Response(JSON.stringify({ code: 0, data: second }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ code: 0, data: { routerAddress: KYBER_ROUTER, routeSummary: { tokenIn: q.get('tokenIn'), tokenOut: q.get('tokenOut'), amountIn: q.get('amountIn'), amountOut: '1000000', amountInUsd: '100', amountOutUsd: '100', gasUsd: '0.01', gas: '827247', route: [[{ exchange: 'metric-propamm/aero-cl' }]] } } }), { status: 200 });
+      }));
+      await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { lighter: true })).rejects.toThrow('unexpected router');
+      expect(n).toBe(2);
+      expect(built[0].routeSummary.amountOut).toBe('1000000');
+    }
+    // An agent trade's build (no `lighter`) asks KyberSwap for one route only.
+    const { calls } = kyberWithMaker('999800');
+    await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { deadline: 1_800_000_000 })).rejects.toThrow('unexpected router');
+    expect(calls).toHaveLength(1);
+  });
+});

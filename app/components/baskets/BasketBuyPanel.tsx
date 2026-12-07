@@ -232,11 +232,13 @@ export function BasketBuyPanel({
       setRest(null);
       setApprovedFor(null);
       setMaybeSent(false);
+      // The approval's block, so each leg's gas measurement waits for a node that has it (sendSwap).
+      let approvalBlock: bigint | undefined;
       if (allowance < total) {
         // From the moment it is signed the router may spend the total, so a stop before any leg is bought still says so.
         const approvalReverted = 'The USDC approval reverted onchain. Nothing was bought; only the network fee was paid.';
         try {
-          await wallet.approveExact(USDC.address, total, approvalReverted, () => setApprovedFor(review.legs.map((l) => l.plan)));
+          approvalBlock = await wallet.approveExact(USDC.address, total, approvalReverted, () => setApprovedFor(review.legs.map((l) => l.plan)));
         } catch (e) {
           // A mined revert means the router was never approved: don't say it may still spend the USDC.
           if ((e as Error).message === approvalReverted) setApprovedFor(null);
@@ -265,14 +267,19 @@ export function BasketBuyPanel({
           if (BigInt(tx.minAmountOut) < legFloor(BigInt(reviewed.minAmountOut))) {
             throw new Error(`${leg.symbol}'s price moved below the "at least" amount since your review, so it was not bought.`);
           }
-          const hash = await wallet.sendSwap(tx, reverted, (h) => {
-            setBusy(`confirm-${i}`);
-            sentThis = h;
-            if (!firstSent) {
-              firstSent = h;
-              onRunSent?.(Number(total) / 1e6, h);
-            }
-          });
+          const hash = await wallet.sendSwap(
+            tx,
+            reverted,
+            (h) => {
+              setBusy(`confirm-${i}`);
+              sentThis = h;
+              if (!firstSent) {
+                firstSent = h;
+                onRunSent?.(Number(total) / 1e6, h);
+              }
+            },
+            approvalBlock,
+          );
           minedHashes.push(hash);
           paidRaw += leg.amountIn;
           status[i] = { symbol: leg.symbol, status: 'done', hash, text: `${fmt(tx.quote.amountOut, decimalsOf(leg.symbol))} ${leg.symbol} for ${fmt(leg.amountIn, USDC.decimals, 2)} USDC` };

@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
   if (typeof body.account !== 'string' || !isAddress(body.account)) return NextResponse.json({ error: 'account must be an address' }, { status: 400 });
   try {
     const account = getAddress(body.account);
-    const tx = await buildSwap(req, account);
+    const tx = await buildSwap(req, account, { lighter: true });
     const source = req.meme ? 'meme' : body.source === 'basket' ? 'basket' : body.source === 'plan' ? 'plan' : body.source === 'rule' ? 'rule' : body.source === 'agent' ? 'agent' : body.source === 'telegram' ? 'telegram' : 'stock';
     // A plan link's buy carries the plan's id, for its receipts (rememberBuiltSwap keeps only a valid one).
     await rememberBuiltSwap(tx, account, source, typeof body.planId === 'string' ? body.planId : undefined);

@@ -193,10 +193,12 @@ export function useSwapWallet() {
    *  batches atomically, a contract, or Coinbase's EIP-7702 smart wallet: they set their own limits; any other
    *  EIP-7702 account is a plain sender), a dry run that failed or couldn't run, a limit over 3M, too little ETH for
    *  it, or no answer within 3 seconds. Never blocks a swap. */
-  const swapGas = async (to: `0x${string}`, data: Hex): Promise<bigint | undefined> => {
+  const swapGas = async (to: `0x${string}`, data: Hex, atLeastBlock?: bigint): Promise<bigint | undefined> => {
     if (!address || canBatch) return undefined;
     const measure = async (): Promise<bigint | undefined> => {
       const c = client();
+      // Right after an approval, only a node that has its block can measure the swap (as simulateSwapCalls).
+      if (atLeastBlock != null && !(await reachesBlock(() => c.getBlockNumber({ cacheTime: 0 }), atLeastBlock, 2, 500))) return undefined;
       const [code, sim, eth, fees] = await Promise.all([
         c.getCode({ address }),
         c.simulateCalls({ account: address, calls: [{ to, data }] }),
@@ -219,10 +221,10 @@ export function useSwapWallet() {
    *  was mined (a wallet's "Speed up" mines the same swap under a new hash). `onSigned` runs once the
    *  wallet has sent it. A wallet "Cancel" is a failure (SWAP_CANCELLED), not a swap; another replacement
    *  is reported as SWAP_REPLACED, since what it did is unknown. */
-  const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void): Promise<Hex> => {
+  const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint): Promise<Hex> => {
     if (getAddress(tx.to) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
     const data = concat([tx.data, BUILDER_CODE_SUFFIX]);
-    const gas = await swapGas(tx.to, data);
+    const gas = await swapGas(tx.to, data, approvalBlock);
     const hash = await sendTransactionAsync({ to: tx.to, data, value: BigInt(0), chainId: base.id, ...(gas ? { gas } : {}) });
     onSigned?.(hash);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
@@ -545,13 +547,18 @@ export function useReviewedSwap(opts: {
       let sent: Hex | null = null;
       let hash: Hex;
       try {
-        hash = await wallet.sendSwap(tx, opts.texts.reverted, (h) => {
-          sent = h;
-          setReview(null);
-          setBusy('confirming');
-          opts.onSent?.(tx, h);
-          opts.onStarted?.(tx);
-        });
+        hash = await wallet.sendSwap(
+          tx,
+          opts.texts.reverted,
+          (h) => {
+            sent = h;
+            setReview(null);
+            setBusy('confirming');
+            opts.onSent?.(tx, h);
+            opts.onStarted?.(tx);
+          },
+          approvalBlock,
+        );
       } catch (e) {
         // Only a mined revert or a wallet cancel is a failure; a receipt that couldn't be read, or an unknown
         // replacement, may still have swapped.
