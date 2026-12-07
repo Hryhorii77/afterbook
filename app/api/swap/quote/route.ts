@@ -18,7 +18,8 @@ export async function GET(request: NextRequest) {
     : parseSwapRequest({ symbol: p.get('symbol'), side: p.get('side'), amountIn: p.get('amountIn') });
   if (typeof req === 'string') return NextResponse.json({ error: req }, { status: 400 });
   try {
-    return NextResponse.json(await quoteSwap(req));
+    // The same route choice as /api/swap/build (lighter routes), so the review card matches this preview.
+    return NextResponse.json(await quoteSwap(req, { lighter: true }));
   } catch (err) {
     return NextResponse.json({ error: err instanceof SwapError ? err.message : 'quote unavailable' }, { status: err instanceof SwapError ? err.status : 502 });
   }

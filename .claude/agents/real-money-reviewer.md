@@ -241,8 +241,8 @@ check passes, say so in one short line; do not pad.
   never apply to a batch (`sendBatch`/`sendCalls`).
   Right after an approval, `swapGas` waits (`reachesBlock`) for the approval's block, passed by `useReviewedSwap` and
   both basket panels; a node behind it means no limit, never a block.
-- Lighter routes (2026-12-07, `getRoute(..., { lighter: true })`, only from `buildSwap` called by `/api/swap/build` with
-  `lighter: true`; never `quoteSwap`, never the agent route, whose `agentTradeKyberLimiter` assumes two KyberSwap calls per
+- Lighter routes (2026-12-07, `getRoute(..., { lighter: true })`, from `buildSwap` called by `/api/swap/build` and `quoteSwap`
+  called by `/api/swap/quote`, both with `lighter: true` (so the review card matches the preview); never the agent route, whose `agentTradeKyberLimiter` assumes two KyberSwap calls per
   build): a route over
   `HEAVY_ROUTE_GAS` (700k, KyberSwap's own `gas`) is asked for again with `excludedSources` = `makerVenues` (maker venues
   only, matched by name: `pmm`/`prop`), and replaces the first only if the router and tokens/amount match and

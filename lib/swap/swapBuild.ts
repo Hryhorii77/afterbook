@@ -120,8 +120,9 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
   const matches = (r: RouteSummary) =>
     getAddress(r.tokenIn) === tokenIn && getAddress(r.tokenOut) === tokenOut && r.amountIn === req.amountIn.toString() && Array.isArray(r.route) && r.route.every((p) => Array.isArray(p) && p.every((h) => typeof h?.exchange === 'string'));
   if (!matches(summary)) throw new SwapError('route does not match the request');
-  // Only for the site's builds (one extra KyberSwap call per heavy build; never the polled quotes, and never agent trades,
-  // which get a padded gas limit and whose site-wide limiter counts one build as one route and one build call): a route this heavy is asked
+  // Only for the site's builds and its previews, so both pick the same route (one extra KyberSwap call when the route is
+  // heavy; never agent trades, which get a padded gas limit and whose site-wide limiter counts one build as one route and
+  // one build call): a route this heavy is asked
   // for once more without its market makers, and the lighter one is built if it returns about as much. Any failure of
   // the second ask keeps the first route; every check below runs on whichever is kept.
   const makers = lighter && Number(summary.gas) > HEAVY_ROUTE_GAS ? makerVenues(summary.route.flat().map((h) => h.exchange)) : [];
@@ -167,8 +168,10 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
   };
 }
 
-export async function quoteSwap(req: SwapRequest): Promise<SwapQuote> {
-  return (await getRoute(req, feeFor(req))).quote;
+/** `lighter`: the site's preview (/api/swap/quote) picks its route the way the site's build does, so the review card
+ *  doesn't differ from the preview by the lighter route's up-to-5 bp (2026-12-07). */
+export async function quoteSwap(req: SwapRequest, { lighter = false }: { lighter?: boolean } = {}): Promise<SwapQuote> {
+  return (await getRoute(req, feeFor(req), { lighter })).quote;
 }
 
 /** Builds the swap transaction for `account` and refuses it unless the decoded calldata is exactly
