@@ -32,7 +32,7 @@ import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { KYBER_ROUTER, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
 import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAtomically, type BatchCall } from '@/lib/swap/basketBatch';
 import { userOpOutcome } from '@/lib/wallet/userOps';
-import { dryRunVerdict, reachesBlock, type DryRun } from '@/lib/swap/dryRun';
+import { dryRunVerdict, reachesBlock, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
@@ -40,6 +40,9 @@ import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
 import { api } from './swapClient';
+
+/** Coinbase Smart Wallet as an EIP-7702 delegation (base/eip-7702-proxy; also in swapLog.ts): a smart account. */
+const COINBASE_7702_DESIGNATOR = '0xef01007702cb554e6bfb442cb743a7df23154544a7176c';
 
 /** A typed amount in raw token units, or null while it is empty, not a number or zero. */
 export function parseAmount(text: string, decimals: number): bigint | null {
@@ -184,13 +187,43 @@ export function useSwapWallet() {
     return receipt.blockNumber;
   };
 
+  /** The gas limit for a plain wallet's router swap: a dry run of exactly this call now, plus room (swapGasLimit,
+   *  2026-12-07: wallets estimated with almost no margin and a route's gas moves by a quarter within seconds, so
+   *  swaps reverted with "Call failed"). Undefined leaves the limit to the wallet, as before: a smart account (one that
+   *  batches atomically, a contract, or Coinbase's EIP-7702 smart wallet: they set their own limits; any other
+   *  EIP-7702 account is a plain sender), a dry run that failed or couldn't run, a limit over 3M, too little ETH for
+   *  it, or no answer within 3 seconds. Never blocks a swap. */
+  const swapGas = async (to: `0x${string}`, data: Hex): Promise<bigint | undefined> => {
+    if (!address || canBatch) return undefined;
+    const measure = async (): Promise<bigint | undefined> => {
+      const c = client();
+      const [code, sim, eth, fees] = await Promise.all([
+        c.getCode({ address }),
+        c.simulateCalls({ account: address, calls: [{ to, data }] }),
+        c.getBalance({ address }),
+        c.estimateFeesPerGas(),
+      ]);
+      const lower = (code ?? '0x').toLowerCase();
+      if (lower !== '0x' && (!lower.startsWith('0xef0100') || lower === COINBASE_7702_DESIGNATOR)) return undefined;
+      const r = sim.results[0];
+      return swapGasLimit(r?.status === 'success' ? r.gasUsed : undefined, eth, fees.maxFeePerGas);
+    };
+    try {
+      return await Promise.race([measure(), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3_000))]);
+    } catch {
+      return undefined;
+    }
+  };
+
   /** Sends a checked router swap with the Builder Code and waits for it to be mined; returns the hash that
    *  was mined (a wallet's "Speed up" mines the same swap under a new hash). `onSigned` runs once the
    *  wallet has sent it. A wallet "Cancel" is a failure (SWAP_CANCELLED), not a swap; another replacement
    *  is reported as SWAP_REPLACED, since what it did is unknown. */
   const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void): Promise<Hex> => {
     if (getAddress(tx.to) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
-    const hash = await sendTransactionAsync({ to: tx.to, data: concat([tx.data, BUILDER_CODE_SUFFIX]), value: BigInt(0), chainId: base.id });
+    const data = concat([tx.data, BUILDER_CODE_SUFFIX]);
+    const gas = await swapGas(tx.to, data);
+    const hash = await sendTransactionAsync({ to: tx.to, data, value: BigInt(0), chainId: base.id, ...(gas ? { gas } : {}) });
     onSigned?.(hash);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
     let byBundler = false;

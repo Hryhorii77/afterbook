@@ -19,7 +19,7 @@ import { simulateBuy, simulateSell } from '../market/swapSim';
 import { PLAN_LIMITS } from '../agent/limits';
 import { poolFillProblem } from './swapFloor';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
-import { dryRunVerdict } from './dryRun';
+import { dryRunVerdict, gasLimitFor } from './dryRun';
 import { buildSwap } from './swapBuild';
 import { decodeSwapDesc, KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD, SwapError, tokensFor, type SwapRequest, type SwapTx } from './swap';
 
@@ -67,10 +67,10 @@ export interface AgentTx {
   gas?: string;
 }
 
-/** A gas limit from a dry run's gasUsed: plus 50% and 30k. The dry run batches the approval and the swap, which reads a
- *  little cheaper than two transactions (an SPCXc swap: 304k dry, 340k mined, 2026-12-04), its gasUsed may be after
- *  refunds (up to a fifth) and the pool can move before it is mined. A limit above what is used costs nothing. */
-export const gasLimitFor = (gasUsed: bigint): bigint => (gasUsed * BigInt(15)) / BigInt(10) + BigInt(30_000);
+// gasLimitFor (the dry run's gasUsed plus 50% and 30k) lives in dryRun.ts, shared with the site's swaps. The dry run
+// batches the approval and the swap, which reads a little cheaper than two transactions (an SPCXc swap: 304k dry, 340k
+// mined, 2026-12-04).
+export { gasLimitFor };
 
 const withCode = (data: Hex): Hex => concat([data, BUILDER_CODE_SUFFIX]);
 
