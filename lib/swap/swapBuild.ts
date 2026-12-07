@@ -83,7 +83,9 @@ export const LIGHTER_ROUTE_MAX_WORSE_BP = 5;
 /** The market-maker venues of a route (RFQ "pmm-" makers and prop AMMs such as "metric-propamm" or "kipseli-prop"), as
  *  KyberSwap's excludedSources ids: each venue whole and, for a "maker/pool" pair, the maker alone. Pure, for the tests. */
 export function makerVenues(venues: readonly string[]): string[] {
-  const maker = (v: string) => /(^|[-_])pmm|prop/i.test(v);
+  // "pmm" as a word start (pmm-20), "prop" as a word (kipseli-prop) or "propamm" (metric-propamm), numbered or not; never a word that
+  // merely contains them (a pool named "propeller").
+  const maker = (v: string) => /(^|[-_/])pmm|(^|[-_/])prop(amm)?\d*($|[-_/])/i.test(v);
   const out = new Set<string>();
   for (const v of venues) {
     if (!maker(v)) continue;
@@ -115,7 +117,8 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
   const data = await kyber<{ routeSummary: RouteSummary; routerAddress: string }>(`/routes?${params}`);
   let summary = data.routeSummary;
   if (getAddress(data.routerAddress) !== KYBER_ROUTER) throw new SwapError('unexpected router');
-  const matches = (r: RouteSummary) => getAddress(r.tokenIn) === tokenIn && getAddress(r.tokenOut) === tokenOut && r.amountIn === req.amountIn.toString();
+  const matches = (r: RouteSummary) =>
+    getAddress(r.tokenIn) === tokenIn && getAddress(r.tokenOut) === tokenOut && r.amountIn === req.amountIn.toString() && Array.isArray(r.route) && r.route.every((p) => Array.isArray(p) && p.every((h) => typeof h?.exchange === 'string'));
   if (!matches(summary)) throw new SwapError('route does not match the request');
   // Only for the site's builds (one extra KyberSwap call per heavy build; never the polled quotes, and never agent trades,
   // which get a padded gas limit and whose site-wide limiter counts one build as one route and one build call): a route this heavy is asked
