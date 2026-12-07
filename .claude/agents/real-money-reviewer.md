@@ -237,7 +237,7 @@ check passes, say so in one short line; do not pad.
   Coinbase's smart-wallet designator), only from a successful dry run of exactly the call it sends (data with the
   Builder Code), as `gasLimitFor` (gasUsed x1.5 + 30k, shared with the agent route), only when that is at most
   `MAX_SWAP_GAS` (3M; never clamped down to it) and the wallet's ETH covers limit x max fee x 3, and only within 3
-  seconds; any failure leaves it to the wallet. It must never block or change what is sent besides the limit, and
+  seconds (7 right after an approval); any failure leaves it to the wallet. It must never block or change what is sent besides the limit, and
   never apply to a batch (`sendBatch`/`sendCalls`).
   Right after an approval, `swapGas` waits (`reachesBlock`) for the approval's block, passed by `useReviewedSwap` and
   both basket panels; a node behind it means no limit, never a block.

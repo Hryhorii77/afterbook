@@ -197,6 +197,8 @@ describe('lighter routes (2026-12-07)', () => {
     expect(makerVenues(['metric-propamm/aero-cl', 'aero-cl'])).toEqual(['metric-propamm/aero-cl', 'metric-propamm']);
     expect(makerVenues(['kipseli-prop', 'aero-cl', 'pmm-20', 'pancake-v3', 'uniswap-v4-fee', 'aerodrome-cl-3'])).toEqual(['kipseli-prop', 'pmm-20']);
     expect(makerVenues(['aero-cl', 'uniswap-v4-fee'])).toEqual([]);
+    expect(makerVenues(['propeller-cl', 'apropos', 'pmmx-pool/aero-cl'])).toEqual(['pmmx-pool/aero-cl', 'pmmx-pool']);
+    expect(makerVenues(['x-propamm2', 'prop3/aero-cl'])).toEqual(['x-propamm2', 'prop3/aero-cl', 'prop3']);
   });
 
   it('prefers a route with a quarter less gas that returns at most 5 bp less', async () => {
@@ -261,7 +263,7 @@ describe('lighter routes (2026-12-07)', () => {
 
   it('keeps the first route when the second answer is malformed, and agent builds never ask twice', async () => {
     const { buildSwap } = await import('../lib/swap/swapBuild');
-    for (const bad of [{ routerAddress: 'nope', routeSummary: {} }, { routerAddress: KYBER_ROUTER }, { routerAddress: KYBER_ROUTER, routeSummary: { amountOut: '1.5' } }]) {
+    for (const bad of [{ routerAddress: 'nope', routeSummary: {} }, { routerAddress: KYBER_ROUTER }, { routerAddress: KYBER_ROUTER, routeSummary: { amountOut: '1.5' } }, { routerAddress: KYBER_ROUTER, routeSummary: { amountOut: '999900', route: undefined } }]) {
       vi.unstubAllGlobals();
       let n = 0;
       const built: { routeSummary: { amountOut: string } }[] = [];

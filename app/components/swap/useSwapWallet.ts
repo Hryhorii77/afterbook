@@ -192,13 +192,13 @@ export function useSwapWallet() {
    *  swaps reverted with "Call failed"). Undefined leaves the limit to the wallet, as before: a smart account (one that
    *  batches atomically, a contract, or Coinbase's EIP-7702 smart wallet: they set their own limits; any other
    *  EIP-7702 account is a plain sender), a dry run that failed or couldn't run, a limit over 3M, too little ETH for
-   *  it, or no answer within 3 seconds. Never blocks a swap. */
+   *  it, or no answer within 3 seconds (7 right after an approval). Never blocks a swap. */
   const swapGas = async (to: `0x${string}`, data: Hex, atLeastBlock?: bigint): Promise<bigint | undefined> => {
     if (!address || canBatch) return undefined;
     const measure = async (): Promise<bigint | undefined> => {
       const c = client();
       // Right after an approval, only a node that has its block can measure the swap (as simulateSwapCalls).
-      if (atLeastBlock != null && !(await reachesBlock(() => c.getBlockNumber({ cacheTime: 0 }), atLeastBlock, 2, 500))) return undefined;
+      if (atLeastBlock != null && !(await reachesBlock(() => c.getBlockNumber({ cacheTime: 0 }), atLeastBlock, 8, 500))) return undefined;
       const [code, sim, eth, fees] = await Promise.all([
         c.getCode({ address }),
         c.simulateCalls({ account: address, calls: [{ to, data }] }),
@@ -211,7 +211,8 @@ export function useSwapWallet() {
       return swapGasLimit(r?.status === 'success' ? r.gasUsed : undefined, eth, fees.maxFeePerGas);
     };
     try {
-      return await Promise.race([measure(), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3_000))]);
+      // 3 seconds to measure, plus up to 4 more right after an approval (as long as the main dry run waits for its block).
+      return await Promise.race([measure(), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), atLeastBlock != null ? 7_000 : 3_000))]);
     } catch {
       return undefined;
     }
