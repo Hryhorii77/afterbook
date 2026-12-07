@@ -232,6 +232,13 @@ check passes, say so in one short line; do not pad.
   `STOCKS` token, and each approval equals exactly what the batch's
   swaps spend of that token (at most one per token). The sell's failure wording
   is its own (`SELL_BATCH_FAILED` / `SELL_BATCH_UNKNOWN`), never the buy's.
+- Swap gas limits (2026-12-07, `swapGas` in `useSwapWallet.ts`, `swapGasLimit` in `lib/swap/dryRun.ts`): `sendSwap`
+  passes `gas` only for a plain sender (not `canBatch`; no code, or an EIP-7702 `0xef0100` delegation other than
+  Coinbase's smart-wallet designator), only from a successful dry run of exactly the call it sends (data with the
+  Builder Code), as `gasLimitFor` (gasUsed x1.5 + 30k, shared with the agent route), only when that is at most
+  `MAX_SWAP_GAS` (3M; never clamped down to it) and the wallet's ETH covers limit x max fee x 3, and only within 3
+  seconds; any failure leaves it to the wallet. It must never block or change what is sent besides the limit, and
+  never apply to a batch (`sendBatch`/`sendCalls`).
 - Single swaps (2026-11-24, `useReviewedSwap` in `useSwapWallet.ts`): every single swap
   (stock or meme, either flow) is dry-run with `simulateSwapCalls` (viem `simulateCalls`,
   `eth_simulateV1`, from the connected account, exactly the calls to be sent) just before
