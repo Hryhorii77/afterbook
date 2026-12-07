@@ -192,9 +192,11 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         setProgress([...status]);
         try {
           // This stock's own approval: exactly what this leg sells, only the router, never unlimited.
+          // This leg's approval block, so its gas measurement waits for a node that has it (sendSwap).
+          let approvalBlock: bigint | undefined;
           if ((await wallet.routerAllowance(token)) < leg.amountIn) {
             setBusy(`approve-${i}`);
-            await wallet.approveExact(token, leg.amountIn, `The ${leg.symbol} approval reverted onchain. It was not sold; only the network fee was paid.`);
+            approvalBlock = await wallet.approveExact(token, leg.amountIn, `The ${leg.symbol} approval reverted onchain. It was not sold; only the network fee was paid.`);
             setBusy(`pause-${i}`);
             await new Promise((res) => setTimeout(res, LEG_PAUSE_MS));
           }
@@ -204,7 +206,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           if (BigInt(tx.minAmountOut) < legFloor(BigInt(reviewed.minAmountOut))) {
             throw new Error(`${leg.symbol}'s price moved below the "at least" amount since your review, so it was not sold.`);
           }
-          const hash = await wallet.sendSwap(tx, `${leg.symbol}'s swap reverted onchain (its price may have moved past the limit, or a step in the route failed); that stock did not move, only the network fee was paid.`, () => setBusy(`confirm-${i}`));
+          const hash = await wallet.sendSwap(tx, `${leg.symbol}'s swap reverted onchain (its price may have moved past the limit, or a step in the route failed); that stock did not move, only the network fee was paid.`, () => setBusy(`confirm-${i}`), approvalBlock);
           status[i] = { symbol: leg.symbol, status: 'done', hash, text: `${fmt(leg.amountIn, stockOf(leg.symbol).decimals)} ${leg.symbol} for about ${fmt(tx.quote.amountOut, USDC.decimals, 2)} USDC` };
           setProgress([...status]);
           void logSwapHash(hash);

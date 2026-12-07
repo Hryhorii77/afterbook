@@ -56,6 +56,8 @@ interface RouteSummary {
   amountInUsd: string;
   amountOutUsd: string;
   gasUsd: string;
+  /** KyberSwap's own gas estimate for the route (a decimal string). */
+  gas?: string;
   route: { exchange: string }[][];
   extraFee?: { feeAmount: string; chargeFeeBy: string; isInBps: boolean; feeReceiver: string };
 }
@@ -71,7 +73,36 @@ async function poolDepthUsd(stock: CbStock): Promise<number> {
   return depth;
 }
 
-async function getRoute(req: SwapRequest, fee: SwapFee | null): Promise<{ summary: RouteSummary; quote: SwapQuote }> {
+/** A route KyberSwap estimates above this much gas gets one second look without its market-maker venues (2026-12-07:
+ *  routes through prop AMMs and RFQ makers took 0.83-1.07M gas against 0.33-0.58M through the pools, at about the
+ *  same price, and the heavier the route, the more often a wallet's own gas limit ran short). */
+export const HEAVY_ROUTE_GAS = 700_000;
+/** The most the lighter route may give up, in bp of what the swap returns. */
+export const LIGHTER_ROUTE_MAX_WORSE_BP = 5;
+
+/** The market-maker venues of a route (RFQ "pmm-" makers and prop AMMs such as "metric-propamm" or "kipseli-prop"), as
+ *  KyberSwap's excludedSources ids: each venue whole and, for a "maker/pool" pair, the maker alone. Pure, for the tests. */
+export function makerVenues(venues: readonly string[]): string[] {
+  const maker = (v: string) => /(^|[-_])pmm|prop/i.test(v);
+  const out = new Set<string>();
+  for (const v of venues) {
+    if (!maker(v)) continue;
+    out.add(v);
+    const head = v.split('/')[0];
+    if (head !== v && maker(head)) out.add(head);
+  }
+  return [...out];
+}
+
+/** Whether a second route is the better one to build: at least a quarter less gas, and returning at most
+ *  LIGHTER_ROUTE_MAX_WORSE_BP less. Pure, for the tests. */
+export function preferLighterRoute(first: { gas?: string; amountOut: string }, alt: { gas?: string; amountOut: string }): boolean {
+  const g1 = Number(first.gas), g2 = Number(alt.gas);
+  if (!(g1 > 0) || !(g2 > 0) || g2 * 4 > g1 * 3) return false;
+  return BigInt(alt.amountOut) * BigInt(10_000) >= BigInt(first.amountOut) * BigInt(10_000 - LIGHTER_ROUTE_MAX_WORSE_BP);
+}
+
+async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false }: { lighter?: boolean } = {}): Promise<{ summary: RouteSummary; quote: SwapQuote }> {
   const { tokenIn, tokenOut } = tokensFor(req);
   const params = new URLSearchParams({ tokenIn, tokenOut, amountIn: req.amountIn.toString() });
   if (fee) {
@@ -82,10 +113,26 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null): Promise<{ summar
     params.set('feeReceiver', fee.recipient);
   }
   const data = await kyber<{ routeSummary: RouteSummary; routerAddress: string }>(`/routes?${params}`);
-  const summary = data.routeSummary;
+  let summary = data.routeSummary;
   if (getAddress(data.routerAddress) !== KYBER_ROUTER) throw new SwapError('unexpected router');
-  if (getAddress(summary.tokenIn) !== tokenIn || getAddress(summary.tokenOut) !== tokenOut || summary.amountIn !== req.amountIn.toString()) {
-    throw new SwapError('route does not match the request');
+  const matches = (r: RouteSummary) => getAddress(r.tokenIn) === tokenIn && getAddress(r.tokenOut) === tokenOut && r.amountIn === req.amountIn.toString();
+  if (!matches(summary)) throw new SwapError('route does not match the request');
+  // Only for the site's builds (one extra KyberSwap call per heavy build; never the polled quotes, and never agent trades,
+  // which get a padded gas limit and whose site-wide limiter counts one build as one route and one build call): a route this heavy is asked
+  // for once more without its market makers, and the lighter one is built if it returns about as much. Any failure of
+  // the second ask keeps the first route; every check below runs on whichever is kept.
+  const makers = lighter && Number(summary.gas) > HEAVY_ROUTE_GAS ? makerVenues(summary.route.flat().map((h) => h.exchange)) : [];
+  if (makers.length) {
+    try {
+      const alt = new URLSearchParams(params);
+      alt.set('excludedSources', makers.join(','));
+      const second = await kyber<{ routeSummary: RouteSummary; routerAddress: string }>(`/routes?${alt}`);
+      if (getAddress(second.routerAddress) === KYBER_ROUTER && matches(second.routeSummary) && preferLighterRoute(summary, second.routeSummary)) {
+        summary = second.routeSummary;
+      }
+    } catch {
+      // A failed or malformed second answer keeps the first route.
+    }
   }
   const usdIn = Number(summary.amountInUsd);
   const cap = req.meme ? MAX_MEME_SWAP_USD : MAX_SWAP_USD;
@@ -124,9 +171,10 @@ export async function quoteSwap(req: SwapRequest): Promise<SwapQuote> {
 /** Builds the swap transaction for `account` and refuses it unless the decoded calldata is exactly
  *  what was asked for: router, function, tokens, recipient, amount, a floor within our slippage of the
  *  quote, Afterbook's fee (or none) and no permit. The browser only ever sees a transaction that passed. */
-export async function buildSwap(req: SwapRequest, account: `0x${string}`, { deadline }: { deadline?: number } = {}): Promise<SwapTx> {
+export async function buildSwap(req: SwapRequest, account: `0x${string}`, { deadline, lighter = false }: { deadline?: number; lighter?: boolean } = {}): Promise<SwapTx> {
   const fee = feeFor(req);
-  const { summary, quote } = await getRoute(req, fee);
+  // `lighter`: the site's builds only (/api/swap/build): a heavy route gets one second look without its market makers.
+  const { summary, quote } = await getRoute(req, fee, { lighter });
   // `deadline` (unix seconds): after it the swap reverts onchain. Only agent trades set it (owner, 2026-12-04: 2 minutes);
   // without it KyberSwap applies its own default (about 20 minutes), as the site always has.
   const built = await kyber<{ amountIn: string; amountOut: string; data: Hex; routerAddress: string; transactionValue: string }>(

@@ -239,6 +239,16 @@ check passes, say so in one short line; do not pad.
   `MAX_SWAP_GAS` (3M; never clamped down to it) and the wallet's ETH covers limit x max fee x 3, and only within 3
   seconds; any failure leaves it to the wallet. It must never block or change what is sent besides the limit, and
   never apply to a batch (`sendBatch`/`sendCalls`).
+  Right after an approval, `swapGas` waits (`reachesBlock`) for the approval's block, passed by `useReviewedSwap` and
+  both basket panels; a node behind it means no limit, never a block.
+- Lighter routes (2026-12-07, `getRoute(..., { lighter: true })`, only from `buildSwap` called by `/api/swap/build` with
+  `lighter: true`; never `quoteSwap`, never the agent route, whose `agentTradeKyberLimiter` assumes two KyberSwap calls per
+  build): a route over
+  `HEAVY_ROUTE_GAS` (700k, KyberSwap's own `gas`) is asked for again with `excludedSources` = `makerVenues` (maker venues
+  only, matched by name: `pmm`/`prop`), and replaces the first only if the router and tokens/amount match and
+  `preferLighterRoute` holds (at least 25% less gas, at most `LIGHTER_ROUTE_MAX_WORSE_BP` = 5 bp less out). A failed or
+  malformed second ask keeps the first route (one try/catch around it). The size caps, `checkSwapCalldata`, the floors and (for agents) the cost and pool
+  checks run on the route kept. Widening the 5 bp needs the owner.
 - Single swaps (2026-11-24, `useReviewedSwap` in `useSwapWallet.ts`): every single swap
   (stock or meme, either flow) is dry-run with `simulateSwapCalls` (viem `simulateCalls`,
   `eth_simulateV1`, from the connected account, exactly the calls to be sent) just before
