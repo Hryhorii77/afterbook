@@ -20,6 +20,7 @@ import { PlanLinkShare } from './PlanLinkShare';
 import { PlanReceipts } from './PlanReceipts';
 import { LocalTime } from '../ui/LocalTime';
 import type { ReceiptView } from '@/lib/agent/planReceipt';
+import { EligibilityText } from '../ui/EligibilityText';
 
 type Recheck = { legs: PlanLeg[]; checkedAt: number; buys: RecheckedBuy[]; basket: ReturnType<typeof basketRecheck> | null };
 type Props =
@@ -76,7 +77,7 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
       <>
         <label className="eligibility">
           <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={buying} />
-          I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+          <EligibilityText />
         </label>
         {eligible ? buy : <p className="geo-note">Tick the box above to review the buy.</p>}
       </>

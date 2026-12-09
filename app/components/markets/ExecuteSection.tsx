@@ -7,6 +7,7 @@ import { usd } from '@/lib/format';
 import { SwapPanel } from '../swap/SwapPanel';
 import { logOutboundClick, truncateAddr, useCopy } from './util';
 import type { DepthResponse, QuoteResponse } from './types';
+import { EligibilityText } from '../ui/EligibilityText';
 
 interface Props {
   symbol: string;
@@ -73,7 +74,7 @@ export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, g
           checked={eligibleChecked}
           onChange={(e) => setEligibleChecked(e.target.checked)}
         />
-        I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+        <EligibilityText />
       </label>
       {unlocked ? (
         <SwapPanel key={activeStock.symbol} stock={activeStock} defaultUsd={quote?.usdcIn} />

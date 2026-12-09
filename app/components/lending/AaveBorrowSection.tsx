@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { GeoInfo } from '@/lib/server/geo';
 import { AaveBorrowPanel, type AaveBorrowProps } from './AaveBorrowPanel';
+import { EligibilityText } from '../ui/EligibilityText';
 
 // The /borrow page's in-app loan: the same gates as trading (a non-US region and the eligibility box,
 // ticked each visit) in front of AaveBorrowPanel.
@@ -23,8 +24,7 @@ export function AaveBorrowSection({ geo, ...props }: AaveBorrowProps & { geo: Ge
       </p>
       <label className="eligibility">
         <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
-        I confirm I am not a US person, am eligible under my local law to use tokenized equities, and understand my collateral is sold if its
-        price falls far enough.
+        <EligibilityText action="borrow against tokenized stocks" extra="my collateral is sold if its price falls far enough" />
       </label>
       {unlocked ? (
         <AaveBorrowPanel {...props} />

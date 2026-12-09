@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { GeoInfo } from '@/lib/server/geo';
 import type { CbStock } from '@/lib/stocks/tokens';
 import { MemeBuyPanel } from './MemeBuyPanel';
+import { EligibilityText } from '../ui/EligibilityText';
 
 // The meme page's Buy panel behind the same gates as a stock's Execute panel: the fail-closed non-US
 // region check (the swap routes refuse anyone else anyway) and a box the visitor ticks themselves, here
@@ -15,7 +16,7 @@ export function MemeBuySection({ meme, stock, geo }: { meme: { address: `0x${str
     <>
       <label className="eligibility">
         <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
-        I confirm I am not a US person, am eligible under my local law to trade tokenized equities, and understand {meme.symbol} can go to zero.
+        <EligibilityText extra={<>{meme.symbol} can go to zero</>} />
       </label>
       {geo.nonUs === true && (
         <div hidden={!unlocked}>

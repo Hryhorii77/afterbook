@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { GeoInfo } from '@/lib/server/geo';
 import { AaveLendPanel, type AaveLendProps } from './AaveLendPanel';
+import { EligibilityText } from '../ui/EligibilityText';
 
 // The /borrow page's in-app lending: the same gates as trading and borrowing (a non-US region and the
 // eligibility box, ticked each visit) in front of AaveLendPanel.
@@ -23,8 +24,7 @@ export function AaveLendSection({ geo, ...props }: AaveLendProps & { geo: GeoInf
       </p>
       <label className="eligibility">
         <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
-        I confirm I am not a US person, am eligible under my local law to use this, and understand I can lose part of what I lend and may
-        have to wait to withdraw.
+        <EligibilityText action="lend USDC here" extra="I can lose part of what I lend and may have to wait to withdraw" />
       </label>
       {unlocked ? (
         <AaveLendPanel {...props} />

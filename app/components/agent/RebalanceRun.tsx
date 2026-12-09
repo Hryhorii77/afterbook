@@ -15,6 +15,7 @@ import { dustUsd } from '@/lib/agent/rebalance';
 import { getStock } from '@/lib/stocks/tokens';
 import { costFigure, formatNextOpen, usd } from '@/lib/format';
 import { BasketBuyPanel } from '../baskets/BasketBuyPanel';
+import { EligibilityText } from '../ui/EligibilityText';
 
 export interface RebalanceCheck {
   ruleId: string;
@@ -152,7 +153,7 @@ export function RebalanceRun({
             </p>
             <label className="eligibility">
               <input type="checkbox" checked={eligible} disabled={locked} onChange={(e) => setEligible(e.target.checked)} />
-              I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+              <EligibilityText />
             </label>
             {eligible ? (
               <BasketBuyPanel

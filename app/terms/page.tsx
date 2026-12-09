@@ -72,8 +72,9 @@ export default function TermsPage() {
             keeps no record of anyone accepting these terms. The conditions above still apply to you; meeting them is your responsibility.
           </li>
           <li>
-            The box you tick before a trade, borrow or lend is your statement of what that box says (that you are not a US person, are eligible
-            under your local law, and, on Borrow, Lend and memestocks, that you understand the risk it names). It doesn&apos;t replace these terms.
+            The box you tick before a trade, borrow or lend is your statement that you meet each condition in &ldquo;Who may use it&rdquo; and accept
+            these terms; on Borrow, Lend
+            and memestocks it also names the risk you accept. The site doesn&apos;t keep a record of the tick.
           </li>
         </ul>
       </section>
@@ -289,7 +290,7 @@ export default function TermsPage() {
         <h2>Versions</h2>
         <ul className="geo-note">
           {TERMS_VERSIONS.map((v) => (
-            <li key={v.date}>
+            <li key={`${v.date}-${v.what}`}>
               {v.date}: {v.what}
             </li>
           ))}

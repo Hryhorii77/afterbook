@@ -2,4 +2,7 @@
  *  whenever /terms changes. */
 export const TERMS_PATH = '/terms';
 export const TERMS_UPDATED = '2026-12-09';
-export const TERMS_VERSIONS: { date: string; what: string }[] = [{ date: '2026-12-09', what: 'First version.' }];
+export const TERMS_VERSIONS: { date: string; what: string }[] = [
+  { date: '2026-12-09', what: 'First version.' },
+  { date: '2026-12-09', what: 'Every trade, borrow and lend box says the same sentence, covering each condition in “Who may use it”, and links here.' },
+];

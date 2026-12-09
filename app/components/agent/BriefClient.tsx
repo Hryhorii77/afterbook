@@ -16,6 +16,7 @@ import { cleanAmountInput, cleanPercentInput, readNumberFields } from '@/lib/age
 import { costFigure, formatNextOpen, gapFigure, usd } from '@/lib/format';
 import { BasketBuyPanel } from '../baskets/BasketBuyPanel';
 import { SymbolTile } from '../ui/SymbolTile';
+import { EligibilityText } from '../ui/EligibilityText';
 
 /** Sectors some tracked stock is in: the only ones worth offering to leave out. */
 const USED_SECTORS = SECTORS.filter((s) => Object.values(PROFILES).some((p) => p.sector === s));
@@ -332,7 +333,7 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                 <>
                   <label className="eligibility">
                     <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={buying || ran} />
-                    I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+                    <EligibilityText />
                   </label>
                   {eligible ? (
                     <BasketBuyPanel
