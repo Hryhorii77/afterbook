@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
 import { redis } from '../server/redis';
+import { SHARE_SNAPSHOT_TTL_S } from '../legal/retention';
 import { getTape, type TapeResult } from '../market/tape';
 import { getStock } from '../stocks/tokens';
 import { parseSpec, formatSpec, basketGapBp, basketReferenceLabel } from '../build/customBasket';
@@ -19,7 +20,7 @@ import { memeShareText } from '../memes/memeFormat';
 // 8.0 bp over a card showing +2.8 bp. Numbers are always computed here, never taken from the
 // client, so nobody can make a card show made-up numbers by editing a URL.
 
-const TTL_SECONDS = 30 * 24 * 60 * 60;
+const TTL_SECONDS = SHARE_SNAPSHOT_TTL_S;
 const key = (id: string) => `share:${id}`;
 
 export interface ShareSnapshot {

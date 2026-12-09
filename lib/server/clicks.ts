@@ -1,3 +1,4 @@
+import { CLICK_LOG_MAX_ENTRIES } from '../legal/retention';
 import { redis } from './redis';
 
 export type ClickVenue = 'aerodrome-swap' | 'aerodrome-deposit';
@@ -17,7 +18,7 @@ export interface ClickRecord {
 }
 
 const LOG_KEY = 'clicks:log';
-const MAX_LOG_ENTRIES = 10_000;
+const MAX_LOG_ENTRIES = CLICK_LOG_MAX_ENTRIES;
 
 function dayKey(ts: number): string {
   return new Date(ts).toISOString().slice(0, 10);

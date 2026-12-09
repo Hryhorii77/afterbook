@@ -12,6 +12,7 @@ import { PLAN_ID_RE, isSavedPlan, savedBuys } from '../agent/planLink';
 import { decodeEventLog, decodeFunctionData, erc20Abi, getAddress, keccak256, parseAbi, type Hex } from 'viem';
 import { ENTRY_POINT_ABIS, ENTRY_POINTS } from '../wallet/userOps';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
+import { PLAN_FILLS_TTL_S, SWAP_RECORD_TTL_S } from '../legal/retention';
 import { testWalletIds, walletId } from './testWallets';
 import { getClient } from '../market/quote';
 import { redis } from '../server/redis';
@@ -27,7 +28,6 @@ const DONE = (hash: string) => `swapdone:${hash.toLowerCase()}`;
 const USED = (data: Hex) => `swapused:${keccak256(data)}`;
 /** A plan link's verified buys, in order (2026-11-25): kept a little longer than the plan link itself (7 days). */
 const PLAN_FILLS = (planId: string) => `agentplan:${planId}:fills`;
-const PLAN_FILLS_TTL_S = 8 * 24 * 60 * 60;
 
 /** Whether a verified buy belongs on its plan's receipts: the saved plan exists, listed the stock, and the buy is
  *  within the amount it showed for it (a cent of slack for rounding). One Redis read, only for a plan link's buy. */
@@ -100,7 +100,7 @@ export async function rememberBuiltSwap(tx: SwapTx, account: `0x${string}`, sour
   }
 }
 const INDEX = 'swaps';
-const TTL_S = 400 * 24 * 60 * 60;
+const TTL_S = SWAP_RECORD_TTL_S;
 
 export interface SwapRecord {
   /** The transaction hash; "<hash>:<n>" for the n-th router call inside a smart account's transaction. */

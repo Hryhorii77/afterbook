@@ -10,6 +10,7 @@
 // Built by lib/swap/agentTrade.ts on the same buildSwap/checkSwapCalldata path as the site. Read-only: Afterbook never
 // signs or sends. Any refusal is a status of 400 or more (4xx, or 502/503 when a read or KyberSwap fails) and isn't charged
 // (x402 settles only answers under 400).
+import { AGENT_DECLARATION_TTL_S } from '@/lib/legal/retention';
 import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
 import { parseUnits } from 'viem';
@@ -186,7 +187,7 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
     const decl = `agenttrade:declared:${account.toLowerCase()}`;
     // Kept 400 days from the last build, like the swap log; `version` names the declaration's wording, so a record shows
     // what was declared (review of #267).
-    await redis!.pipeline().hsetnx(decl, 'firstAt', now).hset(decl, { lastAt: now, version: DECLARATION_VERSION }).hincrby(decl, 'builds', 1).expire(decl, 400 * 86_400).exec().catch((err) => console.error('[/api/v1/x402/trade] declaration record', err instanceof Error ? err.message : err));
+    await redis!.pipeline().hsetnx(decl, 'firstAt', now).hset(decl, { lastAt: now, version: DECLARATION_VERSION }).hincrby(decl, 'builds', 1).expire(decl, AGENT_DECLARATION_TTL_S).exec().catch((err) => console.error('[/api/v1/x402/trade] declaration record', err instanceof Error ? err.message : err));
     return NextResponse.json({
       symbol: stock.symbol,
       side,
