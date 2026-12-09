@@ -9,7 +9,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { shareMetadata } from '@/lib/share/shareMeta';
 import { PLAN_LINK_TTL_S } from '@/lib/agent/planLink';
-import { AGENT_DECLARATION_TTL_S, CLICK_LOG_MAX_ENTRIES, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '@/lib/legal/retention';
+import { AGENT_DECLARATION_TTL_S, API_KEY_TTL_S, CLICK_LOG_MAX_ENTRIES, PLAN_FILLS_TTL_S, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '@/lib/legal/retention';
 import { TERMS_UPDATED, TERMS_VERSIONS } from '@/lib/legal/terms';
 import { BUILDER_CODE } from '@/lib/wallet/builderCode';
 
@@ -118,7 +118,7 @@ export default function TermsPage() {
         <h2>Your transactions</h2>
         <ul className="geo-note">
           <li>
-            You sign every transaction yourself. Read what your wallet shows before you sign: a transaction on Base can&apos;t be reversed, and
+            You sign every transaction yourself (Baskets are the exception, see above). Read what your wallet shows before you sign: a transaction on Base can&apos;t be reversed, and
             Afterbook can&apos;t cancel, refund or recover it.
           </li>
           <li>
@@ -165,8 +165,9 @@ export default function TermsPage() {
             per call.
           </li>
           <li>
-            Every transaction Afterbook builds carries its Builder Code ({BUILDER_CODE}), a short tag at the end of the transaction&apos;s data that
-            attributes it to Afterbook onchain. It costs a little gas and moves no money; Base may reward Afterbook for that activity.
+            Every transaction Afterbook asks your wallet to send carries its Builder Code ({BUILDER_CODE}), a short tag at the end of the transaction&apos;s data that
+            attributes it to Afterbook onchain. It costs a little gas and moves no money; Base may reward Afterbook for that activity. Baskets, where you sign
+            messages for Glider rather than send transactions, don&apos;t carry it.
           </li>
         </ul>
       </section>
@@ -199,7 +200,8 @@ export default function TermsPage() {
           <li>No account and no identity check. Your wallet address is public onchain; the site reads it to show balances and build trades.</li>
           <li>
             Swaps built by Afterbook: a record of each verified swap (its transaction, stock, side, size, source and the wallet as a short hash, which anyone who
-            knows an address can recompute, so it is not anonymity), kept {days(SWAP_RECORD_TTL_S)} days.
+            knows an address can recompute, so it is not anonymity), kept {days(SWAP_RECORD_TTL_S)} days. A swap made from a plan link is also kept in that plan&apos;s list of fills for{' '}
+            {days(PLAN_FILLS_TTL_S)} days; the receipts it shows have no wallet or transaction.
           </li>
           <li>
             Paid agent calls: each payment&apos;s transaction, route, amount and paying wallet address, kept without an end date. The same payment
@@ -207,7 +209,7 @@ export default function TermsPage() {
           </li>
           <li>
             Agent trades: each wallet&apos;s declaration (when it first and last asked for a trade, how many times, and the declaration&apos;s wording;
-            no IP), kept {days(AGENT_DECLARATION_TTL_S)} days after its last request.
+            no IP), kept {days(AGENT_DECLARATION_TTL_S)} days after the last trade built for it.
           </li>
           <li>
             Plans: saved plan links for {days(PLAN_LINK_TTL_S)} days. To write a plan&apos;s or basket&apos;s explanation, the finished plan and any
@@ -216,16 +218,25 @@ export default function TermsPage() {
           <li>Shares: the prices frozen when you click Share, for {days(SHARE_SNAPSHOT_TTL_S)} days, so the link&apos;s card matches the post.</li>
           <li>
             Clicks out to Aerodrome: the stock, the amount shown, the venue, your country and the time, in a log of the newest{' '}
-            {CLICK_LOG_MAX_ENTRIES.toLocaleString('en-US')} clicks.
+            {CLICK_LOG_MAX_ENTRIES.toLocaleString('en-US')} clicks, plus daily totals (count, amount and stock, nothing about you) kept without an
+            end date.
           </li>
           <li>
-            Short-lived working records (a trade just built, refusal counters, single-use signature checks) hold the wallet address for at most a
-            few hours.
+            Working records: most (a trade just built, refusal counters, single-use signature checks) hold the wallet address for a few hours
+            at most; the marker that stops one swap being counted twice lasts as long as the swap record, and its transaction leads to the
+            wallet.
+          </li>
+          <li>
+            Free API keys: only a hash of the key, when it was made and when it expires, for {days(API_KEY_TTL_S)} days.
+          </li>
+          <li>
+            Page views: counted by Vercel Web Analytics, which uses no cookies and gives Afterbook only totals such as pages, countries and
+            devices.
           </li>
           <li>The Telegram bot: your chat&apos;s alerts and any wallet you ask it to watch, until you send /stop.</li>
           <li>
-            IP addresses: used to look up your country, and as the key for rate limits, in memory and in the database, only for the limit&apos;s
-            window (at most two days). The hosting provider also sees them.
+            IP addresses: used to look up your country, and as the key for rate limits, in memory and in the database, normally for up to two
+            days (an in-memory count can last until the server restarts). The hosting provider also sees them.
           </li>
         </ul>
       </section>

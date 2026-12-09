@@ -2,10 +2,11 @@
 // only as its SHA-256 hash, with a one-year expiry: before, Redis held the key itself (`apikey:<key>`) with no
 // expiry, so anyone who could read the store could use every key. A key issued before then still works: the
 // first time it is used it is moved to the hashed form (with a fresh year) and the plain copy is deleted.
+import { API_KEY_TTL_S } from '../legal/retention';
 import { createHash, randomBytes } from 'node:crypto';
 import { redis } from './redis';
 
-export const API_KEY_TTL_S = 365 * 24 * 3600;
+export { API_KEY_TTL_S };
 export const API_KEY_RE = /^ab_[0-9a-f]{32}$/;
 export const hashApiKey = (key: string) => createHash('sha256').update(key).digest('hex');
 const HASHED = (key: string) => `apikey:h:${hashApiKey(key)}`;
