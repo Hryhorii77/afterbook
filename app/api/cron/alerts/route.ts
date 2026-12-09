@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTape, recordTapeSamples } from '@/lib/market/tape';
 import { recordDepthSample } from '@/lib/market/depthSamples';
-import { splitByLiquidity } from '@/lib/market/liquidity';
+import { isThinPool, splitByLiquidity } from '@/lib/market/liquidity';
 import { getAllChatIds, getRulesOrNull, getRulesMany, rotate, setRules, nextBasisState, stateAfterSend, type AlertRule } from '@/lib/alerts/alerts';
 import { sendTelegramMessageStatus } from '@/lib/alerts/telegram';
 import { randomUUID } from 'node:crypto';
@@ -125,7 +125,11 @@ async function evaluateRules(tape: NonNullable<Awaited<ReturnType<typeof getTape
         if (nowActive && !rule.active) message = closeDigest;
       } else if (rule.type === 'basis' && rule.symbol && rule.thresholdBp != null) {
         const row = tape.rows.find((r) => r.symbol === rule.symbol);
-        nowActive = nextBasisState(rule.active, row?.basisBp != null ? Math.abs(row.basisBp) : null, rule.thresholdBp);
+        // A thin or one-sided pool's gap is its last trade's stale price, not a price anyone can trade at (ULc read
+        // -1,882 bp on 4 cents of USDC, 2026-12-09): read it as no reading, so the rule neither fires nor re-arms
+        // until the pool has depth again.
+        const absBp = row?.basisBp != null && !isThinPool(row) ? Math.abs(row.basisBp) : null;
+        nowActive = nextBasisState(rule.active, absBp, rule.thresholdBp);
         if (nowActive && !rule.active) {
           message = `${rule.symbol} |basis| crossed ${rule.thresholdBp}bp — now ${bp(row!.basisBp)}.`;
         }

@@ -18,9 +18,10 @@ const fx = vi.hoisted(() => ({
   duringSend: null as null | ((chat: string) => void),
   rereadFails: false,
   breakClose: null as string | null,
+  tapeRows: [] as unknown[],
 }));
 vi.mock('../lib/market/tape', () => ({
-  getTape: async () => ({ rows: [], fetchedAt: 0, session: { state: 'open', label: 'Open', nyTime: '10:00', dateKey: '2026-11-21', nextOpenIso: '' } }),
+  getTape: async () => ({ rows: fx.tapeRows, fetchedAt: 0, session: { state: 'open', label: 'Open', nyTime: '10:00', dateKey: '2026-11-21', nextOpenIso: '' } }),
   recordTapeSamples: async () => {},
 }));
 vi.mock('../lib/market/marketClock', async (orig) => ({
@@ -71,6 +72,7 @@ const lowLoan: WalletLoan = {
 const stored = () => fx.rules.get('chat1')![0] as AlertRule;
 
 beforeEach(() => {
+  fx.tapeRows = [];
   fx.rules = new Map([['chat1', [rule()]]]);
   fx.sent = [];
   fx.deliver = true;
@@ -223,5 +225,40 @@ describe('alerts cron', () => {
     expect(fx.sent).toHaveLength(1);
     expect(fx.sent[0]).toContain('Heads-up for 0x1234…7890: lowest health 1.26, close to your alert at 1.20');
     expect(fx.sent[0]).toContain('https://afterbook.app/borrow?rescue=repay');
+  });
+});
+
+describe('basis alerts on thin pools', () => {
+  const basisRule = (): AlertRule => ({ id: 'b1', type: 'basis', symbol: 'ULc', thresholdBp: 100, active: false });
+  const row = (depthUsd: number, usdcDepthUsd: number, basisBp: number) => ({ symbol: 'ULc', cashTicker: 'UL', basisBp, depthUsd, usdcDepthUsd });
+
+  it('stays quiet on a one-sided pool, whatever its gap', async () => {
+    fx.rules = new Map([['chat1', [basisRule()]]]);
+    fx.tapeRows = [row(400_000, 0.04, -1882)];
+    await run();
+    expect(fx.sent).toEqual([]);
+    expect(stored().active).toBe(false);
+  });
+
+  it('stays quiet on a pool under $250k', async () => {
+    fx.rules = new Map([['chat1', [basisRule()]]]);
+    fx.tapeRows = [row(13_800, 0.27, 900)];
+    await run();
+    expect(fx.sent).toEqual([]);
+  });
+
+  it('does not re-arm a fired alert while the pool is thin', async () => {
+    fx.rules = new Map([['chat1', [{ ...basisRule(), active: true }]]]);
+    fx.tapeRows = [row(1_000, 0.04, 0)];
+    await run();
+    expect(stored().active).toBe(true);
+  });
+
+  it('still fires on a pool with depth on both sides', async () => {
+    fx.rules = new Map([['chat1', [basisRule()]]]);
+    fx.tapeRows = [row(400_000, 150_000, 150)];
+    await run();
+    expect(fx.sent).toHaveLength(1);
+    expect(fx.sent[0]).toContain('ULc |basis| crossed 100bp');
   });
 });

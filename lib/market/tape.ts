@@ -6,6 +6,7 @@ import { recordPriceSample } from './volatility';
 import { checkMultiplierChange } from '../stocks/corporateActions';
 import { getNextEarnings } from '../stocks/earningsCalendar';
 import { sendTelegramMessage } from '../alerts/telegram';
+import { isThinPool } from './liquidity';
 
 const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const CACHE_TTL_MS = 20_000;
@@ -45,6 +46,12 @@ export interface TapeRow {
   /** Real pool depth (token.balanceOf(pool)), not the virtual reserves used
    *  for impact math — this is what's actually deployed. */
   depthUsd: number | null;
+  /** The USDC side of that depth alone. A one-sided pool (all stock, cents of USDC) can show a large
+   *  depthUsd valued at its stale last price while nobody can sell into it (NIOc: $13.8k "depth" on
+   *  $0.27 of USDC, 2026-12-09). */
+  usdcDepthUsd?: number | null;
+  /** `isThinPool`: its gap is not a price anyone can trade at. Same rule as the public tape's thinPool. */
+  thinPool?: boolean;
   depthShares: number | null;
   /** B20 multiplier as a plain ratio (1.0 = no-op). Not split-only — Base's
    *  own B20 spec has cash dividends reinvested by raising this too, net of
@@ -217,6 +224,8 @@ async function buildTape(): Promise<TapeRow[]> {
         tick: poolState?.tick ?? null,
         basisBp,
         depthUsd,
+        usdcDepthUsd: depth?.usdcUsd ?? null,
+        thinPool: isThinPool({ depthUsd, usdcDepthUsd: depth?.usdcUsd ?? null }),
         depthShares: depth?.stockShares ?? null,
         multiplier: poolState ? Number(poolState.multiplier) / MULTIPLIER_ONE : null,
         nextEarningsDate,

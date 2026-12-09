@@ -30,6 +30,19 @@ export function isLiquid(row: HasDepth): boolean {
   return row.depthUsd != null && row.depthUsd >= LIQUID_DEPTH_THRESHOLD_USD;
 }
 
+/** A pool with less USDC than this can't take a sale of any size, whatever its stock side is worth. */
+export const MIN_USDC_SIDE_USD = 1_000;
+
+/** Its mid price may be stale, so its gap is not a price anyone can trade at: the pool holds under
+ *  `TAPE_MAIN_DEPTH_USD`, its depth couldn't be read, or it is one-sided (under `MIN_USDC_SIDE_USD` of
+ *  USDC; added 2026-12-09: NIOc, ARMc, WRDc and ULc showed gaps of hundreds to thousands of bp on cents of
+ *  USDC). Display and alerts only: `isLiquid` (the $1M line for /today, live alerts and Basis Tilt) is
+ *  unchanged. */
+export function isThinPool(row: { depthUsd: number | null; usdcDepthUsd?: number | null }): boolean {
+  if (row.depthUsd == null || row.depthUsd < TAPE_MAIN_DEPTH_USD) return true;
+  return row.usdcDepthUsd != null && row.usdcDepthUsd < MIN_USDC_SIDE_USD;
+}
+
 export function splitByLiquidity<T extends HasDepth>(rows: T[]): { liquid: T[]; thin: T[] } {
   const liquid: T[] = [];
   const thin: T[] = [];
