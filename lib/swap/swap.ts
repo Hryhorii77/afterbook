@@ -46,7 +46,9 @@ export interface SwapFee {
 }
 
 /** Afterbook's fee, or null when it is off. Off unless SWAP_FEE_BPS (1-100) and a valid
- *  SWAP_FEE_RECIPIENT are both set: a half-configured fee never reaches a transaction. */
+ *  SWAP_FEE_RECIPIENT are both set: a half-configured fee never reaches a transaction.
+ *  /terms says Afterbook adds no fee today: turning the fee on needs the terms changed first (and the
+ *  owner's legal check, see CLAUDE.md). */
 export function swapFee(): SwapFee | null {
   const bps = Number(process.env.SWAP_FEE_BPS?.trim() ?? '0');
   const recipient = process.env.SWAP_FEE_RECIPIENT?.trim() ?? '';

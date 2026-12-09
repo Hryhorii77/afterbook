@@ -175,6 +175,13 @@ export default function AgentsPage() {
           <li>Trade for US persons: the site&apos;s own swap is off in the US and its territories; the trade route has no IP check and needs the agent&apos;s operator to declare the owner isn&apos;t a US person.</li>
         </ul>
         <p className="geo-note">
+          The{' '}
+          <Link href="/terms" className="emph-link">
+            terms of use
+          </Link>{' '}
+          apply to agents and their operators: you are responsible for what your agent does and for the trade route&apos;s declaration.
+        </p>
+        <p className="geo-note">
           <Link href="/traction" className="page-link">
             What people signed so far<span className="arrow">→</span>
           </Link>

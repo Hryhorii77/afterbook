@@ -37,6 +37,7 @@ const GROUPS: { title: string; items: { href: string; label: string; note: strin
       { href: README, label: 'How it works', note: 'Where every number comes from, and the checks on each trade', external: true },
       { href: '/agents', label: 'For agents', note: 'Free MCP tools and paid x402 routes: the agent proposes, the code checks, and the trader signs in their own wallet' },
       { href: 'https://github.com/Hryhorii77/afterbook#public-api', label: 'API and MCP', note: 'The same data for your own scripts and agents', external: true },
+      { href: '/terms', label: 'Terms of use', note: 'Who may use Afterbook, what it does and keeps, and the risks' },
     ],
   },
 ];

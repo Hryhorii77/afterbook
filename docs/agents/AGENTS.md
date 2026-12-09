@@ -11,6 +11,7 @@ This is the entry point for AI agents and the models behind them: what Afterbook
 - For agents: https://afterbook.app/agents
 - Short index: https://afterbook.app/llms.txt
 - Telegram bot: https://t.me/afterbook_bot
+- Terms of use: https://afterbook.app/terms (they apply to agents and their operators too)
 
 ## What Afterbook does
 
@@ -360,6 +361,7 @@ Each stock's deepest USDC pool. Addresses are checksummed and come from lib/stoc
 - /agents: The MCP tools and API routes, with an example
 - /traction: Swaps signed through Afterbook, verified onchain
 - /more: Everything else: baskets, build, memestocks, Telegram, how it works
+- /terms: Terms of use: who may use Afterbook, what it keeps, agents' responsibilities
 - /llms.txt: The short index for agents
 - /AGENTS.md: This file
 - /api/mcp: The MCP server

@@ -1,11 +1,17 @@
 // /terms (2026-12-09): the site-wide terms of use. Base's amplification rules ask apps that move value for terms
 // covering applicable law and sanctions, and there were none beyond the baskets' own (/baskets/risks). Every
-// statement here describes what the code does today (the US region gate in lib/server/geo.ts, the eligibility
-// checkbox, the agent trade route's declaration and its 400-day record, the swap log's hashed wallets, 7-day plan
-// links, no fee): keep it in step with the code, like the README.
+// statement describes what the code does today and must not promise more: the US check is lib/server/geo.ts, used by
+// the swap build and quote routes, the Basis Tilt routes and the pages' panels (Borrow and Lend check in the
+// browser only); there is no sanctions screening, age check or record of acceptance. Retention numbers come from
+// lib/legal/retention.ts, which the code that stores each record reads too. Bump TERMS_UPDATED and TERMS_VERSIONS
+// (lib/legal/terms.ts) with any change.
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { shareMetadata } from '@/lib/share/shareMeta';
+import { PLAN_LINK_TTL_S } from '@/lib/agent/planLink';
+import { AGENT_DECLARATION_TTL_S, CLICK_LOG_MAX_ENTRIES, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '@/lib/legal/retention';
+import { TERMS_UPDATED, TERMS_VERSIONS } from '@/lib/legal/terms';
+import { BUILDER_CODE } from '@/lib/wallet/builderCode';
 
 export const metadata: Metadata = shareMetadata({
   title: 'Terms of use — Afterbook',
@@ -14,8 +20,6 @@ export const metadata: Metadata = shareMetadata({
   card: { page: 'home' },
 });
 
-const UPDATED = '2026-12-09';
-
 export default function TermsPage() {
   return (
     <main>
@@ -23,7 +27,7 @@ export default function TermsPage() {
         <h1>Terms of use</h1>
       </header>
       <p className="geo-note" style={{ marginTop: 0 }}>
-        Last updated {UPDATED}. By using afterbook.app, its API, its MCP server or its Telegram bot, you agree to these terms. If you don&apos;t
+        Last updated {TERMS_UPDATED}. By using afterbook.app, its API, its MCP server or its Telegram bot, you agree to these terms. If you don&apos;t
         agree, don&apos;t use them. Baskets have their own extra terms on{' '}
         <Link href="/baskets/risks" className="emph-link">
           basket risks and terms
@@ -32,7 +36,7 @@ export default function TermsPage() {
       </p>
 
       <section className="panel">
-        <h2>Not available in the US or sanctioned places</h2>
+        <h2>Who may use it</h2>
         <ul className="geo-note">
           <li>
             You may not use Afterbook to trade, borrow or lend if you are a US person, or are in the United States or one of its territories.
@@ -47,10 +51,29 @@ export default function TermsPage() {
             the laws that apply to you.
           </li>
           <li>You must be at least 18 and able to enter into a binding agreement.</li>
+        </ul>
+      </section>
+
+      <section className="panel">
+        <h2>What Afterbook checks, and what it doesn&apos;t</h2>
+        <ul className="geo-note">
           <li>
-            The site checks your IP address and refuses US connections. That check is a best-effort filter, not a compliance control, and a VPN
-            gets around it; using one to do so does not make your use permitted. Ticking the eligibility box before a trade is your own
-            statement that these conditions are true.
+            The site looks up the country of your IP address. From the US or its territories, it refuses to build or price a trade (the swap
+            and quote services behind the trade, plan, basket, rule and memestock panels, and the Baskets service), and the Borrow and Lend
+            panels switch off in your browser. This is a best-effort filter, not a compliance control, and a VPN gets around it; using one to do
+            so does not make your use permitted.
+          </li>
+          <li>
+            The IP check does not apply to the read-only pages, the free API and MCP server, the Telegram bot, or the agent trade route, which
+            relies on the operator&apos;s declaration instead (see &ldquo;Agents and the API&rdquo;).
+          </li>
+          <li>
+            Afterbook does not block sanctioned countries by IP, does not screen wallets against sanctions lists, does not check your age, and
+            keeps no record of anyone accepting these terms. The conditions above still apply to you; meeting them is your responsibility.
+          </li>
+          <li>
+            The box you tick before a trade, borrow or lend is your statement of what that box says (that you are not a US person, are eligible
+            under your local law, and, on Borrow, Lend and memestocks, that you understand the risk it names). It doesn&apos;t replace these terms.
           </li>
         </ul>
       </section>
@@ -60,12 +83,20 @@ export default function TermsPage() {
         <ul className="geo-note">
           <li>
             Software that shows how Coinbase&apos;s tokenized stocks on Base are priced against the real stocks, and builds transactions that you
-            review and sign in your own wallet. Trades go through KyberSwap&apos;s router to the stocks&apos; pools on Aero; loans and deposits go
-            to Aave.
+            review and sign in your own wallet. Trades go through KyberSwap&apos;s router to the stocks&apos; pools on Aero; loans and deposits made
+            in the app go to Aave. It also reads Aave and Morpho loans to show their health and send alerts.
           </li>
           <li>
             Afterbook is non-custodial: it never holds your funds or your keys, never signs or sends a transaction for you, and never asks for a
             seed phrase. Anyone who asks for one in Afterbook&apos;s name is not Afterbook.
+          </li>
+          <li>
+            One exception: Baskets (Basis Tilt) run on Glider, a third-party service whose automation key can move the basket account&apos;s funds
+            and change its settings. Read{' '}
+            <Link href="/baskets/risks" className="emph-link">
+              basket risks and terms
+            </Link>{' '}
+            before using it. New basket enrollments are paused.
           </li>
           <li>
             Afterbook is not a broker, exchange, bank, investment adviser or issuer, and is not affiliated with Coinbase, Base, the stocks&apos;
@@ -78,8 +109,8 @@ export default function TermsPage() {
         <h2>Not advice</h2>
         <p className="geo-note" style={{ marginTop: 0 }}>
           Nothing on Afterbook is investment, financial, legal or tax advice, or a recommendation to buy or sell anything. Plans, verdicts, sizes,
-          baskets and alerts are the result of fixed checks in code; the written explanations next to them, some of them generated by an AI model,
-          only describe those results. You decide what to trade, and the decision and its outcome are yours.
+          baskets and alerts are the result of fixed checks in code; the written explanations next to some of them are generated by an AI model
+          (Anthropic&apos;s Claude) and only describe those results. You decide what to trade, and the decision and its outcome are yours.
         </p>
       </section>
 
@@ -91,7 +122,8 @@ export default function TermsPage() {
             Afterbook can&apos;t cancel, refund or recover it.
           </li>
           <li>
-            Afterbook checks each trade before your wallet sees it (the price, the cost, a dry run on Base, exact approvals). Those checks reduce
+            Afterbook checks each trade before your wallet sees it (checks such as the price and the cost, exact approvals and, for a single swap,
+            a dry run on Base). Those checks reduce
             some risks; they don&apos;t remove them, and a trade can still fill worse than shown, fail, or cost network fees when it fails.
           </li>
           <li>Keeping your wallet, its keys and its devices safe is your responsibility.</li>
@@ -112,22 +144,31 @@ export default function TermsPage() {
           <li>Loans can be liquidated if your collateral falls in value, including while the stock market is closed.</li>
           <li>Memecoins can go to zero.</li>
           <li>
-            Afterbook depends on others it doesn&apos;t control: the token issuer, Base, Aero, KyberSwap, Aave, wallets, price feeds and data
-            providers. Any of them can fail, change, pause or be attacked, and so can Afterbook&apos;s own software.
+            Afterbook depends on others it doesn&apos;t control: the token issuer, Base, Aero, KyberSwap, Aave, Glider, wallets, price feeds and
+            data providers. Any of them can fail, change, pause or be attacked, and so can Afterbook&apos;s own software.
           </li>
         </ul>
       </section>
 
       <section className="panel">
         <h2>Fees</h2>
-        <p className="geo-note" style={{ marginTop: 0 }}>
-          Afterbook adds no fee to trades, loans or deposits today. You pay the network&apos;s gas and the pools&apos; and protocols&apos; own fees,
-          which are part of the price shown before you sign. The paid agent routes cost the USDC price listed on{' '}
-          <Link href="/agents" className="emph-link">
-            the agents page
-          </Link>{' '}
-          per call. Any change to Afterbook&apos;s own fees will be shown before it applies.
-        </p>
+        <ul className="geo-note">
+          <li>
+            Afterbook adds no fee to trades, loans or deposits today. You pay the network&apos;s gas and the pools&apos; and protocols&apos; own
+            fees, which are part of the price shown before you sign. Afterbook&apos;s fee would change only after these terms say so.
+          </li>
+          <li>
+            The paid agent routes cost the USDC price listed on{' '}
+            <Link href="/agents" className="emph-link">
+              the agents page
+            </Link>{' '}
+            per call.
+          </li>
+          <li>
+            Every transaction Afterbook builds carries its Builder Code ({BUILDER_CODE}), a short tag at the end of the transaction&apos;s data that
+            attributes it to Afterbook onchain. It costs a little gas and moves no money; Base may reward Afterbook for that activity.
+          </li>
+        </ul>
       </section>
 
       <section className="panel">
@@ -135,11 +176,16 @@ export default function TermsPage() {
         <ul className="geo-note">
           <li>
             If you run an agent that uses Afterbook, you are responsible for what it does, and these terms apply to you and to the person whose
-            wallet it uses.
+            wallet it uses. Read{' '}
+            <a className="emph-link" href="/AGENTS.md">
+              AGENTS.md
+            </a>{' '}
+            before connecting one.
           </li>
           <li>
-            An agent that asks for a trade must declare that the paying wallet&apos;s owner is not a US person and not in a sanctioned country or
-            region, or anywhere local law prohibits tokenized stocks. The operator who makes that declaration is responsible for it being true.
+            The agent trade route builds trades only for the wallet that paid for the call, and only after the operator declares that the
+            wallet&apos;s owner is not a US person and not in a sanctioned country or region, or anywhere local law prohibits tokenized stocks.
+            The operator who makes that declaration is responsible for it being true; Afterbook doesn&apos;t verify it.
           </li>
           <li>
             Rate limits apply. Afterbook may refuse or limit any request, caller or wallet, including to protect the service or comply with law.
@@ -152,16 +198,35 @@ export default function TermsPage() {
         <ul className="geo-note">
           <li>No account and no identity check. Your wallet address is public onchain; the site reads it to show balances and build trades.</li>
           <li>
-            Swaps built by Afterbook are logged to count use, with the wallet stored as a short hash (anyone who knows an address can hash it, so
-            this is not anonymity).
+            Swaps built by Afterbook: a record of each verified swap (its transaction, stock, side, size, source and the wallet as a short hash, which anyone who
+            knows an address can recompute, so it is not anonymity), kept {days(SWAP_RECORD_TTL_S)} days.
           </li>
-          <li>Saved plan links are kept for 7 days. Stock rules are stored only in your browser.</li>
-          <li>The Telegram bot keeps your chat&apos;s alerts and any wallet you ask it to watch, until you send /stop.</li>
           <li>
-            For agent trades, each wallet&apos;s declaration is kept, without an IP address, for 400 days after its last trade. Paid calls are
-            recorded by their onchain payment.
+            Paid agent calls: each payment&apos;s transaction, route, amount and paying wallet address, kept without an end date. The same payment
+            is public on Base.
           </li>
-          <li>Requests pass through the hosting provider, which sees IP addresses; the site uses the country to apply the US check.</li>
+          <li>
+            Agent trades: each wallet&apos;s declaration (when it first and last asked for a trade, how many times, and the declaration&apos;s wording;
+            no IP), kept {days(AGENT_DECLARATION_TTL_S)} days after its last request.
+          </li>
+          <li>
+            Plans: saved plan links for {days(PLAN_LINK_TTL_S)} days. To write a plan&apos;s or basket&apos;s explanation, the finished plan and any
+            note you add are sent to Anthropic&apos;s Claude. Stock rules are stored only in your browser.
+          </li>
+          <li>Shares: the prices frozen when you click Share, for {days(SHARE_SNAPSHOT_TTL_S)} days, so the link&apos;s card matches the post.</li>
+          <li>
+            Clicks out to Aerodrome: the stock, the amount shown, the venue, your country and the time, in a log of the newest{' '}
+            {CLICK_LOG_MAX_ENTRIES.toLocaleString('en-US')} clicks.
+          </li>
+          <li>
+            Short-lived working records (a trade just built, refusal counters, single-use signature checks) hold the wallet address for at most a
+            few hours.
+          </li>
+          <li>The Telegram bot: your chat&apos;s alerts and any wallet you ask it to watch, until you send /stop.</li>
+          <li>
+            IP addresses: used to look up your country, and as the key for rate limits, in memory and in the database, only for the limit&apos;s
+            window (at most two days). The hosting provider also sees them.
+          </li>
         </ul>
       </section>
 
@@ -176,9 +241,8 @@ export default function TermsPage() {
             To the extent the law allows, Afterbook and the person who runs it are not liable for any loss arising from your use of it, including
             trading losses, liquidations, failed or mistaken transactions, and losses caused by third parties or by software errors.
           </li>
-          <li>
-            Afterbook&apos;s source code is MIT licensed on GitHub. Company names and logos belong to their owners.
-          </li>
+          <li>If any part of these terms can&apos;t be enforced, the rest still applies.</li>
+          <li>Afterbook&apos;s source code is MIT licensed on GitHub. Company names and logos belong to their owners.</li>
         </ul>
       </section>
 
@@ -186,11 +250,15 @@ export default function TermsPage() {
         <h2>Who runs it and changes</h2>
         <ul className="geo-note">
           <li>
-            Afterbook is operated by an independent developer and is not a registered company at this time, so there is no company standing behind
-            it.
+            Afterbook is operated by an individual and is not a registered company at this time, so there is no company standing behind it.
           </li>
           <li>
-            These terms may change; the date at the top shows the latest version, and using Afterbook after a change means you accept it.
+            These terms may change; the date at the top shows the latest version, and using Afterbook after a change means you accept it. Every
+            earlier version is in the{' '}
+            <a className="emph-link" href="https://github.com/Hryhorii77/afterbook/commits/main/app/terms/page.tsx" target="_blank" rel="noopener noreferrer">
+              page&apos;s history on GitHub&nbsp;<span className="ext-arrow">↗</span>
+            </a>
+            .
           </li>
           <li>
             Questions:{' '}
@@ -205,6 +273,23 @@ export default function TermsPage() {
           </li>
         </ul>
       </section>
+
+      <section className="panel">
+        <h2>Versions</h2>
+        <ul className="geo-note">
+          {TERMS_VERSIONS.map((v) => (
+            <li key={v.date}>
+              {v.date}: {v.what}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <p className="geo-note">
+        <Link href="/more" className="page-link">
+          <span className="arrow arrow-back">←</span>Back to More
+        </Link>
+      </p>
     </main>
   );
 }

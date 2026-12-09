@@ -12,6 +12,7 @@ import { PLAN_ID_RE, isSavedPlan, savedBuys } from '../agent/planLink';
 import { decodeEventLog, decodeFunctionData, erc20Abi, getAddress, keccak256, parseAbi, type Hex } from 'viem';
 import { ENTRY_POINT_ABIS, ENTRY_POINTS } from '../wallet/userOps';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
+import { SWAP_RECORD_TTL_S } from '../legal/retention';
 import { testWalletIds, walletId } from './testWallets';
 import { getClient } from '../market/quote';
 import { redis } from '../server/redis';
@@ -100,7 +101,7 @@ export async function rememberBuiltSwap(tx: SwapTx, account: `0x${string}`, sour
   }
 }
 const INDEX = 'swaps';
-const TTL_S = 400 * 24 * 60 * 60;
+const TTL_S = SWAP_RECORD_TTL_S;
 
 export interface SwapRecord {
   /** The transaction hash; "<hash>:<n>" for the n-th router call inside a smart account's transaction. */
