@@ -211,10 +211,12 @@ async function handleCommand(chatId: number, text: string): Promise<string> {
     // future crossing does.
     let active = false;
     let thin = false;
+    let unread = false;
     try {
       const tape = await getTape();
       const row = tape.rows.find((r) => r.symbol === stock.symbol);
       thin = row != null && isDustPool(row);
+      unread = row != null && row.depthUsd == null;
       active = row?.basisBp != null && !thin && Math.abs(row.basisBp) > thresholdBp;
     } catch {
       // fall through with active=false — worst case this one fires on the
@@ -223,7 +225,11 @@ async function handleCommand(chatId: number, text: string): Promise<string> {
 
     rules.push({ id: newRuleId(), type: 'basis', symbol: stock.symbol, thresholdBp, active });
     await setRules(String(chatId), rules);
-    const thinNote = thin ? ` Its pool is nearly empty on one side right now (under $1,000 of USDC or of stock), so its gap is a stale last price: this alert stays quiet until the pool can be traded again.` : '';
+    const thinNote = !thin
+      ? ''
+      : unread
+        ? ` Its pool's depth couldn't be read just now: this alert stays quiet until it can be, and only fires on a pool that can be traded.`
+        : ` Its pool is nearly empty on one side right now (under $1,000 of USDC or of stock), so its gap is a stale last price: this alert stays quiet until the pool can be traded again.`;
     return `Set: ${stock.symbol} |basis| > ${thresholdBp}bp. After an alert it re-arms once the gap is back to ${Number((thresholdBp * REARM_RATIO).toFixed(1))}bp or lower.${thinNote}`;
   }
 

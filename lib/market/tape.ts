@@ -196,7 +196,10 @@ async function buildTape(): Promise<TapeRow[]> {
       const basisBp =
         cashRefUsd !== null && onchainMid !== null ? ((onchainMid - cashRefUsd) / cashRefUsd) * 10_000 : null;
       const depth = poolState ? poolDepth(poolState, stock) : null;
-      const depthUsd = depth?.totalUsd ?? null;
+      // Both balances unread: the depth is unknown, not $0 (null, as the depth samples already treat a failed read).
+      // isLiquid reads null and 0 alike, so only the thin flag and Telegram's dust check see the difference.
+      const bothUnread = poolState?.reservesRead?.usdc === false && poolState.reservesRead.stock === false;
+      const depthUsd = bothUnread ? null : depth?.totalUsd ?? null;
       // A failed balanceOf leaves its reserve at 0; null here so it doesn't read as an empty side.
       const usdcDepthUsd = depth && poolState?.reservesRead?.usdc !== false ? depth.usdcUsd : null;
       const stockDepthUsd =
