@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { findStock, STOCKS } from '@/lib/stocks/tokens';
 import { longBreakClose } from '@/lib/market/marketClock';
-import { isThinPool } from '@/lib/market/liquidity';
+import { isDustPool } from '@/lib/market/liquidity';
 import { getTape } from '@/lib/market/tape';
 import { getRules, setRules, canAddRule, MAX_RULES_PER_CHAT, MAX_LOAN_RULES_PER_CHAT, REARM_RATIO, type AlertRule } from '@/lib/alerts/alerts';
 import { getWalletLoans } from '@/lib/lending/loanPositions';
@@ -28,7 +28,7 @@ const WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET;
 
 const HELP_TEXT = `Afterbook alerts — cash close vs the Aero book, in shares.
 
-/alert STOCK BP — ping when |basis| crosses that many bp, e.g. "/alert NVDA 50" (NVDAc works too). After an alert it re-arms once the gap falls back to 80% of the level or lower, so one stretch near the line is one message. It stays quiet while the stock's pool is thin (its gap is then a stale last price).
+/alert STOCK BP — ping when |basis| crosses that many bp, e.g. "/alert NVDA 50" (NVDAc works too). After an alert it re-arms once the gap falls back to 80% of the level or lower, so one stretch near the line is one message. It stays quiet while the stock's pool is nearly empty on one side (its gap is then a stale last price).
 /close — ping once when the cash market closes, with every liquid name's basis
 /watch 0xADDRESS [HEALTH] — warn when that wallet's Aave or Morpho stock loan on Base drops below that health (default 1.2; liquidation is below 1.00). It also checks health at Aero's price, which can move before the lending oracle does while the cash market is shut. One wallet per chat.
 /loans — show the watched wallet's loans and health now, with links to repay or add collateral on Afterbook's Aave panel when health is near your alert (you sign there yourself)
@@ -214,7 +214,7 @@ async function handleCommand(chatId: number, text: string): Promise<string> {
     try {
       const tape = await getTape();
       const row = tape.rows.find((r) => r.symbol === stock.symbol);
-      thin = row != null && isThinPool(row);
+      thin = row != null && isDustPool(row);
       active = row?.basisBp != null && !thin && Math.abs(row.basisBp) > thresholdBp;
     } catch {
       // fall through with active=false — worst case this one fires on the
@@ -223,7 +223,7 @@ async function handleCommand(chatId: number, text: string): Promise<string> {
 
     rules.push({ id: newRuleId(), type: 'basis', symbol: stock.symbol, thresholdBp, active });
     await setRules(String(chatId), rules);
-    const thinNote = thin ? ` Its pool is thin right now (under $250k, or almost no USDC), so its gap is a stale last price: this alert stays quiet until the pool has depth again.` : '';
+    const thinNote = thin ? ` Its pool is nearly empty on one side right now (under $1,000 of USDC or of stock), so its gap is a stale last price: this alert stays quiet until the pool can be traded again.` : '';
     return `Set: ${stock.symbol} |basis| > ${thresholdBp}bp. After an alert it re-arms once the gap is back to ${Number((thresholdBp * REARM_RATIO).toFixed(1))}bp or lower.${thinNote}`;
   }
 

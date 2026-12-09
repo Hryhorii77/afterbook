@@ -240,11 +240,25 @@ describe('basis alerts on thin pools', () => {
     expect(stored().active).toBe(false);
   });
 
-  it('stays quiet on a pool under $250k', async () => {
+  it('stays quiet on a small pool with cents of USDC', async () => {
     fx.rules = new Map([['chat1', [basisRule()]]]);
     fx.tapeRows = [row(13_800, 0.27, 900)];
     await run();
     expect(fx.sent).toEqual([]);
+  });
+
+  it('stays quiet on a pool of almost all USDC', async () => {
+    fx.rules = new Map([['chat1', [basisRule()]]]);
+    fx.tapeRows = [{ ...row(300_000, 299_500, 400), stockDepthUsd: 500 }];
+    await run();
+    expect(fx.sent).toEqual([]);
+  });
+
+  it('still fires on a real pool under $250k (owner: only dust pools go quiet)', async () => {
+    fx.rules = new Map([['chat1', [basisRule()]]]);
+    fx.tapeRows = [{ ...row(220_000, 110_000, 150), stockDepthUsd: 110_000 }];
+    await run();
+    expect(fx.sent).toHaveLength(1);
   });
 
   it('does not re-arm a fired alert while the pool is thin', async () => {

@@ -50,6 +50,9 @@ export interface TapeRow {
    *  depthUsd valued at its stale last price while nobody can sell into it (NIOc: $13.8k "depth" on
    *  $0.27 of USDC, 2026-12-09). */
   usdcDepthUsd?: number | null;
+  /** The stock side of that depth, at the pool's price. A pool of almost all USDC is one-sided too:
+   *  nobody can buy from it. Null, like usdcDepthUsd, when that balance couldn't be read. */
+  stockDepthUsd?: number | null;
   /** `isThinPool`: its gap is not a price anyone can trade at. Same rule as the public tape's thinPool. */
   thinPool?: boolean;
   depthShares: number | null;
@@ -194,6 +197,10 @@ async function buildTape(): Promise<TapeRow[]> {
         cashRefUsd !== null && onchainMid !== null ? ((onchainMid - cashRefUsd) / cashRefUsd) * 10_000 : null;
       const depth = poolState ? poolDepth(poolState, stock) : null;
       const depthUsd = depth?.totalUsd ?? null;
+      // A failed balanceOf leaves its reserve at 0; null here so it doesn't read as an empty side.
+      const usdcDepthUsd = depth && poolState?.reservesRead?.usdc !== false ? depth.usdcUsd : null;
+      const stockDepthUsd =
+        depth && onchainMid !== null && poolState?.reservesRead?.stock !== false ? depth.stockShares * onchainMid : null;
 
       // Not gated on liquidity — a real split or dividend, and an upcoming
       // earnings date, matter for a thin pool exactly as much as a deep one.
@@ -224,8 +231,9 @@ async function buildTape(): Promise<TapeRow[]> {
         tick: poolState?.tick ?? null,
         basisBp,
         depthUsd,
-        usdcDepthUsd: depth?.usdcUsd ?? null,
-        thinPool: isThinPool({ depthUsd, usdcDepthUsd: depth?.usdcUsd ?? null }),
+        usdcDepthUsd,
+        stockDepthUsd,
+        thinPool: isThinPool({ depthUsd, usdcDepthUsd, stockDepthUsd }),
         depthShares: depth?.stockShares ?? null,
         multiplier: poolState ? Number(poolState.multiplier) / MULTIPLIER_ONE : null,
         nextEarningsDate,

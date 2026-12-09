@@ -30,17 +30,36 @@ export function isLiquid(row: HasDepth): boolean {
   return row.depthUsd != null && row.depthUsd >= LIQUID_DEPTH_THRESHOLD_USD;
 }
 
-/** A pool with less USDC than this can't take a sale of any size, whatever its stock side is worth. */
+/** A pool side worth less than this can't take a trade of any size: under it on the USDC side nobody can
+ *  sell into the pool, on the stock side nobody can buy from it. */
 export const MIN_USDC_SIDE_USD = 1_000;
 
-/** Its mid price may be stale, so its gap is not a price anyone can trade at: the pool holds under
- *  `TAPE_MAIN_DEPTH_USD`, its depth couldn't be read, or it is one-sided (under `MIN_USDC_SIDE_USD` of
- *  USDC; added 2026-12-09: NIOc, ARMc, WRDc and ULc showed gaps of hundreds to thousands of bp on cents of
- *  USDC). Display and alerts only: `isLiquid` (the $1M line for /today, live alerts and Basis Tilt) is
- *  unchanged. */
-export function isThinPool(row: { depthUsd: number | null; usdcDepthUsd?: number | null }): boolean {
-  if (row.depthUsd == null || row.depthUsd < TAPE_MAIN_DEPTH_USD) return true;
-  return row.usdcDepthUsd != null && row.usdcDepthUsd < MIN_USDC_SIDE_USD;
+interface HasSides {
+  depthUsd: number | null;
+  usdcDepthUsd?: number | null;
+  stockDepthUsd?: number | null;
+}
+
+/** Either side of the pool holds under `MIN_USDC_SIDE_USD`, so its price is the last trade's and nobody can
+ *  trade at it (NIOc: $13.8k of "depth" on $0.27 of USDC, 2026-12-09). A side that wasn't read (null or
+ *  missing) never counts as empty. */
+export function isOneSidedPool(row: HasSides): boolean {
+  return (row.usdcDepthUsd != null && row.usdcDepthUsd < MIN_USDC_SIDE_USD) || (row.stockDepthUsd != null && row.stockDepthUsd < MIN_USDC_SIDE_USD);
+}
+
+/** Its gap is not a price anyone can trade at, so Telegram gap alerts stay quiet on it: the depth couldn't
+ *  be read, or the pool is one-sided. Deliberately not the $250k line: real pools just under it (NFLXc,
+ *  LLYc, AVGOc at $216-247k on 2026-12-09, gaps within 22 bp) keep alerting (owner, 2026-12-09). */
+export function isDustPool(row: HasSides): boolean {
+  return row.depthUsd == null || isOneSidedPool(row);
+}
+
+/** Its mid price may be stale: the pool holds under `TAPE_MAIN_DEPTH_USD` (the homepage's line), its depth
+ *  couldn't be read, or it is one-sided (2026-12-09: NIOc, ARMc, WRDc and ULc showed gaps of hundreds to
+ *  thousands of bp on cents of USDC). The `thinPool` flag on the tape and the public tape. Display only:
+ *  `isLiquid` (the $1M line for /today, live alerts and Basis Tilt) is unchanged. */
+export function isThinPool(row: HasSides): boolean {
+  return row.depthUsd == null || row.depthUsd < TAPE_MAIN_DEPTH_USD || isOneSidedPool(row);
 }
 
 export function splitByLiquidity<T extends HasDepth>(rows: T[]): { liquid: T[]; thin: T[] } {
