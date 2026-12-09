@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { shareMetadata } from '@/lib/share/shareMeta';
 import { PLAN_LINK_TTL_S } from '@/lib/agent/planLink';
 import { AGENT_DECLARATION_TTL_S, API_KEY_TTL_S, CLICK_LOG_MAX_ENTRIES, PLAN_FILLS_TTL_S, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '@/lib/legal/retention';
-import { TERMS_UPDATED, TERMS_VERSIONS } from '@/lib/legal/terms';
+import { CONTACT_EMAIL, TERMS_UPDATED, TERMS_VERSIONS } from '@/lib/legal/terms';
 import { BUILDER_CODE } from '@/lib/wallet/builderCode';
 
 export const metadata: Metadata = shareMetadata({
@@ -273,7 +273,11 @@ export default function TermsPage() {
             .
           </li>
           <li>
-            Questions:{' '}
+            Legal, privacy and abuse requests:{' '}
+            <a className="emph-link" href={`mailto:${CONTACT_EMAIL}`}>
+              {CONTACT_EMAIL}
+            </a>
+            . Other questions:{' '}
             <a className="emph-link" href="https://x.com/hryhorii77" target="_blank" rel="noopener noreferrer">
               @hryhorii77 on X&nbsp;<span className="ext-arrow">↗</span>
             </a>{' '}
