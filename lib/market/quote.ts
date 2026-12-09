@@ -115,6 +115,9 @@ export interface PoolState {
    *  really" display, not the virtual ones. */
   usdcReserveRaw: bigint;
   stockReserveRaw: bigint;
+  /** Whether each balanceOf above was read. A failed read leaves its reserve at 0n, which must not
+   *  read as an empty side (`isOneSidedPool`). Optional so hand-built states (tests, caches) still fit. */
+  reservesRead?: { usdc: boolean; stock: boolean };
   /** Cumulative, per-unit-of-liquidity fee accumulators — documented as
    *  overflow-prone (same as upstream Uniswap V3), so a delta between two
    *  readings must use wraparound-safe subtraction. Used by lib/lp/feeApr.ts
@@ -160,6 +163,7 @@ export async function readPoolState(stock: CbStock, publicClient: PublicClient =
     multiplier,
     usdcReserveRaw: usdcReserve.status === 'success' ? (usdcReserve.result as bigint) : 0n,
     stockReserveRaw: stockReserve.status === 'success' ? (stockReserve.result as bigint) : 0n,
+    reservesRead: { usdc: usdcReserve.status === 'success', stock: stockReserve.status === 'success' },
     feeGrowthGlobal0X128: feeGrowth0.result as bigint,
     feeGrowthGlobal1X128: feeGrowth1.result as bigint,
     feePpm: fee.status === 'success' ? Number(fee.result) : stock.pool.feePpm,

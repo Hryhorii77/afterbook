@@ -6,6 +6,7 @@ import { recordPriceSample } from './volatility';
 import { checkMultiplierChange } from '../stocks/corporateActions';
 import { getNextEarnings } from '../stocks/earningsCalendar';
 import { sendTelegramMessage } from '../alerts/telegram';
+import { isThinPool } from './liquidity';
 
 const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const CACHE_TTL_MS = 20_000;
@@ -45,6 +46,15 @@ export interface TapeRow {
   /** Real pool depth (token.balanceOf(pool)), not the virtual reserves used
    *  for impact math — this is what's actually deployed. */
   depthUsd: number | null;
+  /** The USDC side of that depth alone. A one-sided pool (all stock, cents of USDC) can show a large
+   *  depthUsd valued at its stale last price while nobody can sell into it (NIOc: $13.8k "depth" on
+   *  $0.27 of USDC, 2026-12-09). */
+  usdcDepthUsd?: number | null;
+  /** The stock side of that depth, at the pool's price. A pool of almost all USDC is one-sided too:
+   *  nobody can buy from it. Null, like usdcDepthUsd, when that balance couldn't be read. */
+  stockDepthUsd?: number | null;
+  /** `isThinPool`: its gap is not a price anyone can trade at. Same rule as the public tape's thinPool. */
+  thinPool?: boolean;
   depthShares: number | null;
   /** B20 multiplier as a plain ratio (1.0 = no-op). Not split-only — Base's
    *  own B20 spec has cash dividends reinvested by raising this too, net of
@@ -186,7 +196,14 @@ async function buildTape(): Promise<TapeRow[]> {
       const basisBp =
         cashRefUsd !== null && onchainMid !== null ? ((onchainMid - cashRefUsd) / cashRefUsd) * 10_000 : null;
       const depth = poolState ? poolDepth(poolState, stock) : null;
-      const depthUsd = depth?.totalUsd ?? null;
+      // Both balances unread: the depth is unknown, not $0 (null, as the depth samples already treat a failed read).
+      // isLiquid reads null and 0 alike, so only the thin flag and Telegram's dust check see the difference.
+      const bothUnread = poolState?.reservesRead?.usdc === false && poolState.reservesRead.stock === false;
+      const depthUsd = bothUnread ? null : depth?.totalUsd ?? null;
+      // A failed balanceOf leaves its reserve at 0; null here so it doesn't read as an empty side.
+      const usdcDepthUsd = depth && poolState?.reservesRead?.usdc !== false ? depth.usdcUsd : null;
+      const stockDepthUsd =
+        depth && onchainMid !== null && poolState?.reservesRead?.stock !== false ? depth.stockShares * onchainMid : null;
 
       // Not gated on liquidity — a real split or dividend, and an upcoming
       // earnings date, matter for a thin pool exactly as much as a deep one.
@@ -217,6 +234,9 @@ async function buildTape(): Promise<TapeRow[]> {
         tick: poolState?.tick ?? null,
         basisBp,
         depthUsd,
+        usdcDepthUsd,
+        stockDepthUsd,
+        thinPool: isThinPool({ depthUsd, usdcDepthUsd, stockDepthUsd }),
         depthShares: depth?.stockShares ?? null,
         multiplier: poolState ? Number(poolState.multiplier) / MULTIPLIER_ONE : null,
         nextEarningsDate,
