@@ -35,6 +35,7 @@ describe('terms of use', () => {
   });
 
   // The terms can't drift only if the stores take their periods from the same file, not a number of their own.
+  // A text check: it would miss an aliased import (`import { X as Y }`), so keep the plain names.
   it.each([
     ['lib/swap/swapLog.ts', ['SWAP_RECORD_TTL_S', 'PLAN_FILLS_TTL_S'], /const TTL_S = SWAP_RECORD_TTL_S;/],
     ['lib/share/shareSnapshot.ts', ['SHARE_SNAPSHOT_TTL_S'], /const TTL_SECONDS = SHARE_SNAPSHOT_TTL_S;/],

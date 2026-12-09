@@ -230,8 +230,8 @@ export default function TermsPage() {
             Free API keys: only a hash of the key, when it was made and when it expires, for {days(API_KEY_TTL_S)} days.
           </li>
           <li>
-            Page views: counted by Vercel Web Analytics, which uses no cookies and gives Afterbook only totals such as pages, countries and
-            devices.
+            Page views: counted by Vercel Web Analytics, which uses no cookies and gives Afterbook totals such as pages, referrers, countries
+            and devices, not individual visitors.
           </li>
           <li>The Telegram bot: your chat&apos;s alerts and any wallet you ask it to watch, until you send /stop.</li>
           <li>
@@ -264,8 +264,8 @@ export default function TermsPage() {
             Afterbook is operated by an individual and is not a registered company at this time, so there is no company standing behind it.
           </li>
           <li>
-            These terms may change; the date at the top shows the latest version, and using Afterbook after a change means you accept it. Every
-            earlier version is in the{' '}
+            These terms may change; the date at the top shows the latest version, and using Afterbook after a change means you accept it. The
+            versions are listed below, and every change to this page, wording fixes included, is in the{' '}
             <a className="emph-link" href="https://github.com/Hryhorii77/afterbook/commits/main/app/terms/page.tsx" target="_blank" rel="noopener noreferrer">
               page&apos;s history on GitHub&nbsp;<span className="ext-arrow">↗</span>
             </a>
