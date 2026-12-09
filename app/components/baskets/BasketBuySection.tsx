@@ -5,6 +5,7 @@ import type { GeoInfo } from '@/lib/server/geo';
 import type { BasketLeg } from '@/lib/build/customBasket';
 import { BasketBuyPanel } from './BasketBuyPanel';
 import { BasketSellPanel, type SellStock } from './BasketSellPanel';
+import { EligibilityText } from '../ui/EligibilityText';
 
 // The /build page's Buy / Sell panel behind the same two gates as a stock's Execute panel: the
 // fail-closed non-US region check (the swap routes refuse anyone else anyway) and the eligibility box.
@@ -19,7 +20,7 @@ export function BasketBuySection({ legs, stocks, geo }: { legs: BasketLeg[]; sto
     <>
       <label className="eligibility">
         <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={busy} />
-        I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+        <EligibilityText />
       </label>
       <div className="carry-direction-toggle swap-side-toggle" role="tablist" aria-label="Buy or sell the basket">
         {(['buy', 'sell'] as const).map((s) => (

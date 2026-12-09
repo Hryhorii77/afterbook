@@ -11,7 +11,7 @@ const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url
 // its date drives the sitemap. These pin what the terms promise, so changing a number is a deliberate act.
 describe('terms of use', () => {
   it('the newest version is the page date', () => {
-    expect(TERMS_VERSIONS[0].date).toBe(TERMS_UPDATED);
+    expect(TERMS_VERSIONS.at(-1)!.date).toBe(TERMS_UPDATED);
     expect(TERMS_UPDATED).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 

@@ -18,6 +18,7 @@ import { formatNextOpen, usd } from '@/lib/format';
 import { SwapPanel } from '../swap/SwapPanel';
 import { BriefClient } from './BriefClient';
 import { PlanLegCard } from './PlanLegCard';
+import { EligibilityText } from '../ui/EligibilityText';
 
 const LOG_KEY = 'afterbook-plans';
 const LOG_MAX = 20;
@@ -324,7 +325,7 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
                 <>
                   <label className="eligibility">
                     <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
-                    I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+                    <EligibilityText />
                   </label>
                   {eligible ? (
                     <SwapPanel key={`${selected.symbol}-${selected.usd}`} stock={selectedStock} defaultUsd={selected.usd} source="plan" />

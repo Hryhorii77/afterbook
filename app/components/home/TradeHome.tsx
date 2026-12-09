@@ -11,6 +11,7 @@ import { heroGapBp } from '@/lib/share/shareText';
 import { SwapPanel } from '../swap/SwapPanel';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { SymbolTile } from '../ui/SymbolTile';
+import { EligibilityText } from '../ui/EligibilityText';
 
 // The home page (owner, 2026-11-03, from an external review): one sentence on what the site is,
 // the market's state, the five deepest stocks and one action card (Swap, Borrow, Lend). The tape,
@@ -277,7 +278,7 @@ export default function TradeHome({
                 <>
                   <label className="eligibility">
                     <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
-                    I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+                    <EligibilityText />
                   </label>
                   {unlocked ? (
                     <SwapPanel key={stock.symbol} stock={stock} />

@@ -47,6 +47,7 @@ import { RebalanceRun, type RebalanceCheck } from './RebalanceRun';
 import { SwapPanel } from '../swap/SwapPanel';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { SymbolTile } from '../ui/SymbolTile';
+import { EligibilityText } from '../ui/EligibilityText';
 
 const RULES_KEY = 'afterbook-rules';
 const RUNS_KEY = 'afterbook-rule-runs';
@@ -742,7 +743,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                     <>
                       <label className="eligibility">
                         <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
-                        I confirm I am not a US person and am eligible under my local law to trade tokenized equities.
+                        <EligibilityText />
                       </label>
                       {eligible ? (
                         <SwapPanel
