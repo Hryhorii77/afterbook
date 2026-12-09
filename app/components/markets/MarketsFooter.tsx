@@ -11,6 +11,7 @@ export function MarketsFooter({ activeStock }: { activeStock: CbStock }) {
             <a href="https://x.com/hryhorii77" target="_blank" rel="noopener noreferrer">X</a>
             <a href="https://github.com/Hryhorii77/afterbook" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="https://github.com/Hryhorii77/afterbook#readme" target="_blank" rel="noopener noreferrer">README</a>
+            <a href="/terms">Terms</a>
           </div>
         </div>
         <div className="footer-onchain">
@@ -27,7 +28,13 @@ export function MarketsFooter({ activeStock }: { activeStock: CbStock }) {
         </div>
       </div>
       <div className="footer-legal">
-        <p>Not investment advice. Not available in the US.</p>
+        <p>
+          Not investment advice. Not available in the US or sanctioned regions; see the{' '}
+          <a href="/terms" className="emph-link">
+            terms
+          </a>
+          .
+        </p>
         <p>
           Company logos are the token icons published by Coinbase and belong to their owners. Afterbook is not
           affiliated with them.
