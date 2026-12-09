@@ -2,6 +2,7 @@
 // Borrow and Lend. It matches the conditions in /terms ("Who may use it"), so ticking it confirms the same thing
 // everywhere. `action` is what the panel does; `extra` is the panel's own risk ("can go to zero", "is sold if…").
 // The terms open in a new tab, so following the link doesn't lose what the person typed in the panel.
+// The Basis Tilt enrollment box (BasketPanel.tsx) still has its own wording: switch it to this before enrollments reopen.
 import type { ReactNode } from 'react';
 import { TERMS_PATH } from '@/lib/legal/terms';
 

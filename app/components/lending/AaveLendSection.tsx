@@ -24,7 +24,7 @@ export function AaveLendSection({ geo, ...props }: AaveLendProps & { geo: GeoInf
       </p>
       <label className="eligibility">
         <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
-        <EligibilityText action="lend USDC here" extra="I can lose part of what I lend and may have to wait to withdraw" />
+        <EligibilityText action="lend USDC in Aave" extra="I can lose part of what I lend and may have to wait to withdraw" />
       </label>
       {unlocked ? (
         <AaveLendPanel {...props} />
