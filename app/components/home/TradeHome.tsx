@@ -383,13 +383,7 @@ export default function TradeHome({
           <a href="/terms">Terms</a>
         </div>
         <div className="footer-legal">
-          <p>
-            Not investment advice. Not for US persons or sanctioned places; see the{' '}
-            <a href="/terms" className="emph-link">
-              terms
-            </a>
-            .
-          </p>
+          <p>Not investment advice. Not for US persons or sanctioned places.</p>
           <p>Company logos are the token icons published by Coinbase and belong to their owners. Afterbook is not affiliated with them.</p>
         </div>
       </footer>
