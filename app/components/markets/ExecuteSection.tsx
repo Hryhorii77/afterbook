@@ -8,6 +8,7 @@ import { SwapPanel } from '../swap/SwapPanel';
 import { logOutboundClick, truncateAddr, useCopy } from './util';
 import type { DepthResponse, QuoteResponse } from './types';
 import { EligibilityText } from '../ui/EligibilityText';
+import { ratioLineEnd } from '../swap/useShareRatio';
 
 interface Props {
   /** The dividends and splits history lists at least one change for this stock (only then does the ratio line name them). */
@@ -178,7 +179,7 @@ export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, g
         <p className="geo-note">
           1 {activeStock.symbol} stands for {activeRow.multiplier.toLocaleString('en-US', { maximumFractionDigits: 4 })} {activeStock.cashTicker} shares
           (B20&apos;s <code>multiplier()</code>, read live on every quote)
-          {hasCorporateActions ? '; the dividends and splits that changed it are listed on this page.' : '.'}
+          {ratioLineEnd(hasCorporateActions)}
         </p>
       )}
       <p className="geo-note">

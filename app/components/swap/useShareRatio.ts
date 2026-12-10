@@ -36,21 +36,40 @@ export function shownRatio(multiplier: bigint): number | null {
 export function sharesText(raw: string | bigint, decimals: number, ratio: number, cashTicker: string): string {
   const n = Number(formatUnits(BigInt(raw), decimals)) * ratio;
   const num = n > 0 && n < 0.0001 ? '<0.0001' : n.toLocaleString('en-US', { maximumFractionDigits: n < 10 ? 4 : 2 });
-  return `${num} ${cashTicker} shares`;
+  return `${num} ${cashTicker} ${n === 1 ? 'share' : 'shares'}`;
 }
 
-/** The token's value from the quote on screen (its USD value ÷ its tokens), so it is live and never typed in; null
- *  without a usable quote. Not ratio × a per-share price: the panel has no per-share field, and the quote is what the
- *  person is about to trade at. */
+/** The token's value from the quote on screen (its USD value ÷ its tokens, as KyberSwap values the trade), so it is
+ *  live and never typed in; null without a usable quote. Not ratio × a per-share price: the panel has no per-share
+ *  field, and the quote is what the person is about to trade at. With a swap fee on, a buy's value is after the fee,
+ *  so it would read a little under ratio × the share price (the fee is 0 today). */
 export function perTokenUsd(tokensRaw: string | bigint, decimals: number, usdValue: number): number | null {
   const tokens = Number(formatUnits(BigInt(tokensRaw), decimals));
   return tokens > 0 && Number.isFinite(usdValue) && usdValue > 0 ? usdValue / tokens : null;
 }
 
+/** The token's value from a quote, only if the quote is for the side on screen (switching sides clears the old quote in
+ *  an effect, so one render can still hold it): buy, what you get; sell, what you sell. */
+export function quoteTokenUsd(
+  quote: { side: 'buy' | 'sell'; amountIn: string; amountOut: string; amountInUsd: number; amountOutUsd: number } | null | undefined,
+  side: 'buy' | 'sell',
+  decimals: number,
+): number | null {
+  if (!quote || quote.side !== side) return null;
+  return side === 'buy' ? perTokenUsd(quote.amountOut, decimals, quote.amountOutUsd) : perTokenUsd(quote.amountIn, decimals, quote.amountInUsd);
+}
+
+/** The stock page's ratio sentence after "1 SNDKc stands for 8 SNDK shares (multiplier(), read live…)": it names
+ *  dividends and splits only when the history lists one for this stock (2026-12-10: it used to blame "a past split
+ *  or reinvested dividend" on SNDKc, whose history has none). */
+export const ratioLineEnd = (hasCorporateActions: boolean) =>
+  hasCorporateActions ? '; the dividends and splits that changed it are listed on this page.' : '.';
+
 /** The one-line explanation, or null when there is nothing to explain (ratio near 1 or unread) or no quote yet. */
 export function shareNoteText(ratio: number | null, symbol: string, cashTicker: string, tokenUsd: number | null): string | null {
   if (ratio == null || tokenUsd == null) return null;
-  const price = tokenUsd.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: tokenUsd >= 100 ? 0 : 2 });
+  const digits = tokenUsd >= 1000 ? 0 : 2;
+  const price = tokenUsd.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits });
   return `1 ${symbol} stands for ${ratioText(ratio)} ${cashTicker} shares (≈ ${price} a token at this quote). Prices here are per share.`;
 }
 

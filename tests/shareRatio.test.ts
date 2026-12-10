@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { perTokenUsd, ratioText, shareNoteText, sharesText, shownRatio } from '../app/components/swap/useShareRatio';
+import { perTokenUsd, quoteTokenUsd, ratioLineEnd, ratioText, shareNoteText, sharesText, shownRatio } from '../app/components/swap/useShareRatio';
 
 // The swap panel's shares-per-token display (2026-12-10): a real SNDKc buy of $442 got 0.6048 SNDKc next to a $91.36
 // price, which looked wrong until read as 4.84 shares at 8 shares per token.
@@ -29,6 +29,7 @@ describe('which ratios are shown', () => {
 describe('shares text', () => {
   it('turns the tokens of the real buy into shares', () => {
     expect(sharesText('60480369', 8, 8, 'SNDK')).toBe('4.8384 SNDK shares');
+    expect(sharesText(BigInt('86188230000'), 8, 8, 'SNDK')).toBe('6,895.06 SNDK shares'); // a wallet balance
     expect(ratioText(8)).toBe('8');
   });
 
@@ -39,7 +40,7 @@ describe('shares text', () => {
   });
 
   it('a ratio under 1 gives fewer shares than tokens', () => {
-    expect(sharesText('200000000', 8, 0.5, 'XYZ')).toBe('1 XYZ shares');
+    expect(sharesText('200000000', 8, 0.5, 'XYZ')).toBe('1 XYZ share');
   });
 });
 
@@ -47,7 +48,29 @@ describe('the explanation line', () => {
   it("shows the token's value from the quote", () => {
     const tokenUsd = perTokenUsd('60480369', 8, 440.85);
     expect(tokenUsd).toBeCloseTo(728.9, 0);
-    expect(shareNoteText(8, 'SNDKc', 'SNDK', tokenUsd)).toBe('1 SNDKc stands for 8 SNDK shares (≈ $729 a token at this quote). Prices here are per share.');
+    expect(shareNoteText(8, 'SNDKc', 'SNDK', tokenUsd)).toBe('1 SNDKc stands for 8 SNDK shares (≈ $728.91 a token at this quote). Prices here are per share.');
+  });
+
+  it('cents below $1,000, whole dollars above', () => {
+    expect(shareNoteText(8, 'X', 'Y', 99.6)).toContain('≈ $99.60 a token');
+    expect(shareNoteText(8, 'X', 'Y', 728.916)).toContain('≈ $728.92 a token');
+    expect(shareNoteText(8, 'X', 'Y', 1234.5)).toContain('≈ $1,235 a token');
+  });
+
+  it('uses only a quote for the side on screen', () => {
+    const buy = { side: 'buy' as const, amountIn: '442000000', amountOut: '60480369', amountInUsd: 440.87, amountOutUsd: 440.85 };
+    const sell = { side: 'sell' as const, amountIn: '50000000', amountOut: '364461600', amountInUsd: 364.7, amountOutUsd: 364.46 };
+    expect(quoteTokenUsd(buy, 'buy', 8)).toBeCloseTo(728.9, 0);
+    expect(quoteTokenUsd(sell, 'sell', 8)).toBeCloseTo(729.4, 0);
+    // Just after switching sides the old quote can still be in state for a render: no value from it.
+    expect(quoteTokenUsd(buy, 'sell', 8)).toBeNull();
+    expect(quoteTokenUsd(sell, 'buy', 8)).toBeNull();
+    expect(quoteTokenUsd(null, 'buy', 8)).toBeNull();
+  });
+
+  it('the stock page names dividends and splits only when the history has one', () => {
+    expect(ratioLineEnd(false)).toBe('.');
+    expect(ratioLineEnd(true)).toMatch(/dividends and splits/);
   });
 
   it('no line without a shown ratio (NVDAc, a failed read) or without a quote', () => {

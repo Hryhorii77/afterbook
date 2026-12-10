@@ -9,7 +9,7 @@ import { fmt, logSwapHash, usd, venueNames } from './swapClient';
 import { useNotify } from '../notifications/notify';
 import { afterFeeReserve, buildSwap, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useLiveQuote, useReviewedSwap, useTokenBalance } from './useSwapWallet';
 import { GetUsdcGuide } from './GetUsdcGuide';
-import { perTokenUsd, shareNoteText, sharesText, useShareRatio } from './useShareRatio';
+import { quoteTokenUsd, shareNoteText, sharesText, useShareRatio } from './useShareRatio';
 import { SlippageControl, useSlippage } from './slippage';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
@@ -221,9 +221,8 @@ export function SwapPanel({
       )}
 
       {(() => {
-        // Only with a quote for the side on screen (switching sides clears the old one in an effect, so one render can
-        // still hold it): the token's value comes from it (buy: what you get; sell: what you sell).
-        const tokenUsd = quote && quote.side === side ? (side === 'buy' ? perTokenUsd(quote.amountOut, stock.decimals, quote.amountOutUsd) : perTokenUsd(quote.amountIn, stock.decimals, quote.amountInUsd)) : null;
+        // While a review is open, its quote (what the card shows); otherwise the live one.
+        const tokenUsd = quoteTokenUsd(review ? review.quote : quote, side, stock.decimals);
         const note = shareNoteText(ratio, stock.symbol, stock.cashTicker, tokenUsd);
         return note && <p className="geo-note">{note}</p>;
       })()}
