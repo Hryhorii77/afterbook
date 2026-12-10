@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { perTokenUsd, quoteTokenUsd, ratioLineEnd, ratioText, shareNoteText, sharesText, shownRatio } from '../app/components/swap/useShareRatio';
+import { readFileSync } from 'node:fs';
+import { perTokenUsd, quoteTokenUsd, ratioLineEnd, ratioText, shareNoteText, sharesText, shownRatio } from '../lib/stocks/shareRatio';
 
 // The swap panel's shares-per-token display (2026-12-10): a real SNDKc buy of $442 got 0.6048 SNDKc next to a $91.36
 // price, which looked wrong until read as 4.84 shares at 8 shares per token.
@@ -37,6 +38,12 @@ describe('shares text', () => {
     expect(sharesText('1', 8, 8, 'SNDK')).toBe('<0.0001 SNDK shares');
     expect(sharesText('0', 8, 8, 'SNDK')).toBe('0 SNDK shares');
     expect(sharesText('', 8, 8, 'SNDK')).toBe('0 SNDK shares');
+  });
+
+  it('singular from the rounded text', () => {
+    expect(sharesText('99996', 5, 1, 'XYZ')).toBe('1 XYZ share'); // 0.99996 rounds to 1
+    expect(sharesText('100001', 5, 1, 'XYZ')).toBe('1 XYZ share');
+    expect(sharesText('110000', 5, 1, 'XYZ')).toBe('1.1 XYZ shares');
   });
 
   it('a ratio under 1 gives fewer shares than tokens', () => {
@@ -78,5 +85,16 @@ describe('the explanation line', () => {
     expect(shareNoteText(8, 'SNDKc', 'SNDK', null)).toBeNull();
     expect(perTokenUsd('0', 8, 100)).toBeNull();
     expect(perTokenUsd('60480369', 8, 0)).toBeNull();
+  });
+});
+
+// The stock page's ratio line is wired to the history (2026-12-10): a text check, since these components need the wallet.
+describe('stock page wiring', () => {
+  const src = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  it('ExecuteSection ends the ratio line with ratioLineEnd(hasCorporateActions)', () => {
+    expect(src('app/components/markets/ExecuteSection.tsx')).toMatch(/\{ratioLineEnd\(hasCorporateActions\)\}/);
+  });
+  it("HomeClient passes whether this stock's history has an action", () => {
+    expect(src('app/components/markets/HomeClient.tsx')).toMatch(/hasCorporateActions=\{!!corporateActions\?\.scanned && corporateActions\.actions\.some\(\(a\) => a\.symbol === symbol\)\}/);
   });
 });

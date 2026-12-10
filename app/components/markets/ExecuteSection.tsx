@@ -8,7 +8,7 @@ import { SwapPanel } from '../swap/SwapPanel';
 import { logOutboundClick, truncateAddr, useCopy } from './util';
 import type { DepthResponse, QuoteResponse } from './types';
 import { EligibilityText } from '../ui/EligibilityText';
-import { ratioLineEnd } from '../swap/useShareRatio';
+import { ratioLineEnd } from '@/lib/stocks/shareRatio';
 
 interface Props {
   /** The dividends and splits history lists at least one change for this stock (only then does the ratio line name them). */

@@ -9,7 +9,8 @@ import { fmt, logSwapHash, usd, venueNames } from './swapClient';
 import { useNotify } from '../notifications/notify';
 import { afterFeeReserve, buildSwap, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useLiveQuote, useReviewedSwap, useTokenBalance } from './useSwapWallet';
 import { GetUsdcGuide } from './GetUsdcGuide';
-import { quoteTokenUsd, shareNoteText, sharesText, useShareRatio } from './useShareRatio';
+import { useShareRatio } from './useShareRatio';
+import { quoteTokenUsd, shareNoteText, sharesText } from '@/lib/stocks/shareRatio';
 import { SlippageControl, useSlippage } from './slippage';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
@@ -137,6 +138,8 @@ export function SwapPanel({
     );
   }
 
+  // While a review is open, the value comes from its quote (what the card shows); otherwise from the live one.
+  const shareNote = shareNoteText(ratio, stock.symbol, stock.cashTicker, quoteTokenUsd(review ? review.quote : quote, side, stock.decimals));
   const feeNote = (q: SwapQuote) => (q.feeBps > 0 ? `${(q.feeBps / 100).toFixed(2)}% (${usd((q.amountInUsd * q.feeBps) / 10_000)})` : 'none');
   const busyLabel: Record<string, string> = {
     review: 'Preparing…',
@@ -220,12 +223,7 @@ export function SwapPanel({
         </p>
       )}
 
-      {(() => {
-        // While a review is open, its quote (what the card shows); otherwise the live one.
-        const tokenUsd = quoteTokenUsd(review ? review.quote : quote, side, stock.decimals);
-        const note = shareNoteText(ratio, stock.symbol, stock.cashTicker, tokenUsd);
-        return note && <p className="geo-note">{note}</p>;
-      })()}
+      {shareNote && <p className="geo-note">{shareNote}</p>}
 
       {review && (
         <div className="swap-review">
