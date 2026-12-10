@@ -55,6 +55,7 @@ describe('the current tab', () => {
   it('the header and the phone bar both mark the current tab with isActiveTab', () => {
     const header = readFileSync(new URL('../app/components/layout/SiteHeader.tsx', import.meta.url), 'utf8');
     expect(header.match(/aria-current=\{isActiveTab\(t\.href, pathname\) \? 'page' : undefined\}/g)).toHaveLength(2);
-    expect(header).toMatch(/href: NavTabHref/);
+    expect(header).toMatch(/const TABS = NAV_TAB_HREFS\.map\(/);
+    expect(header).toMatch(/Record<NavTabHref, /);
   });
 });
