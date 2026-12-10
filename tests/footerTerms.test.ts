@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MarketsFooter } from '../app/components/markets/MarketsFooter';
-import { isActiveTab, type NavTabHref } from '../app/components/layout/navTabs';
+import { isActiveTab, NAV_TAB_HREFS } from '../app/components/layout/navTabs';
 import { STOCKS } from '../lib/stocks/tokens';
 
 // 2026-12-10 (owner): each footer links the terms once (the "Terms" link in its row; the disclaimer sentence doesn't
@@ -15,7 +15,7 @@ const TERMS_LINK = /href=\{?\s*(?:["'`](?:https:\/\/(?:www\.)?afterbook\.app)?\/
 describe('terms in the footers', () => {
   it('the Markets and stock-page footer, rendered, links /terms exactly once', () => {
     const html = renderToStaticMarkup(createElement(MarketsFooter, { activeStock: STOCKS[0] }));
-    expect(html.match(/href="(?:https:\/\/(?:www\.)?afterbook\.app)?\/terms\/?"/g)).toHaveLength(1);
+    expect(html.match(TERMS_LINK)).toHaveLength(1);
     expect(html).toContain('Not for US persons or sanctioned places.');
   });
 
@@ -37,8 +37,7 @@ describe('terms in the footers', () => {
 });
 
 describe('the current tab', () => {
-  const tabs: NavTabHref[] = ['/', '/markets', '/borrow', '/portfolio', '/more'];
-  const active = (path: string) => tabs.filter((t) => isActiveTab(t, path));
+  const active = (path: string) => NAV_TAB_HREFS.filter((t) => isActiveTab(t, path));
 
   it('More, and only More, on /terms', () => {
     expect(active('/terms')).toEqual(['/more']);
@@ -51,5 +50,11 @@ describe('the current tab', () => {
     expect(active('/borrow')).toEqual(['/borrow']);
     expect(active('/agents')).toEqual(['/more']);
     expect(active('/portfolio')).toEqual(['/portfolio']);
+  });
+
+  it('the header and the phone bar both mark the current tab with isActiveTab', () => {
+    const header = readFileSync(new URL('../app/components/layout/SiteHeader.tsx', import.meta.url), 'utf8');
+    expect(header.match(/aria-current=\{isActiveTab\(t\.href, pathname\) \? 'page' : undefined\}/g)).toHaveLength(2);
+    expect(header).toMatch(/href: NavTabHref/);
   });
 });

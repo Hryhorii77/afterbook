@@ -2,7 +2,9 @@ import { getStock } from '@/lib/stocks/tokens';
 
 // Which header tab is the current page (2026-12-10: moved out of SiteHeader.tsx so it can be tested without the
 // wallet and React client code). The five tabs themselves (labels, icons) stay in SiteHeader.tsx.
-export type NavTabHref = '/' | '/markets' | '/borrow' | '/portfolio' | '/more';
+/** Every header tab, in order. SiteHeader's tabs are typed from this, so a new tab must be added here too. */
+export const NAV_TAB_HREFS = ['/', '/markets', '/borrow', '/portfolio', '/more'] as const;
+export type NavTabHref = (typeof NAV_TAB_HREFS)[number];
 
 /** Other pages that count as each tab, beyond its own path. */
 const ALSO: Partial<Record<NavTabHref, (path: string) => boolean>> = {
