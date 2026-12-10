@@ -9,6 +9,8 @@ import { fmt, logSwapHash, usd, venueNames } from './swapClient';
 import { useNotify } from '../notifications/notify';
 import { afterFeeReserve, buildSwap, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useLiveQuote, useReviewedSwap, useTokenBalance } from './useSwapWallet';
 import { GetUsdcGuide } from './GetUsdcGuide';
+import { useShareRatio } from './useShareRatio';
+import { quoteTokenUsd, shareNoteText, sharesText } from '@/lib/stocks/shareRatio';
 import { SlippageControl, useSlippage } from './slippage';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
@@ -66,6 +68,9 @@ export function SwapPanel({
   const inToken = side === 'buy' ? { address: USDC.address, decimals: USDC.decimals, symbol: 'USDC' } : { address: stock.tokenAddress, decimals: stock.decimals, symbol: stock.symbol };
   const outToken = side === 'buy' ? { decimals: stock.decimals, symbol: stock.symbol } : { decimals: USDC.decimals, symbol: 'USDC' };
   const { balance, refetchBalance } = useTokenBalance(inToken.address);
+  // Shares per token when it isn't ~1 (SNDKc: 8). Display only: prices are per share, the wallet counts tokens.
+  const ratio = useShareRatio(stock);
+  const inShares = (raw: string | bigint) => (ratio != null ? ` (${sharesText(raw, stock.decimals, ratio, stock.cashTicker)})` : '');
 
   // Amount in raw units of the token being sold, or null while the field is empty / not a number.
   const amountIn = parseAmount(amount, inToken.decimals);
@@ -133,6 +138,8 @@ export function SwapPanel({
     );
   }
 
+  // While a review is open, the value comes from its quote (what the card shows); otherwise from the live one.
+  const shareNote = shareNoteText(ratio, stock.symbol, stock.cashTicker, quoteTokenUsd(review ? review.quote : quote, side, stock.decimals));
   const feeNote = (q: SwapQuote) => (q.feeBps > 0 ? `${(q.feeBps / 100).toFixed(2)}% (${usd((q.amountInUsd * q.feeBps) / 10_000)})` : 'none');
   const busyLabel: Record<string, string> = {
     review: 'Preparing…',
@@ -169,7 +176,7 @@ export function SwapPanel({
       </div>
       )}
       <p className="geo-note" style={{ marginTop: 0 }}>
-        Your wallet: {balance !== undefined ? `${fmt(balance, inToken.decimals)} ${inToken.symbol}` : '…'} on Base
+        Your wallet: {balance !== undefined ? `${fmt(balance, inToken.decimals)} ${inToken.symbol}${side === 'sell' ? inShares(balance) : ''}` : '…'} on Base
       </p>
       <div className="basket-row">
         <input
@@ -210,20 +217,23 @@ export function SwapPanel({
 
       {quote && !review && (
         <p className="geo-note">
-          About {fmt(quote.amountOut, outToken.decimals)} {outToken.symbol} ({usd(quote.amountOutUsd)}) · Afterbook fee {feeNote(quote)} · network
-          fee ~{usd(quote.gasUsd)}
+          About {fmt(quote.amountOut, outToken.decimals)} {outToken.symbol}
+          {side === 'buy' ? inShares(quote.amountOut) : ''} ({usd(quote.amountOutUsd)}) · Afterbook fee {feeNote(quote)} · network fee ~
+          {usd(quote.gasUsd)}
         </p>
       )}
+
+      {shareNote && <p className="geo-note">{shareNote}</p>}
 
       {review && (
         <div className="swap-review">
           <dl>
             <dt>You pay</dt>
-            <dd>{fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol} ({usd(review.quote.amountInUsd)})</dd>
+            <dd>{fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol}{side === 'sell' ? inShares(review.quote.amountIn) : ''} ({usd(review.quote.amountInUsd)})</dd>
             <dt>You get (estimate)</dt>
-            <dd>{fmt(review.quote.amountOut, outToken.decimals, outToken.decimals)} {outToken.symbol}</dd>
+            <dd>{fmt(review.quote.amountOut, outToken.decimals, outToken.decimals)} {outToken.symbol}{side === 'buy' ? inShares(review.quote.amountOut) : ''}</dd>
             <dt>Minimum you get</dt>
-            <dd>{fmt(review.minAmountOut, outToken.decimals, outToken.decimals)} {outToken.symbol} · reverts below this ({slippageBps / 100}% limit)</dd>
+            <dd>{fmt(review.minAmountOut, outToken.decimals, outToken.decimals)} {outToken.symbol}{side === 'buy' ? inShares(review.minAmountOut) : ''} · reverts below this ({slippageBps / 100}% limit)</dd>
             <dt>Afterbook fee</dt>
             <dd>{feeNote(review.quote)}</dd>
             <dt>Route</dt>

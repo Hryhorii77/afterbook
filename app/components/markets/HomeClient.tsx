@@ -226,6 +226,7 @@ export default function HomeClient({ initialTape, initialGeo, initialSymbol, cor
         eligibleChecked={eligibleChecked}
         setEligibleChecked={setEligibleChecked}
         unlocked={unlocked}
+        hasCorporateActions={!!corporateActions?.scanned && corporateActions.actions.some((a) => a.symbol === symbol)}
         // The note shows while the amount on screen is still the link's (not tied to a quote arriving).
         linkUsdc={initialUsdc != null && symbol === initialSymbol && Number(usdcInput) === initialUsdc ? initialUsdc : null}
       />

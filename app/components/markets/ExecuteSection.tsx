@@ -8,8 +8,11 @@ import { SwapPanel } from '../swap/SwapPanel';
 import { logOutboundClick, truncateAddr, useCopy } from './util';
 import type { DepthResponse, QuoteResponse } from './types';
 import { EligibilityText } from '../ui/EligibilityText';
+import { ratioLineEnd } from '@/lib/stocks/shareRatio';
 
 interface Props {
+  /** The dividends and splits history lists at least one change for this stock (only then does the ratio line name them). */
+  hasCorporateActions?: boolean;
   symbol: string;
   activeStock: CbStock;
   activeRow: TapeRow | undefined;
@@ -23,7 +26,7 @@ interface Props {
   linkUsdc?: number | null;
 }
 
-export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, geo, eligibleChecked, setEligibleChecked, unlocked, linkUsdc = null }: Props) {
+export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, geo, eligibleChecked, setEligibleChecked, unlocked, linkUsdc = null, hasCorporateActions = false }: Props) {
   const lotCopy = useCopy();
   const amountCopy = useCopy();
 
@@ -174,8 +177,9 @@ export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, g
       </p>
       {activeRow?.multiplier != null && activeRow.multiplier !== 1 && (
         <p className="geo-note">
-          1 {activeStock.symbol} currently redeems for {activeRow.multiplier.toFixed(4)} shares — reflects a past
-          split or reinvested dividend (B20&apos;s <code>multiplier()</code>, read live on every quote).
+          1 {activeStock.symbol} stands for {activeRow.multiplier.toLocaleString('en-US', { maximumFractionDigits: 4 })} {activeStock.cashTicker} shares
+          (B20&apos;s <code>multiplier()</code>, read live on every quote)
+          {ratioLineEnd(hasCorporateActions)}
         </p>
       )}
       <p className="geo-note">
