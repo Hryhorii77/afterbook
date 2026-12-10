@@ -9,7 +9,7 @@ import { fmt, logSwapHash, usd, venueNames } from './swapClient';
 import { useNotify } from '../notifications/notify';
 import { afterFeeReserve, buildSwap, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useLiveQuote, useReviewedSwap, useTokenBalance } from './useSwapWallet';
 import { GetUsdcGuide } from './GetUsdcGuide';
-import { ratioText, sharesText, useShareRatio } from './useShareRatio';
+import { perTokenUsd, shareNoteText, sharesText, useShareRatio } from './useShareRatio';
 import { SlippageControl, useSlippage } from './slippage';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
@@ -220,12 +220,12 @@ export function SwapPanel({
         </p>
       )}
 
-      {ratio != null && (
-        <p className="geo-note">
-          1 {stock.symbol} stands for {ratioText(ratio)} {stock.cashTicker} shares, and prices here are per share, so you {side === 'buy' ? 'get' : 'sell'}{' '}
-          {ratio > 1 ? 'fewer' : 'more'} tokens than shares.
-        </p>
-      )}
+      {(() => {
+        // Only with a quote on screen: the token's value comes from it (buy: what you get; sell: what you sell).
+        const tokenUsd = quote ? (side === 'buy' ? perTokenUsd(quote.amountOut, stock.decimals, quote.amountOutUsd) : perTokenUsd(quote.amountIn, stock.decimals, quote.amountInUsd)) : null;
+        const note = shareNoteText(ratio, stock.symbol, stock.cashTicker, tokenUsd);
+        return note && <p className="geo-note">{note}</p>;
+      })()}
 
       {review && (
         <div className="swap-review">

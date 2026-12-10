@@ -32,10 +32,26 @@ export function shownRatio(multiplier: bigint): number | null {
   return Number.isFinite(ratio) && ratio > 0 && Math.abs(ratio - 1) >= SHOW_FROM ? ratio : null;
 }
 
-/** "4.84 SNDK shares" for a raw token amount. */
+/** "4.84 SNDK shares" for a raw token amount; "<0.0001" for dust that would round to 0. */
 export function sharesText(raw: string | bigint, decimals: number, ratio: number, cashTicker: string): string {
   const n = Number(formatUnits(BigInt(raw), decimals)) * ratio;
-  return `${n.toLocaleString('en-US', { maximumFractionDigits: n < 10 ? 4 : 2 })} ${cashTicker} shares`;
+  const num = n > 0 && n < 0.0001 ? '<0.0001' : n.toLocaleString('en-US', { maximumFractionDigits: n < 10 ? 4 : 2 });
+  return `${num} ${cashTicker} shares`;
+}
+
+/** The token's value from the quote on screen (its USD value ÷ its tokens), so it is live and never typed in; null
+ *  without a usable quote. Not ratio × a per-share price: the panel has no per-share field, and the quote is what the
+ *  person is about to trade at. */
+export function perTokenUsd(tokensRaw: string | bigint, decimals: number, usdValue: number): number | null {
+  const tokens = Number(formatUnits(BigInt(tokensRaw), decimals));
+  return tokens > 0 && Number.isFinite(usdValue) && usdValue > 0 ? usdValue / tokens : null;
+}
+
+/** The one-line explanation, or null when there is nothing to explain (ratio near 1 or unread) or no quote yet. */
+export function shareNoteText(ratio: number | null, symbol: string, cashTicker: string, tokenUsd: number | null): string | null {
+  if (ratio == null || tokenUsd == null) return null;
+  const price = tokenUsd.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: tokenUsd >= 100 ? 0 : 2 });
+  return `1 ${symbol} stands for ${ratioText(ratio)} ${cashTicker} shares (≈ ${price} a token at this quote). Prices here are per share.`;
 }
 
 /** "8" or "1.5": shares per token for the one-line explanation. */
