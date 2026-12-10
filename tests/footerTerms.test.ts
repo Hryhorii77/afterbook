@@ -1,21 +1,55 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MarketsFooter } from '../app/components/markets/MarketsFooter';
+import { isActiveTab, type NavTabHref } from '../app/components/layout/navTabs';
+import { STOCKS } from '../lib/stocks/tokens';
 
 // 2026-12-10 (owner): each footer links the terms once (the "Terms" link in its row; the disclaimer sentence doesn't
-// repeat it), and the More tab is active on /terms. Text checks on the source: the header and footers pull in the
-// wallet and React client code, which these offline tests don't render.
-const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-const footerOf = (code: string) => code.slice(code.indexOf('<footer'), code.indexOf('</footer>'));
+// repeat it), and the More tab is the current one on /terms.
 
-describe('terms in the footers and the header', () => {
-  it.each(['app/components/home/TradeHome.tsx', 'app/components/markets/MarketsFooter.tsx'])('%s links /terms exactly once', (path) => {
-    const footer = footerOf(src(path));
-    expect(footer.length).toBeGreaterThan(0);
-    expect(footer.match(/href="\/terms"/g)).toHaveLength(1);
+/** Any link to the terms page, however it is written: a quoted or braced path, a full afterbook.app URL, or TERMS_PATH. */
+const TERMS_LINK = /href=\{?\s*(?:["'`](?:https:\/\/(?:www\.)?afterbook\.app)?\/terms\/?["'`]|TERMS_PATH)/g;
+
+describe('terms in the footers', () => {
+  it('the Markets and stock-page footer, rendered, links /terms exactly once', () => {
+    const html = renderToStaticMarkup(createElement(MarketsFooter, { activeStock: STOCKS[0] }));
+    expect(html.match(/href="(?:https:\/\/(?:www\.)?afterbook\.app)?\/terms\/?"/g)).toHaveLength(1);
+    expect(html).toContain('Not for US persons or sanctioned places.');
+  });
+
+  // TradeHome is a client component with the wallet behind it, so its footer is checked in the source.
+  it("the Trade home's footer links /terms exactly once", () => {
+    const code = readFileSync(new URL('../app/components/home/TradeHome.tsx', import.meta.url), 'utf8');
+    const start = code.indexOf('<footer');
+    const end = code.indexOf('</footer>', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const footer = code.slice(start, end);
+    expect(footer.match(TERMS_LINK)).toHaveLength(1);
     expect(footer).toContain('Not for US persons or sanctioned places.');
   });
 
-  it('the More tab is active on /terms', () => {
-    expect(src('app/components/layout/SiteHeader.tsx')).toMatch(/href: '\/more',[\s\S]*?also: \(p\) =>[^\n]*p\.startsWith\('\/terms'\)/);
+  it('the link pattern catches every way of writing it', () => {
+    for (const s of ['href="/terms"', "href={'/terms'}", 'href={`/terms`}', 'href="https://afterbook.app/terms"', 'href={TERMS_PATH}']) expect(s.match(TERMS_LINK)).toHaveLength(1);
+  });
+});
+
+describe('the current tab', () => {
+  const tabs: NavTabHref[] = ['/', '/markets', '/borrow', '/portfolio', '/more'];
+  const active = (path: string) => tabs.filter((t) => isActiveTab(t, path));
+
+  it('More, and only More, on /terms', () => {
+    expect(active('/terms')).toEqual(['/more']);
+  });
+
+  it('the other tabs still pick their own pages', () => {
+    expect(active('/')).toEqual(['/']);
+    expect(active('/NVDAc')).toEqual(['/markets']);
+    expect(active('/today')).toEqual(['/markets']);
+    expect(active('/borrow')).toEqual(['/borrow']);
+    expect(active('/agents')).toEqual(['/more']);
+    expect(active('/portfolio')).toEqual(['/portfolio']);
   });
 });
