@@ -221,8 +221,9 @@ export function SwapPanel({
       )}
 
       {(() => {
-        // Only with a quote on screen: the token's value comes from it (buy: what you get; sell: what you sell).
-        const tokenUsd = quote ? (side === 'buy' ? perTokenUsd(quote.amountOut, stock.decimals, quote.amountOutUsd) : perTokenUsd(quote.amountIn, stock.decimals, quote.amountInUsd)) : null;
+        // Only with a quote for the side on screen (switching sides clears the old one in an effect, so one render can
+        // still hold it): the token's value comes from it (buy: what you get; sell: what you sell).
+        const tokenUsd = quote && quote.side === side ? (side === 'buy' ? perTokenUsd(quote.amountOut, stock.decimals, quote.amountOutUsd) : perTokenUsd(quote.amountIn, stock.decimals, quote.amountInUsd)) : null;
         const note = shareNoteText(ratio, stock.symbol, stock.cashTicker, tokenUsd);
         return note && <p className="geo-note">{note}</p>;
       })()}

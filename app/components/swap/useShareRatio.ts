@@ -50,7 +50,7 @@ export function perTokenUsd(tokensRaw: string | bigint, decimals: number, usdVal
 /** The one-line explanation, or null when there is nothing to explain (ratio near 1 or unread) or no quote yet. */
 export function shareNoteText(ratio: number | null, symbol: string, cashTicker: string, tokenUsd: number | null): string | null {
   if (ratio == null || tokenUsd == null) return null;
-  const price = tokenUsd.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: tokenUsd >= 100 ? 0 : 2 });
+  const price = tokenUsd.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: tokenUsd >= 100 ? 0 : 2 });
   return `1 ${symbol} stands for ${ratioText(ratio)} ${cashTicker} shares (≈ ${price} a token at this quote). Prices here are per share.`;
 }
 
