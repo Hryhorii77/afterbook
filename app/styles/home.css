@@ -111,6 +111,14 @@
   .trade-top-table th:last-child { width: 88px; }
   .trade-top-table td:first-child { overflow: hidden; }
 }
+/* 601-900px, one column: the table is narrowest at its low end, where the cell cut the "New listing" badge (it
+   doesn't shrink) to "New listin" at 601-625px (review, 2026-12-11). The 36px logo and gap used beside the card, and
+   number columns 8px narrower, give it room. */
+@media (min-width: 601px) and (max-width: 900px) {
+  .trade-top-table th.num { width: 96px; }
+  .trade-top-stock { gap: 8px; }
+  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 36px; height: 36px; }
+}
 .trade-top-action .btn { padding: 0 18px; }
 .trade-top-foot { font-size: 14px; color: var(--info); margin: 12px 0 4px; }
 .trade-top .page-link { display: inline-flex; align-items: center; min-height: 44px; }
