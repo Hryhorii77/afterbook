@@ -101,6 +101,20 @@
   color: var(--info);
 }
 .trade-top-action { text-align: right; width: 1%; }
+/* Table layout (wider than 600px): fixed column widths, so the stock column gets what is left and its name is cut
+   inside it. In the automatic layout a clipped name counted as no width, the column came out narrower than the name,
+   and it ran under the price (SPCX's "Space Exploration Technologies" at every desktop width, more names between 901
+   and 1100px; owner, 2026-12-11). */
+@media (min-width: 601px) {
+  .trade-top-table { table-layout: fixed; }
+  .trade-top-table th.num { width: 104px; }
+  .trade-top-table th:last-child { width: 88px; }
+  .trade-top-table td:first-child { overflow: hidden; }
+  .trade-top-stock { display: flex; min-width: 0; }
+  .trade-top-stock > span { flex: 1 1 auto; }
+  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { flex: none; }
+  .trade-top-name { max-width: none; }
+}
 .trade-top-action .btn { padding: 0 18px; }
 .trade-top-foot { font-size: 14px; color: var(--info); margin: 12px 0 4px; }
 .trade-top .page-link { display: inline-flex; align-items: center; min-height: 44px; }
@@ -118,6 +132,13 @@
 .trade-home-footer .footer-links { margin-bottom: 12px; }
 @media (min-width: 901px) and (max-width: 1099px) {
   .trade-top-table .col-ref { display: none; }
+  /* Beside the card the table is narrow: tighter number and Buy columns and a smaller logo keep the ticker whole. */
+  .trade-top-table th.num { width: 84px; }
+  .trade-top-table th:last-child { width: 76px; }
+  .trade-top-table .num { padding-left: 4px; }
+  .trade-top-action .btn { padding: 0 14px; }
+  .trade-top-stock { gap: 8px; }
+  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 36px; height: 36px; }
 }
 @media (max-width: 900px) {
   .trade-home-grid { grid-template-columns: minmax(0, 1fr); }
