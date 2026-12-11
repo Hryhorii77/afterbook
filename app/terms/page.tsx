@@ -278,8 +278,8 @@ export default function TermsPage() {
               {CONTACT_EMAIL}
             </a>
             . Other questions:{' '}
-            <a className="emph-link" href="https://x.com/hryhorii77" target="_blank" rel="noopener noreferrer">
-              @hryhorii77 on X&nbsp;<span className="ext-arrow">↗</span>
+            <a className="emph-link" href="https://x.com/afterbookapp" target="_blank" rel="noopener noreferrer">
+              @afterbookapp on X&nbsp;<span className="ext-arrow">↗</span>
             </a>{' '}
             or{' '}
             <a className="emph-link" href="https://github.com/Hryhorii77/afterbook/issues" target="_blank" rel="noopener noreferrer">
