@@ -1,4 +1,4 @@
-/** The terms of use page and its version (2026-12-09). Bump TERMS_UPDATED and add a TERMS_VERSIONS line
+/** The terms of use page and its version (first published 2026-12-09). Bump TERMS_UPDATED and add a TERMS_VERSIONS line
  *  whenever /terms changes. */
 export const TERMS_PATH = '/terms';
 /** Published on /terms for legal, privacy and abuse requests: Afterbook's own mailbox (owner, 2026-12-11; it replaced
