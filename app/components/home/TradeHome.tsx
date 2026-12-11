@@ -377,7 +377,7 @@ export default function TradeHome({
 
       <footer className="site-footer trade-home-footer">
         <div className="footer-links">
-          <a href="https://x.com/hryhorii77" target="_blank" rel="noopener noreferrer">X</a>
+          <a href="https://x.com/afterbookapp" target="_blank" rel="noopener noreferrer">X</a>
           <a href="https://github.com/Hryhorii77/afterbook" target="_blank" rel="noopener noreferrer">GitHub</a>
           <a href="https://github.com/Hryhorii77/afterbook#readme" target="_blank" rel="noopener noreferrer">README</a>
           <a href="/terms">Terms</a>
