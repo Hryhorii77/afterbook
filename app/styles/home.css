@@ -81,10 +81,11 @@
 .trade-top-table td { padding: 8px; border-bottom: 1px solid var(--panel-border); font-size: 15px; vertical-align: middle; }
 .trade-top-table .num { text-align: right; white-space: nowrap; }
 .trade-top-table tr[data-selected] td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.trade-top-stock { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; min-height: 44px; }
-.trade-top-stock > span { display: flex; flex-direction: column; min-width: 0; }
+.trade-top-stock { display: flex; min-width: 0; align-items: center; gap: 10px; color: var(--text); text-decoration: none; min-height: 44px; }
+.trade-top-stock > span { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { flex: none; }
 .trade-top-sym { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trade-top-name { font-size: 13px; color: var(--text-dim); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trade-top-name { font-size: 13px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A recent listing held out of automatic picks (AUTO_PICK_HOLD): ranked by pool like any stock, tagged so a
    day-two IPO doesn't look as settled as the rest (owner, 2026-11-20). Neutral --info, not a market colour. */
 .trade-top-new {
@@ -101,19 +102,14 @@
   color: var(--info);
 }
 .trade-top-action { text-align: right; width: 1%; }
-/* Table layout (wider than 600px): fixed column widths, so the stock column gets what is left and its name is cut
-   inside it. In the automatic layout a clipped name counted as no width, the column came out narrower than the name,
-   and it ran under the price (SPCX's "Space Exploration Technologies" at every desktop width, more names between 901
-   and 1100px; owner, 2026-12-11). */
+/* Table layout (wider than 600px). Every table is table-layout: fixed (base.css), so with no widths set the five
+   columns were equal, the stock column was a fifth of the table, and a long name ran out of it under the price (SPCX's
+   "Space Exploration Technologies" at every desktop width, more names between 901 and 1100px; owner, 2026-12-11).
+   The number and Buy columns get widths, the stock column takes the rest, and the name is cut inside it. */
 @media (min-width: 601px) {
-  .trade-top-table { table-layout: fixed; }
   .trade-top-table th.num { width: 104px; }
   .trade-top-table th:last-child { width: 88px; }
   .trade-top-table td:first-child { overflow: hidden; }
-  .trade-top-stock { display: flex; min-width: 0; }
-  .trade-top-stock > span { flex: 1 1 auto; }
-  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { flex: none; }
-  .trade-top-name { max-width: none; }
 }
 .trade-top-action .btn { padding: 0 18px; }
 .trade-top-foot { font-size: 14px; color: var(--info); margin: 12px 0 4px; }
@@ -174,10 +170,7 @@
   .trade-top-table .col-ref { display: none; }
   .trade-top-table tr[data-selected] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .trade-top-table tr[data-selected] td { background: none; }
-  .trade-top-stock { display: flex; min-width: 0; }
-  .trade-top-stock > span { flex: 1 1 auto; }
-  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { flex: none; width: 36px; height: 36px; }
-  .trade-top-name { max-width: none; }
+  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 36px; height: 36px; }
   .trade-top-action { width: auto; }
   .trade-top-action .btn { padding: 0 16px; }
 }
