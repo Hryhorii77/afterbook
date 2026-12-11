@@ -147,7 +147,7 @@ export default function TradeHome({
                   return (
                     <tr key={r.symbol} data-selected={r.symbol === symbol || undefined}>
                       <td>
-                        <Link href={`/${r.symbol}`} className="trade-top-stock">
+                        <Link href={`/${r.symbol}`} className="trade-top-stock" title={r.name}>
                           <SymbolTile cashTicker={r.cashTicker} />
                           <span>
                             <span className="trade-top-sym">{r.cashTicker}</span>

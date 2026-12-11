@@ -81,10 +81,11 @@
 .trade-top-table td { padding: 8px; border-bottom: 1px solid var(--panel-border); font-size: 15px; vertical-align: middle; }
 .trade-top-table .num { text-align: right; white-space: nowrap; }
 .trade-top-table tr[data-selected] td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.trade-top-stock { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; min-height: 44px; }
-.trade-top-stock > span { display: flex; flex-direction: column; min-width: 0; }
+.trade-top-stock { display: flex; min-width: 0; align-items: center; gap: 10px; color: var(--text); text-decoration: none; min-height: 44px; }
+.trade-top-stock > span { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { flex: none; }
 .trade-top-sym { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trade-top-name { font-size: 13px; color: var(--text-dim); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trade-top-name { font-size: 13px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A recent listing held out of automatic picks (AUTO_PICK_HOLD): ranked by pool like any stock, tagged so a
    day-two IPO doesn't look as settled as the rest (owner, 2026-11-20). Neutral --info, not a market colour. */
 .trade-top-new {
@@ -101,6 +102,23 @@
   color: var(--info);
 }
 .trade-top-action { text-align: right; width: 1%; }
+/* Table layout (wider than 600px). Every table is table-layout: fixed (base.css), so with no widths set the five
+   columns were equal, the stock column was a fifth of the table, and a long name ran out of it under the price (SPCX's
+   "Space Exploration Technologies" at every desktop width, more names between 901 and 1100px; owner, 2026-12-11).
+   The number and Buy columns get widths, the stock column takes the rest, and the name is cut inside it. */
+@media (min-width: 601px) {
+  .trade-top-table th.num { width: 104px; }
+  .trade-top-table th:last-child { width: 88px; }
+  .trade-top-table td:first-child { overflow: hidden; }
+}
+/* 601-900px, one column: the table is narrowest at its low end, where the cell cut the "New listing" badge (it
+   doesn't shrink) to "New listin" at 601-625px (review, 2026-12-11). The 36px logo and gap used beside the card, and
+   number columns 8px narrower, give it room. */
+@media (min-width: 601px) and (max-width: 900px) {
+  .trade-top-table th.num { width: 96px; }
+  .trade-top-stock { gap: 8px; }
+  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 36px; height: 36px; }
+}
 .trade-top-action .btn { padding: 0 18px; }
 .trade-top-foot { font-size: 14px; color: var(--info); margin: 12px 0 4px; }
 .trade-top .page-link { display: inline-flex; align-items: center; min-height: 44px; }
@@ -118,6 +136,13 @@
 .trade-home-footer .footer-links { margin-bottom: 12px; }
 @media (min-width: 901px) and (max-width: 1099px) {
   .trade-top-table .col-ref { display: none; }
+  /* Beside the card the table is narrow: tighter number and Buy columns and a smaller logo keep the ticker whole. */
+  .trade-top-table th.num { width: 84px; }
+  .trade-top-table th:last-child { width: 76px; }
+  .trade-top-table .num { padding-left: 4px; }
+  .trade-top-action .btn { padding: 0 14px; }
+  .trade-top-stock { gap: 8px; }
+  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 36px; height: 36px; }
 }
 @media (max-width: 900px) {
   .trade-home-grid { grid-template-columns: minmax(0, 1fr); }
@@ -153,10 +178,7 @@
   .trade-top-table .col-ref { display: none; }
   .trade-top-table tr[data-selected] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .trade-top-table tr[data-selected] td { background: none; }
-  .trade-top-stock { display: flex; min-width: 0; }
-  .trade-top-stock > span { flex: 1 1 auto; }
-  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { flex: none; width: 36px; height: 36px; }
-  .trade-top-name { max-width: none; }
+  .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 36px; height: 36px; }
   .trade-top-action { width: auto; }
   .trade-top-action .btn { padding: 0 16px; }
 }
