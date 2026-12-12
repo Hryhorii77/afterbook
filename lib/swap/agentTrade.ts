@@ -102,7 +102,8 @@ export interface AgentTradeOptions {
 /** Gas assumed for an approval plus a router swap before KyberSwap is asked, so a wallet short of ETH is refused for
  *  free; checked again against the real limits after the dry run. 1.5M since 2026-12-12, when swap limits became twice
  *  the dry run (an approval's ~114k plus a 450k-1M swap's 0.93M-2.09M); 900k before (a two-pool swap used 536k mined,
- *  2026-12-04). */
+ *  2026-12-04). Not higher on purpose: an approval plus a heavy swap (about 1.54M) can still be refused only after
+ *  KyberSwap, but a higher figure would refuse, for free but wrongly, wallets that can pay for a light route. */
 export const GAS_FOR_TRADE = BigInt(1_500_000);
 
 /** Room between the plan's cost model and KyberSwap's real route (a route can split across venues). */
