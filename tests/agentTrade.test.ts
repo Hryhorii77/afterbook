@@ -158,7 +158,7 @@ vi.mock('../lib/market/quote', () => ({
       functionName === 'allowance' ? fx.allowance : getAddress(address) === USDC_ADDR && fx.usdc > BigInt(0) ? fx.usdc : fx.balance,
     getBalance: async () => fx.eth,
     getCode: async () => fx.code,
-    getGasPrice: async () => BigInt(10_000_000), // 0.01 gwei: 900k gas = 0.000009 ETH
+    getGasPrice: async () => BigInt(10_000_000), // 0.01 gwei: 1.5M gas = 0.000015 ETH
     simulateCalls: async ({ calls }: { calls: { to: string; data: string }[] }) => {
       fx.simCalls = calls;
       if (fx.sim === 'unknown') throw new Error('method not supported');
@@ -376,7 +376,7 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
   });
 
   it('gas: a plain wallet without ETH for it is refused before KyberSwap; a contract wallet isn’t checked', async () => {
-    fx.eth = BigInt(5_000_000_000_000); // 0.000005 ETH, under the 0.000018 needed (900k x 0.01 gwei x 2)
+    fx.eth = BigInt(5_000_000_000_000); // 0.000005 ETH, under the 0.00003 needed (1.5M x 0.01 gwei x 2)
     const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/too little ETH on Base for gas/);
@@ -388,20 +388,20 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
   });
 
-  it('each transaction carries a gas limit from the dry run (twice it plus 30k, KyberSwap’s estimate a floor for the swap); the ETH check uses it; each build is logged without the wallet', async () => {
+  it('each transaction carries a gas limit from the dry run (the swap: twice it plus 30k, KyberSwap’s estimate a floor; the approval: 1.5x plus 30k); the ETH check uses it; each build is logged without the wallet', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     // A two-pool route like the NVDAc buy of 2026-12-04 (536k mined): a fixed 500k would fail.
     fx.gasUsed = [BigInt(55_895), BigInt(700_000)];
     let body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
-    expect(body.transactions.map((t: { gas?: string }) => t.gas)).toEqual(['141790', '1430000']);
+    expect(body.transactions.map((t: { gas?: string }) => t.gas)).toEqual(['113842', '1430000']);
     const logged = String(info.mock.calls.at(-1)![1]);
     expect(logged).toContain('"dryRun":"ok"');
     expect(logged).toContain('"gasUsed":["55895","700000"]');
     expect(logged.toLowerCase()).not.toContain(PAYER.toLowerCase().slice(2));
     expect(logged).not.toContain('100000000');
-    // Enough ETH for the 900k assumed before KyberSwap, not for these limits: refused after the dry run, nothing to sign.
-    // 0.01 gwei x 900k x 2 = 18e12 wei; the limits need 0.01 gwei x 1,571,790 x 2 = ~31.4e12.
-    fx.eth = BigInt(19_000_000_000_000);
+    // Enough ETH for the 1.5M assumed before KyberSwap, not for these limits: refused after the dry run, nothing to sign.
+    // 0.01 gwei x 1.5M x 2 = 30e12 wei; the limits need 0.01 gwei x 1,543,842 x 2 = ~30.9e12.
+    fx.eth = BigInt(30_500_000_000_000);
     const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
     expect(res.status).toBe(422);
     expect((await res.json()).error).toMatch(/too little ETH on Base for this route's gas/);
@@ -427,6 +427,14 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     fx.routeGas = '0xffffff';
     body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
     expect(body.transactions[0].gas).toBe('638580');
+    // With an approval: the estimate raises only the swap's limit; the approval keeps 1.5x its own gas plus 30k.
+    fx.allowance = BigInt(0);
+    fx.gasUsed = [BigInt(55_895), BigInt(733_449)];
+    fx.routeGas = '1029575';
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions.map((t: { step: string; gas?: string }) => [t.step, t.gas])).toEqual([['approve', '113842'], ['swap', '2089150']]);
+    fx.allowance = BigInt(10) ** BigInt(30);
+    fx.gasUsed = [BigInt(304_290)];
     fx.routeGas = undefined;
     fx.allowance = BigInt(0);
     fx.gasUsed = [BigInt(55_895), BigInt(700_000)];

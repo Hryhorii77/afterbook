@@ -19,7 +19,7 @@ import { simulateBuy, simulateSell } from '../market/swapSim';
 import { PLAN_LIMITS } from '../agent/limits';
 import { poolFillProblem } from './swapFloor';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
-import { dryRunVerdict, gasLimitFor, routeGasOf } from './dryRun';
+import { approvalGasLimitFor, dryRunVerdict, gasLimitFor, routeGasOf } from './dryRun';
 import { buildSwap } from './swapBuild';
 import { decodeSwapDesc, KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD, SwapError, tokensFor, type SwapRequest, type SwapTx } from './swap';
 
@@ -99,9 +99,11 @@ export interface AgentTradeOptions {
   validForS: number;
 }
 
-/** Gas assumed for an approval plus a router swap before KyberSwap is asked (a two-pool swap used 536k mined, 2026-12-04),
- *  so a wallet short of ETH is refused for free; checked again against the real limits after the dry run. */
-export const GAS_FOR_TRADE = BigInt(900_000);
+/** Gas assumed for an approval plus a router swap before KyberSwap is asked, so a wallet short of ETH is refused for
+ *  free; checked again against the real limits after the dry run. 1.5M since 2026-12-12, when swap limits became twice
+ *  the dry run (an approval's ~114k plus a 450k-1M swap's 0.93M-2.09M); 900k before (a two-pool swap used 536k mined,
+ *  2026-12-04). */
+export const GAS_FOR_TRADE = BigInt(1_500_000);
 
 /** Room between the plan's cost model and KyberSwap's real route (a route can split across venues). */
 export const COST_BUFFER_BP = 10;
@@ -245,8 +247,10 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     throw new SwapError('the trade would revert on Base as built (the pool moved, or the wallet can’t send it); nothing to sign, try again', 422);
   }
   if (verdict === 'ok' && dry.gasUsed.length === transactions.length && dry.gasUsed.every((g) => typeof g === 'bigint' && g > BigInt(0))) {
-    // The swap's limit also has KyberSwap's own estimate for the route as a floor (2026-12-12); the approval's has none.
-    const limits = dry.gasUsed.map((g, i) => gasLimitFor(g, transactions[i].step === 'swap' ? routeGasOf(swap.quote.routeGas) : undefined));
+    // The swap: twice the higher of its dry run and KyberSwap's own estimate for the route, plus 30k (2026-12-12). No
+    // cap: a limit is never cut short (that is the revert this avoids), and leaving it out would hand the agent back to
+    // its own estimate; only gas used is paid, and the ETH check below uses these limits. The approval: 1.5x + 30k.
+    const limits = dry.gasUsed.map((g, i) => (transactions[i].step === 'swap' ? gasLimitFor(g, routeGasOf(swap.quote.routeGas)) : approvalGasLimitFor(g)));
     transactions.forEach((t, i) => (t.gas = limits[i].toString()));
     // The real need, now that it is known (the check above assumed GAS_FOR_TRADE): a plain wallet must hold the gas for
     // these limits, twice for Base's L1 fee, as above.

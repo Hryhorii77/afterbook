@@ -3,7 +3,8 @@
 // 2026-12-12; 1.5x before), capped at 3M on the site, and left to the wallet when there is no measurement or too little
 // ETH for the higher limit.
 import { describe, expect, it } from 'vitest';
-import { gasLimitFor, MAX_SWAP_GAS, routeGasOf, swapGasLimit } from '../lib/swap/dryRun';
+import { readFileSync } from 'node:fs';
+import { approvalGasLimitFor, gasLimitFor, MAX_SWAP_GAS, routeGasOf, swapGasLimit } from '../lib/swap/dryRun';
 import { gasLimitFor as agentGasLimitFor } from '../lib/swap/agentTrade';
 
 const gwei = (n: number) => BigInt(Math.round(n * 1e9));
@@ -77,5 +78,21 @@ describe('swapGasLimit', () => {
     expect(swapGasLimit(g(1_000_000), need, fee)).toBe(g(2_030_000));
     expect(swapGasLimit(g(1_000_000), need - g(1), fee)).toBeUndefined();
     expect(swapGasLimit(g(1_000_000), g(0), fee)).toBeUndefined();
+  });
+});
+
+describe('approvalGasLimitFor', () => {
+  it('an exact approval keeps 1.5x plus 30k (its gas is steady)', () => {
+    expect(approvalGasLimitFor(g(55_907))).toBe(g(113_860));
+  });
+});
+
+// The site's sendSwap is a hook (it needs a wallet), so its wiring is checked in the source: the swap it sends is
+// measured with KyberSwap's estimate for that same route.
+describe('site swap wiring', () => {
+  const src = readFileSync(new URL('../app/components/swap/useSwapWallet.ts', import.meta.url), 'utf8');
+  it('sendSwap passes the route estimate of the tx it sends into swapGas, and swapGas into swapGasLimit', () => {
+    expect(src).toMatch(/await swapGas\(tx\.to, data, approvalBlock, routeGasOf\(tx\.quote\.routeGas\)\)/);
+    expect(src).toMatch(/swapGasLimit\(r\?\.status === 'success' \? r\.gasUsed : undefined, eth, fees\.maxFeePerGas, routeGas\)/);
   });
 });

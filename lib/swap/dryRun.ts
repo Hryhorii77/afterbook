@@ -31,6 +31,10 @@ export async function reachesBlock(head: () => Promise<bigint>, target: bigint, 
 export const gasLimitFor = (gasUsed: bigint, routeGas?: bigint): bigint =>
   (routeGas != null && routeGas > gasUsed ? routeGas : gasUsed) * BigInt(2) + BigInt(30_000);
 
+/** An exact approval's gas limit: its gas use is steady (about 56k on USDC), so the old 1.5x + 30k is plenty, and a
+ *  smaller limit keeps the ETH a wallet must hold for the trade down. */
+export const approvalGasLimitFor = (gasUsed: bigint): bigint => (gasUsed * BigInt(15)) / BigInt(10) + BigInt(30_000);
+
 /** KyberSwap's gas estimate for a route (a decimal string on the quote), or undefined when missing or not a sane number
  *  (only ever raises a limit, so anything odd is ignored, never trusted). */
 export function routeGasOf(gas: string | undefined): bigint | undefined {
