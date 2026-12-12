@@ -3,7 +3,7 @@
 // and the Builder Code inside every transaction's data.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, parseAbi, type Hex } from 'viem';
+import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, parseAbi, type Hex, keccak256, size } from 'viem';
 import { STOCKS } from '../lib/stocks/tokens';
 
 const PAYER = getAddress('0x00000000000000000000000000000000000000a1');
@@ -216,7 +216,15 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     for (const t of body.transactions) {
       expect(t.data.toLowerCase().endsWith(BUILDER_CODE_SUFFIX.slice(2).toLowerCase())).toBe(true);
       expect([t.value, t.chainId]).toEqual(['0', 8453]);
+      // dataLength: the data string's length, 0x included, even, so an agent can check its copy is whole (2026-12-12).
+      expect(t.dataLength).toBe(t.data.length);
+      expect(t.dataLength % 2).toBe(0);
+      expect(t.byteLength).toBe(size(t.data));
+      expect(t.dataHash).toBe(keccak256(t.data));
+      expect(t.data).toMatch(/^0x[0-9a-fA-F]*$/);
     }
+    // The dry run ran on exactly the data returned.
+    expect(fx.simCalls.map((c) => c.data)).toEqual(body.transactions.map((t: { data: string }) => t.data));
     const approve = body.transactions[0];
     const decoded = decodeFunctionData({ abi: erc20Abi, data: approve.data.slice(0, approve.data.length - (BUILDER_CODE_SUFFIX.length - 2)) as Hex });
     expect(decoded.functionName).toBe('approve');
