@@ -34,6 +34,8 @@ const fx = vi.hoisted(() => ({
   fill: null as string | null,
   poolFails: false,
   kyberFails: false,
+  // KyberSwap's own gas estimate for the route, on the quote (a floor for the swap's limit, 2026-12-12).
+  routeGas: undefined as string | undefined,
   poolCostBp: 5,
   counts: new Map<string, number>(),
   sets: new Map<string, Set<string>>(),
@@ -132,6 +134,7 @@ vi.mock('../lib/swap/swapBuild', async () => {
           : (req.amountIn * BigInt(100) * BigInt(10_000 - fx.costBp)) / BigInt(10_000) / BigInt(100)
         ).toString(),
         amountInUsd: 100, amountOutUsd: 100, gasUsd: 0, feeBps: 0, venues: [],
+        ...(fx.routeGas ? { routeGas: fx.routeGas } : {}),
       },
       to: '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5',
       data: swapData(req.side, req.amountIn, account),
@@ -184,7 +187,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, gasUsed: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, gasUsed: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, routeGas: undefined, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
 });
 
 describe('payerOf', () => {
@@ -385,19 +388,19 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect((await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).status).toBe(200);
   });
 
-  it('each transaction carries a gas limit from the dry run (plus 50% and 30k); the ETH check uses it; each build is logged without the wallet', async () => {
+  it('each transaction carries a gas limit from the dry run (twice it plus 30k, KyberSwap’s estimate a floor for the swap); the ETH check uses it; each build is logged without the wallet', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     // A two-pool route like the NVDAc buy of 2026-12-04 (536k mined): a fixed 500k would fail.
     fx.gasUsed = [BigInt(55_895), BigInt(700_000)];
     let body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
-    expect(body.transactions.map((t: { gas?: string }) => t.gas)).toEqual(['113842', '1080000']);
+    expect(body.transactions.map((t: { gas?: string }) => t.gas)).toEqual(['141790', '1430000']);
     const logged = String(info.mock.calls.at(-1)![1]);
     expect(logged).toContain('"dryRun":"ok"');
     expect(logged).toContain('"gasUsed":["55895","700000"]');
     expect(logged.toLowerCase()).not.toContain(PAYER.toLowerCase().slice(2));
     expect(logged).not.toContain('100000000');
     // Enough ETH for the 900k assumed before KyberSwap, not for these limits: refused after the dry run, nothing to sign.
-    // 0.01 gwei x 900k x 2 = 18e12 wei; the limits need 0.01 gwei x 1,193,842 x 2 = ~23.9e12.
+    // 0.01 gwei x 900k x 2 = 18e12 wei; the limits need 0.01 gwei x 1,571,790 x 2 = ~31.4e12.
     fx.eth = BigInt(19_000_000_000_000);
     const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
     expect(res.status).toBe(422);
@@ -405,14 +408,26 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     // A contract wallet isn't checked (a paymaster may pay), and still gets the limits.
     fx.code = '0x01';
     body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
-    expect(body.transactions[1].gas).toBe('1080000');
+    expect(body.transactions[1].gas).toBe('1430000');
     // Already approved: one transaction, the swap, with its own limit (its gasUsed is the dry run's only call).
     fx.code = undefined;
     fx.eth = BigInt(10) ** BigInt(18);
     fx.allowance = BigInt(10) ** BigInt(30);
     fx.gasUsed = [BigInt(304_290)];
     body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
-    expect(body.transactions.map((t: { step: string; gas?: string }) => [t.step, t.gas])).toEqual([['swap', '486435']]);
+    expect(body.transactions.map((t: { step: string; gas?: string }) => [t.step, t.gas])).toEqual([['swap', '638580']]);
+    // KyberSwap's estimate above the dry run (the NVDAc buy of 2026-12-12 measured 733k and needed about 1.25M): the
+    // swap's limit is twice the estimate plus 30k; below it, the dry run decides; garbage is ignored.
+    fx.routeGas = '1029575';
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions[0].gas).toBe('2089150');
+    fx.routeGas = '100000';
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions[0].gas).toBe('638580');
+    fx.routeGas = '0xffffff';
+    body = await (await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true')).json();
+    expect(body.transactions[0].gas).toBe('638580');
+    fx.routeGas = undefined;
     fx.allowance = BigInt(0);
     fx.gasUsed = [BigInt(55_895), BigInt(700_000)];
     // No limits when the node couldn't dry-run it.
