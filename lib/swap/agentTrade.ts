@@ -60,6 +60,10 @@ export interface AgentTx {
   step: 'approve' | 'swap';
   to: `0x${string}`;
   data: Hex;
+  /** The length of `data` as returned, "0x" included (always even), so an agent can check the data reached its
+   *  transaction tool whole before signing (2026-12-12: an agent's copy of a swap's data came out one character short,
+   *  odd-length, and couldn't be sent; Afterbook's own dry run of the same data had passed). */
+  dataLength: number;
   value: '0';
   chainId: typeof BASE_CHAIN_ID;
   /** A gas limit to send it with (decimal): the server's dry run's figure plus room (gasLimitFor). Left out when the node
@@ -73,6 +77,10 @@ export interface AgentTx {
 export { gasLimitFor };
 
 const withCode = (data: Hex): Hex => concat([data, BUILDER_CODE_SUFFIX]);
+const agentTx = (step: AgentTx['step'], to: `0x${string}`, data: Hex): AgentTx => {
+  const coded = withCode(data);
+  return { step, to, data: coded, dataLength: coded.length, value: '0', chainId: BASE_CHAIN_ID };
+};
 
 /** What an agent should check before it signs, decoded from the very data returned (the site's browser re-checks every
  *  build; an agent has only this and AGENTS.md's recipe, review of #267). */
@@ -231,9 +239,9 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
   if (allowance < req.amountIn) {
     // Exact, and only for the router, like the site: never unlimited.
     const approve = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [KYBER_ROUTER, req.amountIn] });
-    transactions.push({ step: 'approve', to: token, data: withCode(approve), value: '0', chainId: BASE_CHAIN_ID });
+    transactions.push(agentTx('approve', token, approve));
   }
-  transactions.push({ step: 'swap', to: KYBER_ROUTER, data: withCode(swap.data), value: '0', chainId: BASE_CHAIN_ID });
+  transactions.push(agentTx('swap', KYBER_ROUTER, swap.data));
 
   const dry = await client
     .simulateCalls({ account, calls: transactions.map((t) => ({ to: t.to, data: t.data })) })
