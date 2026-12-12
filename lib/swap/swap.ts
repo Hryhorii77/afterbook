@@ -113,6 +113,9 @@ export interface SwapQuote {
   feeBps: number;
   /** Venues the route splits across, e.g. ["aerodrome-cl-3", "metric-propamm"]. */
   venues: string[];
+  /** KyberSwap's own gas estimate for the route (decimal), a floor for the swap's gas limit (gasLimitFor); display and
+   *  gas only, never part of what is checked or signed. */
+  routeGas?: string;
 }
 
 export interface SwapTx {

@@ -19,7 +19,7 @@ import { simulateBuy, simulateSell } from '../market/swapSim';
 import { PLAN_LIMITS } from '../agent/limits';
 import { poolFillProblem } from './swapFloor';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
-import { dryRunVerdict, gasLimitFor } from './dryRun';
+import { dryRunVerdict, gasLimitFor, routeGasOf } from './dryRun';
 import { buildSwap } from './swapBuild';
 import { decodeSwapDesc, KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD, SwapError, tokensFor, type SwapRequest, type SwapTx } from './swap';
 
@@ -67,7 +67,7 @@ export interface AgentTx {
   gas?: string;
 }
 
-// gasLimitFor (the dry run's gasUsed plus 50% and 30k) lives in dryRun.ts, shared with the site's swaps. The dry run
+// gasLimitFor (twice the dry run's gasUsed or KyberSwap's estimate, whichever is higher, plus 30k) lives in dryRun.ts, shared with the site's swaps. The dry run
 // batches the approval and the swap, which reads a little cheaper than two transactions (an SPCXc swap: 304k dry, 340k
 // mined, 2026-12-04).
 export { gasLimitFor };
@@ -245,7 +245,8 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     throw new SwapError('the trade would revert on Base as built (the pool moved, or the wallet can’t send it); nothing to sign, try again', 422);
   }
   if (verdict === 'ok' && dry.gasUsed.length === transactions.length && dry.gasUsed.every((g) => typeof g === 'bigint' && g > BigInt(0))) {
-    const limits = dry.gasUsed.map(gasLimitFor);
+    // The swap's limit also has KyberSwap's own estimate for the route as a floor (2026-12-12); the approval's has none.
+    const limits = dry.gasUsed.map((g, i) => gasLimitFor(g, transactions[i].step === 'swap' ? routeGasOf(swap.quote.routeGas) : undefined));
     transactions.forEach((t, i) => (t.gas = limits[i].toString()));
     // The real need, now that it is known (the check above assumed GAS_FOR_TRADE): a plain wallet must hold the gas for
     // these limits, twice for Base's L1 fee, as above.

@@ -164,6 +164,7 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
       gasUsd: Number(summary.gasUsd),
       feeBps: fee?.bps ?? 0,
       venues: [...new Set(summary.route.flat().map((h) => h.exchange))],
+      ...(typeof summary.gas === 'string' ? { routeGas: summary.gas } : {}),
     },
   };
 }

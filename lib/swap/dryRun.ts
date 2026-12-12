@@ -21,10 +21,23 @@ export async function reachesBlock(head: () => Promise<bigint>, target: bigint, 
   return now >= target;
 }
 
-/** A gas limit from a dry run's gasUsed: plus 50% and 30k. A KyberSwap route's gas moves by a quarter within seconds
- *  (the same GOOGLc swap 280k to 354k, a METAc one 912k to 1.015M, 2026-12-07), its gasUsed may be after refunds,
- *  and a router that runs short reports only "Call failed". A limit above what is used costs nothing. */
-export const gasLimitFor = (gasUsed: bigint): bigint => (gasUsed * BigInt(15)) / BigInt(10) + BigInt(30_000);
+/** A gas limit from a dry run's gasUsed: twice the higher of it and KyberSwap's own estimate for the route, plus 30k.
+ *  A route's gas moves within seconds (the same GOOGLc swap 280k to 354k, a METAc one 912k to 1.015M, 2026-12-07; an
+ *  NVDAc agent buy through lunarbase and aero-cl 733k at build to 1.03M two seconds later, 2026-12-12, sent with
+ *  1.5x + 30k = 1.13M and reverted, as it needed about 1.25M: a swap needs about 1.2x what it uses as its limit, since
+ *  each inner call only passes on part of what is left). Its gasUsed may be after refunds, and a router that runs short
+ *  reports only "Call failed". KyberSwap's estimate is a floor, so one cheap moment can't set the limit alone. A limit
+ *  above what is used costs nothing: only gas used is paid. */
+export const gasLimitFor = (gasUsed: bigint, routeGas?: bigint): bigint =>
+  (routeGas != null && routeGas > gasUsed ? routeGas : gasUsed) * BigInt(2) + BigInt(30_000);
+
+/** KyberSwap's gas estimate for a route (a decimal string on the quote), or undefined when missing or not a sane number
+ *  (only ever raises a limit, so anything odd is ignored, never trusted). */
+export function routeGasOf(gas: string | undefined): bigint | undefined {
+  if (typeof gas !== 'string' || !/^[0-9]{1,8}$/.test(gas)) return undefined;
+  const g = BigInt(gas);
+  return g > BigInt(0) && g <= MAX_SWAP_GAS ? g : undefined;
+}
 
 /** The most the site ever asks a wallet to allow for one swap. A dry run that would need more is left to the wallet:
  *  clamping it would send a limit the swap is sure to run out of. */
@@ -35,9 +48,9 @@ export const MAX_SWAP_GAS = BigInt(3_000_000);
  *  as before: no measurement, a limit over MAX_SWAP_GAS, or a wallet whose ETH can't cover the limit at three times
  *  the current max fee (a wallet checks balance against limit times its own max fee, plus Base's L1 fee, so a higher
  *  limit should not turn a working swap into "insufficient funds"). Pure, for the tests. */
-export function swapGasLimit(gasUsed: bigint | undefined, ethWei: bigint | undefined, maxFeePerGas: bigint | undefined): bigint | undefined {
+export function swapGasLimit(gasUsed: bigint | undefined, ethWei: bigint | undefined, maxFeePerGas: bigint | undefined, routeGas?: bigint): bigint | undefined {
   if (gasUsed == null || gasUsed <= BigInt(0) || ethWei == null || maxFeePerGas == null || maxFeePerGas <= BigInt(0)) return undefined;
-  const limit = gasLimitFor(gasUsed);
+  const limit = gasLimitFor(gasUsed, routeGas);
   if (limit > MAX_SWAP_GAS) return undefined;
   return ethWei >= limit * maxFeePerGas * BigInt(3) ? limit : undefined;
 }
