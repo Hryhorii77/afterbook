@@ -32,7 +32,7 @@ import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { KYBER_ROUTER, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
 import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAtomically, type BatchCall } from '@/lib/swap/basketBatch';
 import { userOpOutcome } from '@/lib/wallet/userOps';
-import { dryRunVerdict, reachesBlock, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
+import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
@@ -193,7 +193,7 @@ export function useSwapWallet() {
    *  batches atomically, a contract, or Coinbase's EIP-7702 smart wallet: they set their own limits; any other
    *  EIP-7702 account is a plain sender), a dry run that failed or couldn't run, a limit over 3M, too little ETH for
    *  it, or no answer within 3 seconds (7 right after an approval). Never blocks a swap. */
-  const swapGas = async (to: `0x${string}`, data: Hex, atLeastBlock?: bigint): Promise<bigint | undefined> => {
+  const swapGas = async (to: `0x${string}`, data: Hex, atLeastBlock?: bigint, routeGas?: bigint): Promise<bigint | undefined> => {
     if (!address || canBatch) return undefined;
     const measure = async (): Promise<bigint | undefined> => {
       const c = client();
@@ -208,7 +208,7 @@ export function useSwapWallet() {
       const lower = (code ?? '0x').toLowerCase();
       if (lower !== '0x' && (!lower.startsWith('0xef0100') || lower === COINBASE_7702_DESIGNATOR)) return undefined;
       const r = sim.results[0];
-      return swapGasLimit(r?.status === 'success' ? r.gasUsed : undefined, eth, fees.maxFeePerGas);
+      return swapGasLimit(r?.status === 'success' ? r.gasUsed : undefined, eth, fees.maxFeePerGas, routeGas);
     };
     try {
       // 3 seconds to measure, plus up to 4 more right after an approval (as long as the main dry run waits for its block).
@@ -225,7 +225,7 @@ export function useSwapWallet() {
   const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint): Promise<Hex> => {
     if (getAddress(tx.to) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
     const data = concat([tx.data, BUILDER_CODE_SUFFIX]);
-    const gas = await swapGas(tx.to, data, approvalBlock);
+    const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas));
     const hash = await sendTransactionAsync({ to: tx.to, data, value: BigInt(0), chainId: base.id, ...(gas ? { gas } : {}) });
     onSigned?.(hash);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
