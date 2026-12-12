@@ -3,7 +3,7 @@
 // and the Builder Code inside every transaction's data.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, parseAbi, type Hex } from 'viem';
+import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, parseAbi, type Hex, keccak256, size } from 'viem';
 import { STOCKS } from '../lib/stocks/tokens';
 
 const PAYER = getAddress('0x00000000000000000000000000000000000000a1');
@@ -219,6 +219,8 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
       // dataLength: the data string's length, 0x included, even, so an agent can check its copy is whole (2026-12-12).
       expect(t.dataLength).toBe(t.data.length);
       expect(t.dataLength % 2).toBe(0);
+      expect(t.byteLength).toBe(size(t.data));
+      expect(t.dataHash).toBe(keccak256(t.data));
       expect(t.data).toMatch(/^0x[0-9a-fA-F]*$/);
     }
     // The dry run ran on exactly the data returned.

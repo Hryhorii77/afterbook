@@ -10,7 +10,7 @@
 //  - the Builder Code is inside each transaction's data (the agent sends the raw call; nothing appends it later),
 //    so /api/swap/log can verify and count the trade from its hash, like the site's.
 import 'server-only';
-import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, isAddress, type Hex } from 'viem';
+import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, isAddress, keccak256, type Hex } from 'viem';
 import { decodePaymentSignatureHeader } from '@x402/core/http';
 import { getClient, midPriceUsd, MULTIPLIER_ONE, poolDepth, readPoolState, type PoolState } from '../market/quote';
 import { USDC, type CbStock } from '../stocks/tokens';
@@ -60,10 +60,15 @@ export interface AgentTx {
   step: 'approve' | 'swap';
   to: `0x${string}`;
   data: Hex;
-  /** The length of `data` as returned, "0x" included (always even), so an agent can check the data reached its
-   *  transaction tool whole before signing (2026-12-12: an agent's copy of a swap's data came out one character short,
-   *  odd-length, and couldn't be sent; Afterbook's own dry run of the same data had passed). */
+  /** Integrity of `data` on its way to the agent's transaction tool (2026-12-12: an agent's copy of a swap's data came
+   *  out one character short, odd-length, and couldn't be sent; Afterbook's own dry run of the same data had passed).
+   *  All three come from the same coded string that is dry-run and returned. dataLength: the hex string's length in
+   *  characters, "0x" included (always even); not bytes. */
   dataLength: number;
+  /** The calldata's size in bytes, (dataLength - 2) / 2: what EVM tools call calldata length (msg.data.length). */
+  byteLength: number;
+  /** keccak256 of the calldata bytes: catches any changed character, not only a cut. */
+  dataHash: Hex;
   value: '0';
   chainId: typeof BASE_CHAIN_ID;
   /** A gas limit to send it with (decimal): the server's dry run's figure plus room (gasLimitFor). Left out when the node
@@ -79,7 +84,7 @@ export { gasLimitFor };
 const withCode = (data: Hex): Hex => concat([data, BUILDER_CODE_SUFFIX]);
 const agentTx = (step: AgentTx['step'], to: `0x${string}`, data: Hex): AgentTx => {
   const coded = withCode(data);
-  return { step, to, data: coded, dataLength: coded.length, value: '0', chainId: BASE_CHAIN_ID };
+  return { step, to, data: coded, dataLength: coded.length, byteLength: (coded.length - 2) / 2, dataHash: keccak256(coded), value: '0', chainId: BASE_CHAIN_ID };
 };
 
 /** What an agent should check before it signs, decoded from the very data returned (the site's browser re-checks every
