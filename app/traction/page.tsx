@@ -120,11 +120,11 @@ export default async function TractionPage() {
                 </tbody>
               </table>
             </div>
-            {/* Buys paid with ETH (2026-12-13), shown once there are any; `?.` since a summary cached before them has none. */}
-            {(t.all.ethBuys?.swaps ?? 0) > 0 && (
+            {/* Buys paid with ETH (2026-12-13), shown once there are any. */}
+            {t.all.ethBuys.swaps > 0 && (
               <p className="geo-note">
-                Buys paid with ETH: <strong>{num(t.month.ethBuys?.swaps ?? 0)}</strong> in 30 days, <strong>{num(t.all.ethBuys!.swaps)}</strong> in all (
-                {usd(t.all.ethBuys!.volumeUsd, 0)}, {num(t.all.ethBuys!.traders)} {t.all.ethBuys!.traders === 1 ? 'wallet' : 'wallets'}).
+                Buys paid with ETH: <strong>{num(t.month.ethBuys.swaps)}</strong> in 30 days, <strong>{num(t.all.ethBuys.swaps)}</strong> in all (
+                {usd(t.all.ethBuys.volumeUsd, 0)}, {num(t.all.ethBuys.traders)} {t.all.ethBuys.traders === 1 ? 'wallet' : 'wallets'}).
               </p>
             )}
           </section>

@@ -139,10 +139,21 @@ export interface SwapTx {
   /** Spender the user must approve, for exactly amountIn of the input token. */
   spender: typeof KYBER_ROUTER;
   tokenIn: `0x${string}`;
-  /** The ETH the transaction sends, in wei: exactly `quote.amountIn` for a buy paid with ETH, "0" (or absent, on builds
-   *  made before ETH buys) for everything else. The browser checks it again (swapFloor.ts) and never sends any other. */
+  /** The ETH the transaction sends, in wei: exactly `quote.amountIn` for a buy paid with ETH, "0" for everything else.
+   *  The server always sets it; optional only for a server one deploy behind the browser, where absent means 0. The
+   *  browser checks it again (swapFloor.ts) and never sends any other. */
   value?: string;
 }
+
+/** Whether router calldata `data`, sent with `value` wei, is a swap paying exactly that much native ETH. The one rule
+ *  for a value-carrying router call, shared by the batch checks, the browser's floor and the swap log. */
+export function paysEthExactly(data: Hex, value: bigint): boolean {
+  const d = decodeSwapDesc(data);
+  return !!d && d.srcToken === NATIVE_ETH && d.amountIn === value;
+}
+
+/** Whether a built swap pays with native ETH (by its input token). */
+export const isEthBuy = (tx: Pick<SwapTx, 'tokenIn'>): boolean => getAddress(tx.tokenIn) === NATIVE_ETH;
 
 /** The ETH a checked swap must send: its own decoded amount when it pays with native ETH (and `tx.value` says exactly
  *  that), else 0 (and `tx.value` must be 0 or absent). Throws otherwise, so a wallet never sends ETH a swap didn't ask

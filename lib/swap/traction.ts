@@ -41,4 +41,4 @@ export async function computeTraction(now = Date.now()): Promise<Traction | null
 }
 
 // v3 (2026-11-25): `paid` added; a new key so a cached v2 result (without it) is never read.
-export const getTraction = unstable_cache(() => computeTraction(), ['traction-v3'], { revalidate: 3600 });
+export const getTraction = unstable_cache(() => computeTraction(), ['traction-v4'], { revalidate: 3600 });

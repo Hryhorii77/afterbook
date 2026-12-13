@@ -16,9 +16,8 @@ import { PLAN_FILLS_TTL_S, SWAP_RECORD_TTL_S } from '../legal/retention';
 import { testWalletIds, walletId } from './testWallets';
 import { getClient } from '../market/quote';
 import { redis } from '../server/redis';
-import { decodeSwapCall, decodeSwapDesc, KYBER_ROUTER, MAX_MEME_SWAP_USD, MAX_SWAP_USD, type SwapTx } from './swap';
+import { decodeSwapCall, decodeSwapDesc, KYBER_ROUTER, paysEthExactly, MAX_MEME_SWAP_USD, MAX_SWAP_USD, type SwapTx } from './swap';
 import { USDC } from '../stocks/tokens';
-import { NATIVE_ETH } from './ethPay';
 
 const KEY = (id: string) => `swap:${id.toLowerCase()}`;
 const BUILT = (data: Hex) => `swapbuild:${keccak256(data)}`;
@@ -213,15 +212,9 @@ interface MinedLog {
 }
 
 /** The calls to KYBER_ROUTER that a successful transaction made: the transaction itself when it was sent
- *  straight to the router, or, for a bundler's handleOps, each router call (value 0) inside a user
+ *  straight to the router, or, for a bundler's handleOps, each router call (value 0, or exactly the ETH an ETH buy spends) inside a user
  *  operation the EntryPoint reports as successful (UserOperationEvent with that sender and nonce, emitted
  *  by that EntryPoint), made by that operation's account. Anything else has none. */
-/** Whether a router call sending `value` wei is a swap paying exactly that much native ETH. */
-function ethPaidExactly(data: Hex, value: bigint): boolean {
-  const d = decodeSwapDesc(data);
-  return !!d && d.srcToken === NATIVE_ETH && d.amountIn === value;
-}
-
 export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[] {
   if (!tx.to) return [];
   const to = getAddress(tx.to);
@@ -268,7 +261,7 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
       continue; // an account whose calls we can't read is not counted
     }
     // A router call carries no ETH, except a buy paid with ETH, which carries exactly what it spends.
-    for (const c of calls) if (getAddress(c.target) === KYBER_ROUTER && (c.value === BigInt(0) || ethPaidExactly(c.data, c.value))) out.push({ account, input: c.data, deployedBy });
+    for (const c of calls) if (getAddress(c.target) === KYBER_ROUTER && (c.value === BigInt(0) || paysEthExactly(c.data, c.value))) out.push({ account, input: c.data, deployedBy });
   }
   return out;
 }
@@ -467,7 +460,7 @@ export interface SwapStats {
   /** Swaps by the panel that built them, with distinct (hashed) wallets per panel. */
   bySource: Record<SwapSource, { swaps: number; volumeUsd: number; traders: number }>;
   /** Buys paid with ETH (2026-12-13): how many, their value at the build's ETH price, and the wallets behind them. */
-  ethBuys?: { swaps: number; volumeUsd: number; traders: number };
+  ethBuys: { swaps: number; volumeUsd: number; traders: number };
   /** What the test-wallet filter left out (null when tests were included). */
   testsLeftOut: { swaps: number; volumeUsd: number } | null;
   recentAgentLinkSwaps: { hash: string; at: number; symbol: string; side: 'buy' | 'sell'; usd: number }[];

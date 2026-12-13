@@ -11,8 +11,9 @@ export const revalidate = 0;
 
 // The swap transaction for the connected wallet, built fresh and checked field by field in
 // lib/swap/swap.ts (buildSwap) before it is returned. The browser sends it as is; nothing here signs.
-// POST { symbol, side, amountIn, account, source?, slippageBps?, payWith? } (payWith 'ETH': a stock buy paid with native ETH, amountIn in wei; only with no source or 'stock', and only while NEXT_PUBLIC_ETH_BUYS is on) (source: 'basket' for a /build basket leg,
-// 'plan' for a swap made from /plan's panel (a buy or a sell), 'rule' for one made from a due run on /rules, 'agent' for a buy from an agent's saved plan link (/plan/<id>), 'telegram' for one from a Telegram /plan link, for the metrics only; slippageBps 10-100, default 50) or, for a meme buy, POST { meme, payWith, amountIn, account, slippageBps? }
+// POST { symbol, side, amountIn, account, source?, slippageBps?, payWith? } (source: 'basket' for a /build basket leg,
+// 'plan' for a swap made from /plan's panel (a buy or a sell), 'rule' for one made from a due run on /rules, 'agent' for a buy from an agent's saved plan link (/plan/<id>), 'telegram' for one from a Telegram /plan link, for the metrics only; slippageBps 10-100, default 50) or, for a meme buy, POST { meme, payWith, amountIn, account, slippageBps? }.
+// payWith 'ETH' on a stock buy: paid with native ETH, amountIn in wei; only with no source or 'stock', while NEXT_PUBLIC_ETH_BUYS is on.
 export async function POST(request: NextRequest) {
   const refused = await guardSwapRequest(request);
   if (refused) return refused;

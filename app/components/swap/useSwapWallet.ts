@@ -29,8 +29,8 @@ import { getPublicClient, waitForCallsStatus } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { concat, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
-import { KYBER_ROUTER, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
-import { ETH_CARD_MAX_AGE_MS, NATIVE_ETH, readEthUsd } from '@/lib/swap/ethPay';
+import { isEthBuy, KYBER_ROUTER, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
+import { CARD_MAX_AGE_MS, ETH_CARD_MAX_AGE_MS, NATIVE_ETH, readEthUsd } from '@/lib/swap/ethPay';
 import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAtomically, ethBuyBatchCalls, type BatchCall } from '@/lib/swap/basketBatch';
 import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
@@ -358,7 +358,7 @@ export function useSwapWallet() {
 
   /** Whether `tx` needs an exact approval before its swap: never for ETH, else when the router can't already spend its amount. */
   const needsApproval = async (tx: SwapTx): Promise<boolean> =>
-    getAddress(tx.tokenIn) === NATIVE_ETH ? false : (await routerAllowance(tx.tokenIn)) < BigInt(tx.quote.amountIn);
+    isEthBuy(tx) ? false : (await routerAllowance(tx.tokenIn)) < BigInt(tx.quote.amountIn);
 
   return { address, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
 }
@@ -487,7 +487,7 @@ export function useReviewedSwap(opts: {
   const oneSignature = !!opts.oneSignature && wallet.canBatch;
   /** How old a card may be before it is rebuilt for signing: 30 s when paid with ETH (its price moves while the card
    *  waits, and every rebuild runs the caps again at a fresh ETH price), else a minute. */
-  const maxCardAge = (tx: SwapTx) => (getAddress(tx.tokenIn) === NATIVE_ETH ? ETH_CARD_MAX_AGE_MS : 60_000);
+  const maxCardAge = (tx: SwapTx) => (isEthBuy(tx) ? ETH_CARD_MAX_AGE_MS : CARD_MAX_AGE_MS);
 
   /** A rebuild held to the reviewed card: the same trade with a minimum at least as good, or the new numbers
    *  are shown and nothing is signed. */
@@ -504,8 +504,12 @@ export function useReviewedSwap(opts: {
 
   /** The calls to dry-run (and, for one signature, to send): the exact approval when `approve`, then the swap. */
   const swapCalls = (tx: SwapTx, approve: boolean): BatchCall[] => {
-    // Paid with ETH: the swap alone, carrying exactly its ETH; never an approval.
-    if (getAddress(tx.tokenIn) === NATIVE_ETH) return ethBuyBatchCalls(tx);
+    // Paid with ETH: the swap alone, carrying exactly its ETH; never an approval (needsApproval is always false for it,
+    // so a caller asking for one is a bug).
+    if (isEthBuy(tx)) {
+      if (approve) throw new Error('Refused: ETH is never approved.');
+      return ethBuyBatchCalls(tx);
+    }
     if (!approve) return [{ to: tx.to, data: concat([tx.data, BUILDER_CODE_SUFFIX]), value: BigInt(0) }];
     return tx.quote.side === 'sell' ? basketSellBatchCalls([tx], [true]) : basketBatchCalls([tx], true);
   };

@@ -36,6 +36,13 @@
   padding: 0 20px;
 }
 
+/* Pay with USDC / ETH (ETH buys, 2026-12-13): its own row under Buy / Sell, so the two never read as one four-way switch
+   where the panel is wide enough to put them side by side. */
+.swap-pay-toggle {
+  display: flex;
+  width: fit-content;
+}
+
 /* Portfolio → Approvals (RouterApprovals.tsx): one row per token the router may still spend. */
 .approval-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .approval-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 6px 12px; border-radius: 12px; background: var(--inset); }

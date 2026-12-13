@@ -20,8 +20,12 @@ export const WETH_USDC_POOL = getAddress('0xd0b53D9277642d899DF5C87A3966A349A798
 export const MAX_ETH_PRICE_GAP_BPS = 50;
 /** The feed's answer may be at most this old: twice its 20-minute heartbeat. */
 export const MAX_FEED_AGE_S = 2_400;
-/** A card paid in ETH is rebuilt before signing once it is this old (USDC cards: 60 s): ETH moves while it waits. */
+/** A card is rebuilt before signing once it is this old: a minute for USDC, 30 s when paid with ETH (ETH moves while it
+ *  waits, and each rebuild runs the caps again at a fresh price). */
+export const CARD_MAX_AGE_MS = 60_000;
 export const ETH_CARD_MAX_AGE_MS = 30_000;
+/** The quote preview may reuse an ETH price read this recently (the build always reads a fresh one). */
+export const ETH_PRICE_QUOTE_CACHE_MS = 10_000;
 /** How long an ETH buy's transaction stays valid onchain (KyberSwap's `deadline`); the site's USDC swaps keep
  *  KyberSwap's default of about 20 minutes. */
 export const ETH_SWAP_DEADLINE_S = 300;
@@ -51,10 +55,11 @@ export function ethUsdFrom(feed: { answer: bigint; updatedAt: bigint }, sqrtPric
   return { price };
 }
 
-type ReadClient = { readContract: (args: { address: `0x${string}`; abi: typeof feedAbi | typeof poolAbi; functionName: string }) => Promise<unknown> };
-
 /** Reads the feed and the pool with the caller's client (the server's, or the browser's own public RPC) and returns USD
  *  per ETH; throws a message safe to show when either fails or they disagree. */
+/** The one call readEthUsd makes: any client with a `readContract` (viem's on the server, wagmi's in the browser, a test's). */
+type ReadClient = { readContract: (args: { address: `0x${string}`; abi: typeof feedAbi | typeof poolAbi; functionName: string }) => Promise<unknown> };
+
 export async function readEthUsd(client: unknown, nowS = Math.floor(Date.now() / 1000)): Promise<number> {
   const c = client as ReadClient;
   const [round, slot0] = await Promise.all([

@@ -13,7 +13,8 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 /** While shown, the balance is read again this often, so USDC sent from elsewhere shows up without a reload. */
 const REFRESH_MS = 15_000;
 
-export function GetUsdcGuide({ balance, needed, refetch }: { balance: bigint | undefined; needed?: bigint | null; refetch?: () => unknown }) {
+/** `canPayWithEth`: the panel offers "Pay with ETH" (lib/swap/ethPay.ts), so ETH already on Base needs no swap first. */
+export function GetUsdcGuide({ balance, needed, refetch, canPayWithEth = false }: { balance: bigint | undefined; needed?: bigint | null; refetch?: () => unknown; canPayWithEth?: boolean }) {
   const { address } = useAccount();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const addressRef = useRef<HTMLElement>(null);
@@ -79,8 +80,13 @@ export function GetUsdcGuide({ balance, needed, refetch }: { balance: bigint | u
             <strong>Base</strong> network. USDC sent on another network won&apos;t arrive here and may be hard to recover.
           </li>
           <li>
-            <strong>From ETH you already have on Base.</strong> Swap some of it for USDC in your wallet&apos;s own swap, and
-            keep a little ETH for network fees.
+            <strong>From ETH you already have on Base.</strong>{' '}
+            {canPayWithEth ? (
+              <>Choose &ldquo;Pay with ETH&rdquo; above to buy with it directly, or swap some for USDC in your wallet&apos;s own swap,</>
+            ) : (
+              <>Swap some of it for USDC in your wallet&apos;s own swap,</>
+            )}{' '}
+            and keep a little ETH for network fees.
           </li>
           <li>
             <strong>From another chain.</strong> Move USDC to Base with a bridge that supports Base, sending it to the

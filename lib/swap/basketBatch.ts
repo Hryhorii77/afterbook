@@ -8,7 +8,7 @@
 // carries Afterbook's Builder Code.
 import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
-import { decodeSwapDesc, KYBER_ROUTER, swapValueOf, type SwapTx } from './swap';
+import { decodeSwapDesc, isEthBuy, KYBER_ROUTER, paysEthExactly, swapValueOf, type SwapTx } from './swap';
 import { NATIVE_ETH } from './ethPay';
 import { STOCKS, USDC } from '../stocks/tokens';
 
@@ -90,7 +90,7 @@ export function basketSellBatchCalls(swaps: SwapTx[], approve: boolean[]): Batch
  */
 export function ethBuyBatchCalls(tx: SwapTx): BatchCall[] {
   if (getAddress(tx.to) !== KYBER_ROUTER || getAddress(tx.spender) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
-  if (getAddress(tx.tokenIn) !== NATIVE_ETH || tx.quote.side !== 'buy') throw new Error('Refused: not a buy paid with ETH.');
+  if (!isEthBuy(tx) || tx.quote.side !== 'buy') throw new Error('Refused: not a buy paid with ETH.');
   assertSignedIsShown(tx);
   return [{ to: KYBER_ROUTER, data: concat([tx.data, BUILDER_CODE_SUFFIX]), value: swapValueOf(tx) }];
 }
@@ -111,11 +111,7 @@ const STOCK_TOKENS = new Set(STOCKS.map((s) => getAddress(s.tokenAddress)));
  *  or a tracked stock whose spender is the router (checked again just before sending). */
 export function isBasketBatchCall(c: BatchCall): boolean {
   // ETH only on a router swap that pays with native ETH and spends exactly that much (basketBatchProblem checks the rest).
-  if (c.value !== BigInt(0)) {
-    if (getAddress(c.to) !== KYBER_ROUTER) return false;
-    const d = decodeSwapDesc(c.data);
-    return !!d && d.srcToken === NATIVE_ETH && d.amountIn === c.value;
-  }
+  if (c.value !== BigInt(0)) return getAddress(c.to) === KYBER_ROUTER && paysEthExactly(c.data, c.value);
   if (getAddress(c.to) === KYBER_ROUTER) return true;
   if (!BATCH_TOKENS.has(getAddress(c.to))) return false;
   try {
@@ -151,7 +147,7 @@ export function basketBatchProblem(calls: BatchCall[], account: `0x${string}`): 
       const ethBuy = d.srcToken === NATIVE_ETH && STOCK_TOKENS.has(d.dstToken);
       if (!pair && !ethBuy) return 'a swap that is not USDC against a tracked stock';
       // The ETH sent: exactly what an ETH buy spends; none with any other swap.
-      if (ethBuy ? c.value !== d.amountIn : c.value !== BigInt(0)) return 'a swap that sends a different amount of ETH';
+      if (ethBuy ? !paysEthExactly(c.data, c.value) : c.value !== BigInt(0)) return 'a swap that sends a different amount of ETH';
       spends.set(d.srcToken, (spends.get(d.srcToken) ?? BigInt(0)) + d.amountIn);
     } else {
       const token = getAddress(c.to);

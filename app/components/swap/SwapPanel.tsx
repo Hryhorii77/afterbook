@@ -13,6 +13,7 @@ import { useShareRatio } from './useShareRatio';
 import { quoteTokenUsd, shareNoteText, sharesText } from '@/lib/stocks/shareRatio';
 import { SlippageControl, useSlippage } from './slippage';
 import { ethAfterReserve, ethBuysEnabled, NATIVE_ETH } from '@/lib/swap/ethPay';
+import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { useEthBalance, useEthReserve } from './useEthPay';
 
@@ -99,7 +100,10 @@ export function SwapPanel({
   const { quote, quoteError, clearQuote } = useLiveQuote(amountKey ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}${payEth ? '&payWith=ETH' : ''}` : null);
   // What Max keeps back for the fee when paying with ETH, from this route's gas and today's fees.
   const ethReserve = useEthReserve(payEth, routeGasOf(quote?.routeGas));
+  // Notes only, never a block: the dry run and the wallet decide. A Base Account wallet (`paysFeeInUsdc`, below) pays its
+  // fee in USDC, so for it the ETH reserve note is replaced by the USDC one.
   const ethShort = payEth && amountIn !== null && balance !== undefined && amountIn <= balance && amountIn + ethReserve > balance;
+  const ethTooLittle = payEth && balance !== undefined && balance > BigInt(0) && ethAfterReserve(balance, ethReserve) === BigInt(0);
 
   const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc } = useReviewedSwap({
     oneSignature: oneSignature && !onBuySent,
@@ -198,7 +202,7 @@ export function SwapPanel({
       </div>
       )}
       {ethAllowed && side === 'buy' && (
-        <div className="carry-direction-toggle swap-side-toggle" role="tablist" aria-label="Pay with">
+        <div className="carry-direction-toggle swap-side-toggle swap-pay-toggle" role="tablist" aria-label="Pay with">
           {(['USDC', 'ETH'] as const).map((p) => (
             <button
               key={p}
@@ -220,7 +224,7 @@ export function SwapPanel({
         </div>
       )}
       <p className="geo-note" style={{ marginTop: 0 }}>
-        Your wallet: {balance !== undefined ? `${fmt(balance, inToken.decimals)} ${inToken.symbol}${side === 'sell' ? inShares(balance) : ''}` : '…'} on Base
+        Your wallet: {balance !== undefined ? `${fmt(balance, inToken.decimals, payEth ? 6 : 4)} ${inToken.symbol}${side === 'sell' ? inShares(balance) : ''}` : '…'} on Base
       </p>
       <div className="basket-row">
         <input
@@ -257,15 +261,21 @@ export function SwapPanel({
         )}
       </div>
       {overBalance && <p className="geo-note">That is more {inToken.symbol} than your wallet holds on Base.</p>}
-      {ethShort && (
+      {ethShort && !paysFeeInUsdc && (
         <p className="geo-note">
           That leaves less than {fmt(ethReserve, 18, 6)} ETH for the network fee, so your wallet may not be able to send it. Max keeps that much back.
         </p>
       )}
+      {ethTooLittle && !paysFeeInUsdc && !ethShort && (
+        <p className="geo-note">There isn&apos;t enough ETH here to buy with and still pay the network fee (about {fmt(ethReserve, 18, 6)} ETH).</p>
+      )}
+      {payEth && paysFeeInUsdc && tokenBalance !== undefined && tokenBalance < USDC_FEE_RESERVE_RAW && (
+        <p className="geo-note">Base Account takes its network fee in USDC, even when you pay with ETH: keep about $0.05 of USDC in this wallet so the buy can go through.</p>
+      )}
       {side === 'buy' && !payEth && paysFeeInUsdc && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance) && (
         <p className="geo-note">{FEE_RESERVE_NOTE}</p>
       )}
-      {side === 'buy' && !payEth && <GetUsdcGuide balance={balance} needed={amountIn} refetch={refetchBalance} />}
+      {side === 'buy' && !payEth && <GetUsdcGuide balance={balance} needed={amountIn} refetch={refetchBalance} canPayWithEth={ethAllowed} />}
       {overMax && maxUsd != null && <p className="geo-note">{maxLabel} is at most {usd(maxUsd)}.</p>}
       {!review && <SlippageControl disabled={busy !== null} />}
 
@@ -306,8 +316,10 @@ export function SwapPanel({
           <p className="geo-note">
             {review.quote.payWith === 'ETH' ? (
               <>
-                No approval: the ETH goes with the swap itself, one signature. The transaction expires five minutes after it is built, and a card over 30
-                seconds old gets a fresh price, with its limits checked again, before your wallet opens.
+                No approval: the ETH goes with the swap itself, in one signature. The transaction is set to expire about five minutes after it is
+                built. Before your wallet opens, a card over 30 seconds old gets a fresh price with its limits checked again, and the swap is tried on
+                Base without sending it (when the network allows); one that would fail isn&apos;t sent. Network fees are paid in ETH on Base, or in USDC
+                with Base Account.
               </>
             ) : batched ? (
               <>
@@ -319,9 +331,14 @@ export function SwapPanel({
                 Your wallet may first ask to approve exactly {fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol} for this router, then the swap. If the
                 price moves while that approval confirms, you see the new numbers before anything else is signed.
               </>
-            )}{' '}
-            Before your wallet opens, the swap is tried on Base without sending it (when the network allows), and one that would fail isn&apos;t sent. Network
-            fees are paid in ETH on Base, or in USDC with Base Account.
+            )}
+            {review.quote.payWith !== 'ETH' && (
+              <>
+                {' '}
+                Before your wallet opens, the swap is tried on Base without sending it (when the network allows), and one that would fail isn&apos;t sent.
+                Network fees are paid in ETH on Base, or in USDC with Base Account.
+              </>
+            )}
           </p>
           <div className="basket-row">
             <button type="button" className="btn" onClick={confirm} disabled={busy !== null}>

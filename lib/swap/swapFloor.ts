@@ -15,12 +15,11 @@
 // up to the margin plus slippage, so the server's own checks remain the main ones.
 import { getAddress, type Hex } from 'viem';
 import { USDC, type CbStock } from '../stocks/tokens';
-import { MULTIPLIER_ONE, type PoolState } from '../market/quote';
+import { MULTIPLIER_ONE, poolDepth, type PoolState } from '../market/quote';
 import type { LiquidityDistribution } from '../market/depth';
 import { simulateBuy, simulateSell } from '../market/swapSim';
-import { decodeSwapDesc, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD, type SwapTx } from './swap';
+import { decodeSwapDesc, isEthBuy, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD, paysEthExactly, type SwapTx } from './swap';
 import { ethToUsd, NATIVE_ETH } from './ethPay';
-import { poolDepth } from '../market/quote';
 
 /** How much worse a quote may be than the stock's own pool would pay for the same amount: room for the
  *  pool moving between KyberSwap's quote and the browser's read, and for the float walk's rounding. */
@@ -41,7 +40,7 @@ export function signedFloorProblem(
   if (d.recipient !== getAddress(asked.account)) return 'the swap pays someone else';
   // The ETH the wallet would send: exactly what the swap spends when paying with ETH, none otherwise.
   const value = BigInt(tx.value ?? '0');
-  if (d.srcToken === NATIVE_ETH ? value !== d.amountIn : value !== BigInt(0)) return 'the swap sends a different amount of ETH than you asked';
+  if (d.srcToken === NATIVE_ETH ? !paysEthExactly(tx.data as Hex, value) : value !== BigInt(0)) return 'the swap sends a different amount of ETH than you asked';
   if (d.minReturn !== BigInt(tx.minAmountOut)) return 'the swap’s minimum is not the one shown';
   const out = BigInt(tx.quote.amountOut);
   if (out <= BigInt(0) || d.minReturn <= BigInt(0)) return 'the swap has no minimum';
@@ -63,7 +62,7 @@ export function poolFillProblem(tx: SwapTx, stock: CbStock, state: PoolState, di
   const mult = Number(state.multiplier) / MULTIPLIER_ONE;
   // A buy paid with ETH is checked as the same buy paid with the ETH's value in USDC, at the price the browser read
   // itself (ethPay.ts: Chainlink, within 0.5% of the WETH/USDC pool): the whole trade, whatever way KyberSwap routes it.
-  const paidWithEth = getAddress(tx.tokenIn) === NATIVE_ETH;
+  const paidWithEth = isEthBuy(tx);
   if (paidWithEth && (tx.quote.side !== 'buy' || !(ethUsd != null && ethUsd > 0))) return 'the ETH price could not be read to check the quote';
   const inAmt = paidWithEth ? ethToUsd(BigInt(tx.quote.amountIn), ethUsd!) * 10 ** USDC.decimals : Number(tx.quote.amountIn);
   const outAmt = Number(tx.quote.amountOut);
