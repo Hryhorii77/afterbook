@@ -5,12 +5,19 @@
 // 2. Simulate (eth_simulateV1 on mainnet.base.org): approve + the server-built swap with the Builder Code
 //    appended, from real holders (Morpho Blue for USDC, for NVDAc the first holder with enough: a market maker, else the NVDAc pool), for a buy and a sell; prints what the trader
 //    received and what reached the fee recipient. Unset the fee variables to check that nothing does.
+// 3. ETH buys (2026-12-13; turns NEXT_PUBLIC_ETH_BUYS on for this process only): a real 0.02 ETH buy of NVDAc built for
+//    the WETH contract (it holds the ETH); the server and browser checks accept it as built and refuse a changed ETH value
+//    or input token; it simulates with exactly its value, reverts with one wei less, and reverts after its deadline.
 import { concat, decodeFunctionData, decodeFunctionResult, encodeFunctionData, erc20Abi, parseAbi, type Hex } from 'viem';
 import { checkSwapCalldata, KYBER_ROUTER, parseSwapRequest, swapFee } from '../../../lib/swap/swap';
 import { buildSwap, quoteSwap } from '../../../lib/swap/swapBuild';
 import { getCachedPoolState, getClient, poolDepth } from '../../../lib/market/quote';
 import { BUILDER_CODE_SUFFIX } from '../../../lib/wallet/builderCode';
 import { getStock, STOCKS, USDC } from '../../../lib/stocks/tokens';
+import { ETH_SWAP_DEADLINE_S, NATIVE_ETH, readEthUsd } from '../../../lib/swap/ethPay';
+import { swapValueOf } from '../../../lib/swap/swap';
+import { signedFloorProblem } from '../../../lib/swap/swapFloor';
+import { basketBatchProblem, ethBuyBatchCalls } from '../../../lib/swap/basketBatch';
 
 const stock = getStock('NVDAc')!;
 /** Spends USDC for buys: Morpho Blue's contract (it holds plenty; read-only simulation). Not the NVDAc pool
@@ -142,6 +149,72 @@ async function depthCap(): Promise<boolean> {
   return pass;
 }
 
-const results = [await tamper(), await simulate('buy', '100000000'), await simulate('sell', '10000000'), await depthCap()];
+/** A real ETH buy, end to end without signing: checks, value tampering, a simulation with its value, and its deadline. */
+async function ethBuy(): Promise<boolean> {
+  process.env.NEXT_PUBLIC_ETH_BUYS = '1';
+  const WETH = '0x4200000000000000000000000000000000000006' as Hex;
+  const wei = BigInt(20_000_000_000_000_000); // 0.02 ETH
+  const req = parseSwapRequest({ symbol: 'NVDAc', side: 'buy', amountIn: wei.toString(), payWith: 'ETH' });
+  if (typeof req === 'string') throw new Error(req);
+  const deadline = Math.floor(Date.now() / 1000) + ETH_SWAP_DEADLINE_S;
+  const tx = await buildSwap(req, WETH, { lighter: true, deadline });
+  const ethUsd = await readEthUsd(getClient());
+  console.log(`ETH buy: ${Number(wei) / 1e18} ETH ≈ $${tx.quote.amountInUsd.toFixed(2)} at $${tx.quote.ethUsd} (browser read $${ethUsd}), value ${tx.value}, route ${tx.quote.venues.join('+')}`);
+  let ok = tx.value === wei.toString() && tx.tokenIn === NATIVE_ETH && tx.quote.payWith === 'ETH';
+  const check = (name: string, fn: () => unknown, shouldPass: boolean) => {
+    let passed = true;
+    try {
+      const r = fn();
+      if (typeof r === 'string') passed = false;
+    } catch {
+      passed = false;
+    }
+    const good = passed === shouldPass;
+    ok &&= good;
+    console.log(`${good ? 'ok  ' : 'FAIL'} ${name.padEnd(36)} ${passed ? 'accepted' : 'refused'}`);
+  };
+  const out = BigInt(tx.quote.amountOut);
+  check('server: as built', () => checkSwapCalldata(req, WETH, null, tx.data, out, wei), true);
+  check('server: value 0', () => checkSwapCalldata(req, WETH, null, tx.data, out, 0n), false);
+  check('server: value +1 wei', () => checkSwapCalldata(req, WETH, null, tx.data, out, wei + 1n), false);
+  const usdcReq = parseSwapRequest({ symbol: 'NVDAc', side: 'buy', amountIn: wei.toString() });
+  check('server: ETH calldata for a USDC ask', () => checkSwapCalldata(usdcReq as never, WETH, null, tx.data, out, 0n), false);
+  const asked = { amountIn: wei.toString(), account: WETH, slippageBps: 50, tokenIn: NATIVE_ETH, tokenOut: stock.tokenAddress };
+  check('browser: as built', () => signedFloorProblem(tx, asked), true);
+  check('browser: value doubled', () => signedFloorProblem({ ...tx, value: (wei * 2n).toString() }, asked), false);
+  check('browser: wallet value', () => swapValueOf(tx) === wei || 'wrong', true);
+  check('batch: alone, no approval', () => basketBatchProblem(ethBuyBatchCalls(tx), WETH), true);
+  const approval = { to: USDC.address as Hex, data: concat([encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [KYBER_ROUTER, wei] }), BUILDER_CODE_SUFFIX]), value: 0n };
+  check('batch: approval slipped in', () => basketBatchProblem([approval, ...ethBuyBatchCalls(tx)], WETH), false);
+
+  const sim = async (value: bigint, time?: number) => {
+    const res = await fetch('https://mainnet.base.org', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'eth_simulateV1',
+        params: [{ blockStateCalls: [{ ...(time ? { blockOverrides: { time: `0x${time.toString(16)}` } } : {}), calls: [
+          { from: WETH, to: stock.tokenAddress, data: encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [WETH] }) },
+          { from: WETH, to: tx.to, value: `0x${value.toString(16)}`, data: concat([tx.data, BUILDER_CODE_SUFFIX]) },
+          { from: WETH, to: stock.tokenAddress, data: encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [WETH] }) },
+        ] }], validation: false }, 'latest'],
+      }),
+    }).then((r) => r.json());
+    if (res.error) throw new Error(JSON.stringify(res.error));
+    const r = res.result[0].calls as { status: string; returnData: Hex }[];
+    const n = (i: number) => decodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', data: r[i].returnData }) as bigint;
+    return { ok: r[1].status === '0x1', got: n(2) - n(0) };
+  };
+  const exact = await sim(wei);
+  const good1 = exact.ok && exact.got >= BigInt(tx.minAmountOut);
+  console.log(`${good1 ? 'ok  ' : 'FAIL'} simulate with exactly its value      received ${Number(exact.got) / 10 ** stock.decimals} NVDAc (min ${Number(tx.minAmountOut) / 10 ** stock.decimals})`);
+  const short = await sim(wei - 1n);
+  console.log(`${!short.ok ? 'ok  ' : 'FAIL'} simulate with one wei less          ${short.ok ? 'went through' : 'reverted'}`);
+  const late = await sim(wei, deadline + 60);
+  console.log(`${!late.ok ? 'ok  ' : 'FAIL'} simulate a minute after its deadline ${late.ok ? 'went through' : 'reverted'}`);
+  return ok && good1 && !short.ok && !late.ok;
+}
+
+const results = [await tamper(), await simulate('buy', '100000000'), await simulate('sell', '10000000'), await depthCap(), await ethBuy()];
 console.log(results.every(Boolean) ? '\nall swap checks passed' : '\nSOME SWAP CHECKS FAILED');
 process.exit(results.every(Boolean) ? 0 : 1);

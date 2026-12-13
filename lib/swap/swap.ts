@@ -10,6 +10,7 @@ import { decodeFunctionData, getAddress, isAddress, parseAbi, type Hex } from 'v
 import { STOCKS, USDC, type CbStock } from '../stocks/tokens';
 import type { MemePool } from '../memes/memestocks';
 import { KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD } from './swapConstants';
+import { ethBuysEnabled, NATIVE_ETH } from './ethPay';
 
 /** The router and the caps live in swapConstants.ts (pure, read by /AGENTS.md); re-exported for every caller. */
 export { KYBER_ROUTER, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD };
@@ -66,12 +67,14 @@ export interface SwapRequest {
   meme?: { pool: MemePool; payWith: 'USDC' | 'stock' };
   /** The slippage limit this swap is built and checked with, MIN_SLIPPAGE_BPS..MAX_SLIPPAGE_BPS. */
   slippageBps: number;
+  /** A stock buy paid with native ETH (lib/swap/ethPay.ts, behind NEXT_PUBLIC_ETH_BUYS): never a sell or a meme. */
+  payWith?: 'ETH';
 }
 
 const AMOUNT_RE = /^[0-9]{1,30}$/;
 
 /** Validates untrusted input into a SwapRequest, or returns the reason it is refused. */
-export function parseSwapRequest(input: { symbol?: unknown; side?: unknown; amountIn?: unknown; slippageBps?: unknown }): SwapRequest | string {
+export function parseSwapRequest(input: { symbol?: unknown; side?: unknown; amountIn?: unknown; slippageBps?: unknown; payWith?: unknown }): SwapRequest | string {
   const stock = STOCKS.find((s) => s.symbol === input.symbol);
   if (!stock) return 'unknown symbol';
   if (input.side !== 'buy' && input.side !== 'sell') return 'side must be buy or sell';
@@ -80,7 +83,11 @@ export function parseSwapRequest(input: { symbol?: unknown; side?: unknown; amou
   if (amountIn <= BigInt(0)) return 'amountIn must be above zero';
   const slippageBps = parseSlippageBps(input.slippageBps);
   if (typeof slippageBps === 'string') return slippageBps;
-  return { stock, side: input.side, amountIn, slippageBps };
+  if (input.payWith === undefined || input.payWith === null || input.payWith === '' || input.payWith === 'USDC') return { stock, side: input.side, amountIn, slippageBps };
+  if (input.payWith !== 'ETH') return 'payWith must be USDC or ETH';
+  if (!ethBuysEnabled()) return 'paying with ETH is not available';
+  if (input.side !== 'buy') return 'only buys can be paid with ETH';
+  return { stock, side: input.side, amountIn, slippageBps, payWith: 'ETH' };
 }
 
 export function tokensFor(req: SwapRequest): { tokenIn: `0x${string}`; tokenOut: `0x${string}` } {
@@ -88,6 +95,7 @@ export function tokensFor(req: SwapRequest): { tokenIn: `0x${string}`; tokenOut:
   const usdc = getAddress(USDC.address);
   const stock = getAddress(req.stock.tokenAddress);
   if (req.meme) return { tokenIn: req.meme.payWith === 'USDC' ? usdc : stock, tokenOut: getAddress(req.meme.pool.meme.address) };
+  if (req.payWith === 'ETH') return { tokenIn: NATIVE_ETH, tokenOut: stock };
   return req.side === 'buy' ? { tokenIn: usdc, tokenOut: stock } : { tokenIn: stock, tokenOut: usdc };
 }
 
@@ -116,6 +124,10 @@ export interface SwapQuote {
   /** KyberSwap's own gas estimate for the route (decimal), a floor for the swap's gas limit (gasLimitFor); display and
    *  gas only, never part of what is checked or signed. */
   routeGas?: string;
+  /** A buy paid with ETH: `amountIn` is wei, and `amountInUsd` its value at `ethUsd`, Chainlink's ETH/USD price the
+   *  server read (cross-checked with the WETH/USDC pool) when it built this. */
+  payWith?: 'ETH';
+  ethUsd?: number;
 }
 
 export interface SwapTx {
@@ -127,11 +139,29 @@ export interface SwapTx {
   /** Spender the user must approve, for exactly amountIn of the input token. */
   spender: typeof KYBER_ROUTER;
   tokenIn: `0x${string}`;
+  /** The ETH the transaction sends, in wei: exactly `quote.amountIn` for a buy paid with ETH, "0" (or absent, on builds
+   *  made before ETH buys) for everything else. The browser checks it again (swapFloor.ts) and never sends any other. */
+  value?: string;
+}
+
+/** The ETH a checked swap must send: its own decoded amount when it pays with native ETH (and `tx.value` says exactly
+ *  that), else 0 (and `tx.value` must be 0 or absent). Throws otherwise, so a wallet never sends ETH a swap didn't ask
+ *  for, or a different amount. */
+export function swapValueOf(tx: SwapTx): bigint {
+  const d = decodeSwapDesc(tx.data);
+  if (!d) throw new Error('Refused: the swap does not decode.');
+  const value = BigInt(tx.value ?? '0');
+  if (d.srcToken === NATIVE_ETH) {
+    if (value !== d.amountIn || BigInt(tx.quote.amountIn) !== d.amountIn) throw new Error('Refused: the swap sends a different amount of ETH than it spends.');
+    return value;
+  }
+  if (value !== BigInt(0)) throw new Error('Refused: the swap would send ETH it doesn’t spend.');
+  return BigInt(0);
 }
 
 /** The check every built swap must pass before the browser sees it. Pure, so it is tested directly
  *  with tampered calldata. Returns the decoded minimum received, or throws naming what did not match. */
-export function checkSwapCalldata(req: SwapRequest, account: `0x${string}`, fee: SwapFee | null, data: Hex, expectedOut: bigint): bigint {
+export function checkSwapCalldata(req: SwapRequest, account: `0x${string}`, fee: SwapFee | null, data: Hex, expectedOut: bigint, value: bigint = BigInt(0)): bigint {
   let decoded;
   try {
     decoded = decodeFunctionData({ abi: routerAbi, data });
@@ -152,6 +182,8 @@ export function checkSwapCalldata(req: SwapRequest, account: `0x${string}`, fee:
     [desc.amount === req.amountIn, 'amount'],
     [desc.minReturnAmount > BigInt(0) && desc.minReturnAmount >= floor && desc.minReturnAmount <= expectedOut, 'minimum received'],
     [desc.permit === '0x', 'permit'],
+    // The ETH sent: exactly the amount spent when paying with ETH (the router also insists), none otherwise.
+    [value === (req.payWith === 'ETH' ? req.amountIn : BigInt(0)), 'ETH value'],
     [desc.srcAmounts.reduce((a, b) => a + b, BigInt(0)) <= desc.amount, 'split amounts'],
     [
       fee
@@ -189,14 +221,15 @@ export function decodeSwapDesc(data: Hex): { srcToken: `0x${string}`; dstToken: 
 
 /** Decodes a mined router call for the swap log. Null when it is not a swap between USDC and a
  *  tracked stock token. Extra bytes after the arguments (the Builder Code) are ignored by the decoder. */
-export function decodeSwapCall(data: Hex): { stock: CbStock; side: SwapSide; amountIn: bigint; recipient: `0x${string}`; feeRecipient: `0x${string}` | null; feeBps: number } | null {
+export function decodeSwapCall(data: Hex): { stock: CbStock; side: SwapSide; amountIn: bigint; recipient: `0x${string}`; feeRecipient: `0x${string}` | null; feeBps: number; payWith?: 'ETH' } | null {
   try {
     const decoded = decodeFunctionData({ abi: routerAbi, data });
     const desc = decoded.functionName === 'swap' ? decoded.args[0].desc : decoded.args[1];
     const src = getAddress(desc.srcToken);
     const dst = getAddress(desc.dstToken);
     const usdc = getAddress(USDC.address);
-    const side: SwapSide | null = src === usdc ? 'buy' : dst === usdc ? 'sell' : null;
+    // A buy paid with ETH (native in, a tracked stock out) is a buy too; ETH out is never one of ours.
+    const side: SwapSide | null = src === usdc || src === NATIVE_ETH ? 'buy' : dst === usdc ? 'sell' : null;
     const stock = STOCKS.find((s) => s.tokenAddress.toLowerCase() === (side === 'buy' ? dst : src).toLowerCase());
     if (!side || !stock) return null;
     return {
@@ -206,6 +239,7 @@ export function decodeSwapCall(data: Hex): { stock: CbStock; side: SwapSide; amo
       recipient: getAddress(desc.dstReceiver),
       feeRecipient: desc.feeReceivers[0] ? getAddress(desc.feeReceivers[0]) : null,
       feeBps: Number(desc.feeAmounts[0] ?? BigInt(0)),
+      ...(src === NATIVE_ETH ? { payWith: 'ETH' as const } : {}),
     };
   } catch {
     return null;

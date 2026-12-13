@@ -18,6 +18,7 @@ import { getClient } from '../market/quote';
 import { redis } from '../server/redis';
 import { decodeSwapCall, decodeSwapDesc, KYBER_ROUTER, MAX_MEME_SWAP_USD, MAX_SWAP_USD, type SwapTx } from './swap';
 import { USDC } from '../stocks/tokens';
+import { NATIVE_ETH } from './ethPay';
 
 const KEY = (id: string) => `swap:${id.toLowerCase()}`;
 const BUILT = (data: Hex) => `swapbuild:${keccak256(data)}`;
@@ -66,6 +67,8 @@ interface BuiltSwap {
   feeBps: number;
   amountInUsd: number;
   source?: SwapSource;
+  /** A stock buy paid with native ETH (2026-12-13): `amountInUsd` is then the ETH's value at the build's Chainlink price. */
+  payWith?: 'ETH';
   /** Meme buys only: the exact tokens built, which the mined call must match. */
   tokenIn?: string;
   tokenOut?: string;
@@ -80,7 +83,7 @@ interface BuiltSwap {
  *  other router call that happens to carry the (public) Builder Code. */
 export async function rememberBuiltSwap(tx: SwapTx, account: `0x${string}`, source: SwapSource = 'stock', planId?: string): Promise<void> {
   if (!redis) return;
-  const built: BuiltSwap = { account, symbol: tx.quote.symbol, side: tx.quote.side, feeBps: tx.quote.feeBps, amountInUsd: tx.quote.amountInUsd, source };
+  const built: BuiltSwap = { account, symbol: tx.quote.symbol, side: tx.quote.side, feeBps: tx.quote.feeBps, amountInUsd: tx.quote.amountInUsd, source, ...(tx.quote.payWith === 'ETH' ? { payWith: 'ETH' as const } : {}) };
   // Only a plan link's own buys carry its id (a valid id, from an agent or Telegram link); anything else is ignored.
   if (planId && PLAN_ID_RE.test(planId) && (source === 'agent' || source === 'telegram') && tx.quote.side === 'buy') {
     built.planId = planId;
@@ -114,6 +117,9 @@ export interface SwapRecord {
   wallet: string;
   /** Missing on swaps logged before baskets could be bought (2026-10-14): those were all 'stock'. */
   source?: SwapSource;
+  /** 'ETH' on a stock buy paid with native ETH (2026-12-13; `usd` is its value at the build's Chainlink price); absent
+   *  when paid with USDC. */
+  payWith?: 'ETH';
   /** A plan link's buy (2026-11-25): the plan's id, and the stock received (from the router's own Swapped event),
    *  what was quoted and the signed minimum, all raw units of the stock token. */
   planId?: string;
@@ -210,6 +216,12 @@ interface MinedLog {
  *  straight to the router, or, for a bundler's handleOps, each router call (value 0) inside a user
  *  operation the EntryPoint reports as successful (UserOperationEvent with that sender and nonce, emitted
  *  by that EntryPoint), made by that operation's account. Anything else has none. */
+/** Whether a router call sending `value` wei is a swap paying exactly that much native ETH. */
+function ethPaidExactly(data: Hex, value: bigint): boolean {
+  const d = decodeSwapDesc(data);
+  return !!d && d.srcToken === NATIVE_ETH && d.amountIn === value;
+}
+
 export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[] {
   if (!tx.to) return [];
   const to = getAddress(tx.to);
@@ -255,7 +267,8 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
     } catch {
       continue; // an account whose calls we can't read is not counted
     }
-    for (const c of calls) if (getAddress(c.target) === KYBER_ROUTER && c.value === BigInt(0)) out.push({ account, input: c.data, deployedBy });
+    // A router call carries no ETH, except a buy paid with ETH, which carries exactly what it spends.
+    for (const c of calls) if (getAddress(c.target) === KYBER_ROUTER && (c.value === BigInt(0) || ethPaidExactly(c.data, c.value))) out.push({ account, input: c.data, deployedBy });
   }
   return out;
 }
@@ -401,9 +414,12 @@ async function checkRouterCall(
   }
   const swap = decodeSwapCall(call.input);
   if (!swap || swap.recipient !== getAddress(built.account)) return { ok: false, reason: 'not a tracked stock swap' };
+  // Paid with ETH only if it was built that way (and the other way round).
+  if ((swap.payWith === 'ETH') !== (built.payWith === 'ETH')) return { ok: false, reason: 'not the swap Afterbook built' };
 
-  // USD size: the USDC sold on a buy; on a sell, the USDC that reached the recipient (after any fee).
-  let usd = Number(swap.amountIn) / 10 ** USDC.decimals;
+  // USD size: the USDC sold on a buy (an ETH buy: the ETH's value at the build's Chainlink price); on a sell, the USDC
+  // that reached the recipient (after any fee).
+  let usd = swap.payWith === 'ETH' ? built.amountInUsd : Number(swap.amountIn) / 10 ** USDC.decimals;
   if (swap.side === 'sell') {
     // USDC that reached the recipient in this transaction (from the router when a fee is taken, else
     // straight from KyberSwap's executor; the calldata is one we built, so the route is KyberSwap's).
@@ -435,6 +451,7 @@ async function checkRouterCall(
       feeUsd: (usd * built.feeBps) / 10_000,
       wallet: walletId(call.account),
       source: built.source ?? 'stock',
+      ...(swap.payWith === 'ETH' ? { payWith: 'ETH' as const } : {}),
       ...(built.planId && swap.side === 'buy' ? { planId: built.planId, amountOut: ran.returnAmount.toString(), quotedOut: built.quotedOut, minOut: built.minOut } : {}),
     },
   };
@@ -449,6 +466,8 @@ export interface SwapStats {
   bySymbol: Record<string, { swaps: number; volumeUsd: number }>;
   /** Swaps by the panel that built them, with distinct (hashed) wallets per panel. */
   bySource: Record<SwapSource, { swaps: number; volumeUsd: number; traders: number }>;
+  /** Buys paid with ETH (2026-12-13): how many, their value at the build's ETH price, and the wallets behind them. */
+  ethBuys?: { swaps: number; volumeUsd: number; traders: number };
   /** What the test-wallet filter left out (null when tests were included). */
   testsLeftOut: { swaps: number; volumeUsd: number } | null;
   recentAgentLinkSwaps: { hash: string; at: number; symbol: string; side: 'buy' | 'sell'; usd: number }[];
@@ -481,6 +500,10 @@ export function summarizeSwaps(all: SwapRecord[], days: number, testIds: Set<str
       },
       {} as SwapStats['bySource'],
     ),
+    ethBuys: (() => {
+      const eth = records.filter((r) => r.payWith === 'ETH');
+      return { swaps: eth.length, volumeUsd: eth.reduce((a, r) => a + r.usd, 0), traders: new Set(eth.map((r) => r.wallet).filter(Boolean)).size };
+    })(),
     testsLeftOut: includeTests ? null : { swaps: tests.length, volumeUsd: tests.reduce((a, r) => a + r.usd, 0) },
     // The newest swaps signed from an agent's plan link, for the maintainer stats only: a hash leads to the
     // signer's wallet on any explorer, so the public /traction page never shows them (review, 2026-11-21).

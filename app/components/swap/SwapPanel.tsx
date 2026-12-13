@@ -12,6 +12,9 @@ import { GetUsdcGuide } from './GetUsdcGuide';
 import { useShareRatio } from './useShareRatio';
 import { quoteTokenUsd, shareNoteText, sharesText } from '@/lib/stocks/shareRatio';
 import { SlippageControl, useSlippage } from './slippage';
+import { ethAfterReserve, ethBuysEnabled, NATIVE_ETH } from '@/lib/swap/ethPay';
+import { routeGasOf } from '@/lib/swap/dryRun';
+import { useEthBalance, useEthReserve } from './useEthPay';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
 // The server (lib/swap/swap.ts) builds the transaction and refuses it unless every field matches the
@@ -64,10 +67,24 @@ export function SwapPanel({
   // The exact amount (cents), not rounded up: a rule's last run can be $12.60 left on its cap.
   const [amount, setAmount] = useState(defaultUsd ? String(Math.floor(defaultUsd * 100) / 100) : '');
   const slippageBps = useSlippage();
+  // Paying with ETH (lib/swap/ethPay.ts): a plain stock buy only, while the switch is on. Never a /rules run, a plan or a
+  // plan link (their budgets are USDC: `maxUsd`, the callbacks, a source other than 'stock').
+  const ethAllowed = ethBuysEnabled() && source === 'stock' && maxUsd == null && !onBuySent && !onBought && !onBuyStarted && !buyOnly;
+  const [payWith, setPayWith] = useState<'USDC' | 'ETH'>('USDC');
+  const payEth = ethAllowed && side === 'buy' && payWith === 'ETH';
 
-  const inToken = side === 'buy' ? { address: USDC.address, decimals: USDC.decimals, symbol: 'USDC' } : { address: stock.tokenAddress, decimals: stock.decimals, symbol: stock.symbol };
+  const inToken =
+    side === 'buy'
+      ? payEth
+        ? { address: NATIVE_ETH, decimals: 18, symbol: 'ETH' }
+        : { address: USDC.address, decimals: USDC.decimals, symbol: 'USDC' }
+      : { address: stock.tokenAddress, decimals: stock.decimals, symbol: stock.symbol };
   const outToken = side === 'buy' ? { decimals: stock.decimals, symbol: stock.symbol } : { decimals: USDC.decimals, symbol: 'USDC' };
-  const { balance, refetchBalance } = useTokenBalance(inToken.address);
+  // ERC-20 balance for USDC or the stock (the native placeholder is never read as a token); ETH's own balance below.
+  const { balance: tokenBalance, refetchBalance: refetchToken } = useTokenBalance(payEth ? USDC.address : inToken.address);
+  const { ethBalance, refetchEth } = useEthBalance(payEth);
+  const balance = payEth ? ethBalance : tokenBalance;
+  const refetchBalance = payEth ? refetchEth : refetchToken;
   // Shares per token when it isn't ~1 (SNDKc: 8). Display only: prices are per share, the wallet counts tokens.
   const ratio = useShareRatio(stock);
   const inShares = (raw: string | bigint) => (ratio != null ? ` (${sharesText(raw, stock.decimals, ratio, stock.cashTicker)})` : '');
@@ -79,11 +96,14 @@ export function SwapPanel({
   const maxRaw = maxUsd != null ? BigInt(Math.round(maxUsd * 100)) * BigInt(10 ** (USDC.decimals - 2)) : null;
   const overMax = side === 'buy' && maxRaw !== null && amountIn !== null && amountIn > maxRaw;
   const amountKey = amountIn?.toString() ?? '';
-  const { quote, quoteError, clearQuote } = useLiveQuote(amountKey ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}` : null);
+  const { quote, quoteError, clearQuote } = useLiveQuote(amountKey ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}${payEth ? '&payWith=ETH' : ''}` : null);
+  // What Max keeps back for the fee when paying with ETH, from this route's gas and today's fees.
+  const ethReserve = useEthReserve(payEth, routeGasOf(quote?.routeGas));
+  const ethShort = payEth && amountIn !== null && balance !== undefined && amountIn <= balance && amountIn + ethReserve > balance;
 
   const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc } = useReviewedSwap({
     oneSignature: oneSignature && !onBuySent,
-    build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps, source, ...(planId ? { planId } : {}) }),
+    build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps, source, ...(planId ? { planId } : {}), ...(payEth ? { payWith: 'ETH' } : {}) }),
     sameTrade: (tx, reviewed) => tx.quote.amountIn === reviewed.quote.amountIn && tx.quote.symbol === reviewed.quote.symbol && tx.quote.side === reviewed.quote.side && tx.tokenIn === reviewed.tokenIn,
     texts: {
       declined: 'Declined in your wallet — nothing was submitted.',
@@ -107,7 +127,9 @@ export function SwapPanel({
     },
     onSwapped: (tx, hash) => {
       const text = side === 'buy'
-        ? `Bought ${stock.symbol} with ${fmt(tx.quote.amountIn, USDC.decimals, 2)} USDC.`
+        ? tx.quote.payWith === 'ETH'
+          ? `Bought ${stock.symbol} with ${fmt(tx.quote.amountIn, 18, 6)} ETH.`
+          : `Bought ${stock.symbol} with ${fmt(tx.quote.amountIn, USDC.decimals, 2)} USDC.`
         : `Sold ${fmt(tx.quote.amountIn, stock.decimals)} ${stock.symbol} for USDC.`;
       setDone({ hash, text });
       setAmount('');
@@ -124,7 +146,7 @@ export function SwapPanel({
     reset();
     clearQuote();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stock.symbol, side]);
+  }, [stock.symbol, side, payWith]);
   // A new amount or slippage limit voids the card.
   // So does another account: a card is built to pay the account it was made for.
   useEffect(() => setReview(null), [amountKey, slippageBps, address, setReview]);
@@ -175,6 +197,28 @@ export function SwapPanel({
         ))}
       </div>
       )}
+      {ethAllowed && side === 'buy' && (
+        <div className="carry-direction-toggle swap-side-toggle" role="tablist" aria-label="Pay with">
+          {(['USDC', 'ETH'] as const).map((p) => (
+            <button
+              key={p}
+              type="button"
+              role="tab"
+              aria-selected={payWith === p}
+              className={payWith === p ? 'carry-direction-tab carry-direction-tab-active' : 'carry-direction-tab'}
+              onClick={() => {
+                if (p === payWith) return;
+                // The amount is in the token paid: start the other one empty (0.05 USDC is not 0.05 ETH).
+                setPayWith(p);
+                setAmount('');
+              }}
+              disabled={busy !== null}
+            >
+              Pay with {p}
+            </button>
+          ))}
+        </div>
+      )}
       <p className="geo-note" style={{ marginTop: 0 }}>
         Your wallet: {balance !== undefined ? `${fmt(balance, inToken.decimals)} ${inToken.symbol}${side === 'sell' ? inShares(balance) : ''}` : '…'} on Base
       </p>
@@ -196,7 +240,12 @@ export function SwapPanel({
           type="button"
           className="btn btn-secondary"
           // Base Account (one signature or two steps, /rules included) takes its network fee in USDC: a USDC buy leaves a few cents.
-          onClick={() => balance !== undefined && setAmount(formatUnits(side === 'buy' && paysFeeInUsdc ? afterFeeReserve(balance) : balance, inToken.decimals))}
+          onClick={() =>
+            balance !== undefined &&
+            setAmount(
+              formatUnits(payEth ? ethAfterReserve(balance, ethReserve) : side === 'buy' && paysFeeInUsdc ? afterFeeReserve(balance) : balance, inToken.decimals),
+            )
+          }
           disabled={busy !== null || !balance}
         >
           Max
@@ -208,10 +257,15 @@ export function SwapPanel({
         )}
       </div>
       {overBalance && <p className="geo-note">That is more {inToken.symbol} than your wallet holds on Base.</p>}
-      {side === 'buy' && paysFeeInUsdc && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance) && (
+      {ethShort && (
+        <p className="geo-note">
+          That leaves less than {fmt(ethReserve, 18, 6)} ETH for the network fee, so your wallet may not be able to send it. Max keeps that much back.
+        </p>
+      )}
+      {side === 'buy' && !payEth && paysFeeInUsdc && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance) && (
         <p className="geo-note">{FEE_RESERVE_NOTE}</p>
       )}
-      {side === 'buy' && <GetUsdcGuide balance={balance} needed={amountIn} refetch={refetchBalance} />}
+      {side === 'buy' && !payEth && <GetUsdcGuide balance={balance} needed={amountIn} refetch={refetchBalance} />}
       {overMax && maxUsd != null && <p className="geo-note">{maxLabel} is at most {usd(maxUsd)}.</p>}
       {!review && <SlippageControl disabled={busy !== null} />}
 
@@ -229,7 +283,11 @@ export function SwapPanel({
         <div className="swap-review">
           <dl>
             <dt>You pay</dt>
-            <dd>{fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol}{side === 'sell' ? inShares(review.quote.amountIn) : ''} ({usd(review.quote.amountInUsd)})</dd>
+            <dd>
+              {review.quote.payWith === 'ETH' && review.quote.ethUsd != null
+                ? `${fmt(review.quote.amountIn, 18, 6)} ETH (≈ ${usd(review.quote.amountInUsd)} at ${usd(review.quote.ethUsd)} per ETH, Chainlink’s price)`
+                : `${fmt(review.quote.amountIn, inToken.decimals)} ${inToken.symbol}${side === 'sell' ? inShares(review.quote.amountIn) : ''} (${usd(review.quote.amountInUsd)})`}
+            </dd>
             <dt>You get (estimate)</dt>
             <dd>{fmt(review.quote.amountOut, outToken.decimals, outToken.decimals)} {outToken.symbol}{side === 'buy' ? inShares(review.quote.amountOut) : ''}</dd>
             <dt>Minimum you get</dt>
@@ -246,7 +304,12 @@ export function SwapPanel({
             </dd>
           </dl>
           <p className="geo-note">
-            {batched ? (
+            {review.quote.payWith === 'ETH' ? (
+              <>
+                No approval: the ETH goes with the swap itself, one signature. The transaction expires five minutes after it is built, and a card over 30
+                seconds old gets a fresh price, with its limits checked again, before your wallet opens.
+              </>
+            ) : batched ? (
               <>
                 One signature: your wallet signs the approval of exactly {fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol} for this router (if it
                 needs one) and the swap together, and they go through together or not at all.

@@ -8,7 +8,8 @@
 // carries Afterbook's Builder Code.
 import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '../wallet/builderCode';
-import { decodeSwapDesc, KYBER_ROUTER, type SwapTx } from './swap';
+import { decodeSwapDesc, KYBER_ROUTER, swapValueOf, type SwapTx } from './swap';
+import { NATIVE_ETH } from './ethPay';
 import { STOCKS, USDC } from '../stocks/tokens';
 
 export interface BatchCall {
@@ -82,6 +83,18 @@ export function basketSellBatchCalls(swaps: SwapTx[], approve: boolean[]): Batch
   return calls;
 }
 
+/**
+ * The one call of a stock buy paid with ETH from a wallet that batches (2026-12-13): the router swap carrying exactly the
+ * ETH it spends, and no approval at all (ETH needs none). Throws unless it is a checked ETH buy of a tracked stock whose
+ * card matches what is signed.
+ */
+export function ethBuyBatchCalls(tx: SwapTx): BatchCall[] {
+  if (getAddress(tx.to) !== KYBER_ROUTER || getAddress(tx.spender) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
+  if (getAddress(tx.tokenIn) !== NATIVE_ETH || tx.quote.side !== 'buy') throw new Error('Refused: not a buy paid with ETH.');
+  assertSignedIsShown(tx);
+  return [{ to: KYBER_ROUTER, data: concat([tx.data, BUILDER_CODE_SUFFIX]), value: swapValueOf(tx) }];
+}
+
 /** Whether a wallet's Base capabilities say it can run a batch atomically right now. "ready" (the wallet
  *  would first upgrade the account, e.g. an EOA to a smart account) is not enough: that is a bigger step
  *  than a basket buy should ask for, so those wallets keep the one-swap-at-a-time flow. */
@@ -97,7 +110,12 @@ const STOCK_TOKENS = new Set(STOCKS.map((s) => getAddress(s.tokenAddress)));
 /** A call the wallet may be asked to sign in a basket batch: a swap to the router, or an approval of USDC
  *  or a tracked stock whose spender is the router (checked again just before sending). */
 export function isBasketBatchCall(c: BatchCall): boolean {
-  if (c.value !== BigInt(0)) return false;
+  // ETH only on a router swap that pays with native ETH and spends exactly that much (basketBatchProblem checks the rest).
+  if (c.value !== BigInt(0)) {
+    if (getAddress(c.to) !== KYBER_ROUTER) return false;
+    const d = decodeSwapDesc(c.data);
+    return !!d && d.srcToken === NATIVE_ETH && d.amountIn === c.value;
+  }
   if (getAddress(c.to) === KYBER_ROUTER) return true;
   if (!BATCH_TOKENS.has(getAddress(c.to))) return false;
   try {
@@ -130,7 +148,10 @@ export function basketBatchProblem(calls: BatchCall[], account: `0x${string}`): 
       if (d.minReturn <= BigInt(0)) return 'a swap with no minimum';
       if (d.srcAmountsTotal > d.amountIn) return 'a swap whose split amounts exceed what it spends';
       const pair = (d.srcToken === USDC_ADDRESS && STOCK_TOKENS.has(d.dstToken)) || (d.dstToken === USDC_ADDRESS && STOCK_TOKENS.has(d.srcToken));
-      if (!pair) return 'a swap that is not USDC against a tracked stock';
+      const ethBuy = d.srcToken === NATIVE_ETH && STOCK_TOKENS.has(d.dstToken);
+      if (!pair && !ethBuy) return 'a swap that is not USDC against a tracked stock';
+      // The ETH sent: exactly what an ETH buy spends; none with any other swap.
+      if (ethBuy ? c.value !== d.amountIn : c.value !== BigInt(0)) return 'a swap that sends a different amount of ETH';
       spends.set(d.srcToken, (spends.get(d.srcToken) ?? BigInt(0)) + d.amountIn);
     } else {
       const token = getAddress(c.to);
@@ -140,5 +161,7 @@ export function basketBatchProblem(calls: BatchCall[], account: `0x${string}`): 
     }
   }
   for (const [token, amount] of approvals) if (spends.get(token) !== amount) return 'an approval that is not exactly what the swaps spend';
+  // A buy paid with ETH goes alone: one swap, no approval and nothing else in the batch.
+  if (spends.has(NATIVE_ETH) && (calls.length !== 1 || approvals.size > 0)) return 'an ETH buy batched with other calls';
   return null;
 }

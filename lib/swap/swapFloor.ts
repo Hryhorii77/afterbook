@@ -18,7 +18,9 @@ import { USDC, type CbStock } from '../stocks/tokens';
 import { MULTIPLIER_ONE, type PoolState } from '../market/quote';
 import type { LiquidityDistribution } from '../market/depth';
 import { simulateBuy, simulateSell } from '../market/swapSim';
-import { decodeSwapDesc, type SwapTx } from './swap';
+import { decodeSwapDesc, MAX_BUY_DEPTH_SHARE, MAX_SWAP_USD, type SwapTx } from './swap';
+import { ethToUsd, NATIVE_ETH } from './ethPay';
+import { poolDepth } from '../market/quote';
 
 /** How much worse a quote may be than the stock's own pool would pay for the same amount: room for the
  *  pool moving between KyberSwap's quote and the browser's read, and for the float walk's rounding. */
@@ -37,6 +39,9 @@ export function signedFloorProblem(
   if (d.srcAmountsTotal > d.amountIn) return 'the swap’s split amounts exceed what it spends';
   if (d.amountIn !== BigInt(asked.amountIn) || BigInt(tx.quote.amountIn) !== d.amountIn) return 'the swap spends a different amount than you asked';
   if (d.recipient !== getAddress(asked.account)) return 'the swap pays someone else';
+  // The ETH the wallet would send: exactly what the swap spends when paying with ETH, none otherwise.
+  const value = BigInt(tx.value ?? '0');
+  if (d.srcToken === NATIVE_ETH ? value !== d.amountIn : value !== BigInt(0)) return 'the swap sends a different amount of ETH than you asked';
   if (d.minReturn !== BigInt(tx.minAmountOut)) return 'the swap’s minimum is not the one shown';
   const out = BigInt(tx.quote.amountOut);
   if (out <= BigInt(0) || d.minReturn <= BigInt(0)) return 'the swap has no minimum';
@@ -53,10 +58,14 @@ export function signedFloorProblem(
  * Unlike the spot price, this accounts for depth: a thin pool fills even a small trade well under spot
  * (INFYc $50 ~10%, owner's sweep 2026-11-19), which is the real market, not a lie.
  */
-export function poolFillProblem(tx: SwapTx, stock: CbStock, state: PoolState, dist: LiquidityDistribution): string | null {
+export function poolFillProblem(tx: SwapTx, stock: CbStock, state: PoolState, dist: LiquidityDistribution, ethUsd?: number): string | null {
   if (stock.pool.token0 !== 'USDC') return 'this pool’s layout is not supported by the price check';
   const mult = Number(state.multiplier) / MULTIPLIER_ONE;
-  const inAmt = Number(tx.quote.amountIn);
+  // A buy paid with ETH is checked as the same buy paid with the ETH's value in USDC, at the price the browser read
+  // itself (ethPay.ts: Chainlink, within 0.5% of the WETH/USDC pool): the whole trade, whatever way KyberSwap routes it.
+  const paidWithEth = getAddress(tx.tokenIn) === NATIVE_ETH;
+  if (paidWithEth && (tx.quote.side !== 'buy' || !(ethUsd != null && ethUsd > 0))) return 'the ETH price could not be read to check the quote';
+  const inAmt = paidWithEth ? ethToUsd(BigInt(tx.quote.amountIn), ethUsd!) * 10 ** USDC.decimals : Number(tx.quote.amountIn);
   const outAmt = Number(tx.quote.amountOut);
   let poolOutRaw: number;
   if (tx.quote.side === 'buy') {
@@ -72,5 +81,18 @@ export function poolFillProblem(tx: SwapTx, stock: CbStock, state: PoolState, di
   if (outAmt < poolOutRaw * (1 - MAX_FILL_GAP_BPS / 10000)) {
     return `the quote is over ${MAX_FILL_GAP_BPS / 100}% worse than ${stock.symbol}'s own pool would pay for this amount`;
   }
+  return null;
+}
+
+/** A buy paid with ETH, just before the wallet opens: its caps again at the ETH price the browser read itself, against
+ *  the stock's pool depth also read here: at most MAX_SWAP_USD, and at most MAX_BUY_DEPTH_SHARE of the pool. The server
+ *  checks both on every build; this one doesn't rely on it. Pure, for the tests. */
+export function ethCapProblem(tx: SwapTx, stock: CbStock, state: PoolState, ethUsd: number): string | null {
+  const usd = ethToUsd(BigInt(tx.quote.amountIn), ethUsd);
+  if (!(usd > 0)) return 'the ETH price could not be read to check the size';
+  if (usd > MAX_SWAP_USD) return `swaps are limited to $${MAX_SWAP_USD.toLocaleString('en-US')} each`;
+  const depth = poolDepth(state, stock).totalUsd;
+  if (!(depth > 0)) return `${stock.symbol}'s pool depth could not be read to check the size`;
+  if (usd > depth * MAX_BUY_DEPTH_SHARE) return `${stock.symbol} buys are limited to ${MAX_BUY_DEPTH_SHARE * 100}% of its pool's liquidity`;
   return null;
 }
