@@ -82,6 +82,21 @@ describe('scanNextEarnings retries and runs days at once', () => {
   });
 });
 
+describe('scanNextEarnings skips the retry when the first pass was slow', () => {
+  it('past EARNINGS_RETRY_BEFORE_MS a failed day stays failed, so the job ends inside its limit', async () => {
+    const { scanNextEarnings, EARNINGS_RETRY_BEFORE_MS } = await vi.importActual<typeof import('../lib/stocks/earningsCalendar')>('../lib/stocks/earningsCalendar');
+    let t = 0;
+    const seen: string[] = [];
+    const { failedDays } = await scanNextEarnings(['NVDA'], Date.parse('2026-11-08T13:00:00Z'), async (d) => {
+      seen.push(d);
+      t += EARNINGS_RETRY_BEFORE_MS; // every fetch slow
+      return d === '2026-11-09' ? null : new Set();
+    }, 15, () => t);
+    expect(seen).toHaveLength(15);
+    expect(failedDays).toEqual(['2026-11-09']);
+  });
+});
+
 describe('earnings-sync cron', () => {
   beforeEach(() => Object.assign(w, { records: [], synced: 0, failDay: null, nvdaDay: null }));
   const run = async () => (await GET(new NextRequest('http://local/api/cron/earnings-sync'))).json();

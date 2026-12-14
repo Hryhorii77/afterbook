@@ -114,6 +114,9 @@ export const EARNINGS_SCAN_DAYS = 15;
 export const EARNINGS_FETCH_TIMEOUT_MS = 20_000;
 /** Days fetched at once: 15 days one after another at ~9 s would pass the job's 120 s. */
 export const EARNINGS_SCAN_CONCURRENCY = 5;
+/** The retry pass starts only this soon after the scan began. Worst case, all slow: 40 s + a 60 s retry + the history
+ *  day's 8 s stays under the job's 120 s, so what was found is saved instead of the job being stopped (review of #297). */
+export const EARNINGS_RETRY_BEFORE_MS = 40_000;
 
 /** Reads the calendar day by day (Nasdaq has no range query), a few days at once, each failed day tried once more, and
  *  records, per ticker, the earliest day it reports in the window. `failedDays` counts days still failed after the retry:
@@ -123,7 +126,9 @@ export async function scanNextEarnings(
   now: number,
   fetchDay: (dateStr: string) => Promise<Set<string> | null> = (d) => fetchNasdaqEarningsForDate(d),
   days = EARNINGS_SCAN_DAYS,
+  clock: () => number = Date.now,
 ): Promise<{ next: Map<string, string>; failedDays: string[] }> {
+  const started = clock();
   const dates = Array.from({ length: days }, (_, i) => new Date(now + i * 86_400_000).toISOString().slice(0, 10));
   const found: (Set<string> | null)[] = new Array(days).fill(null);
   const run = async (idx: number[]) => {
@@ -137,7 +142,7 @@ export async function scanNextEarnings(
     await Promise.all(Array.from({ length: Math.min(EARNINGS_SCAN_CONCURRENCY, idx.length) }, worker));
   };
   await run(dates.map((_, i) => i));
-  await run(dates.flatMap((_, i) => (found[i] ? [] : [i])));
+  if (clock() - started <= EARNINGS_RETRY_BEFORE_MS) await run(dates.flatMap((_, i) => (found[i] ? [] : [i])));
   // In date order, so each ticker gets its earliest day.
   const next = new Map<string, string>();
   const failedDays: string[] = [];
