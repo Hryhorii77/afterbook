@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { TapeRow } from '@/lib/market/tape';
@@ -8,6 +8,9 @@ import { bp, usd } from '@/lib/format';
 import { SymbolTile } from '../ui/SymbolTile';
 
 const POLL_MS = 30_000;
+/** The strip's speed. One loop used to take a fixed 60 s, so every stock added made it faster (about 100 px/s with
+ *  40 stocks, "blurry", a user, 2026-12-14); now a longer list makes a longer loop at the same speed. */
+const PX_PER_SEC = 28;
 
 // Slow marquee of every tracked name: on-chain price and the live basis.
 // Reads the same cached /api/tape the page uses. The strip reserves its height
@@ -18,6 +21,27 @@ export function TickerStrip() {
   // (until the pointer leaves), so a tap never leaves it frozen.
   const [resumed, setResumed] = useState(false);
   const pathname = usePathname();
+  const trackRef = useRef<HTMLDivElement>(null);
+  // The track renders only once some row has a price; measure it then.
+  const shown = (rows ?? []).some((r) => r.onchainMidUsd != null);
+  // One loop's duration from the width of one copy of the list. A new duration does not keep the strip's place: the
+  // browser keeps the time since the animation started and recomputes the position from it, so after a few minutes
+  // even a 1 s change jumps the strip to an unrelated point. So it changes only when the length is over 5% off: right
+  // after load (the 60 s placeholder; little time has passed, so the jump is invisible) and when stocks are added or
+  // removed. Price refreshes, which move the width by a few pixels, never change it (review of #299).
+  const [loopS, setLoopS] = useState<number | null>(null);
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const measure = () => {
+      const s = Math.round(el.scrollWidth / 2 / PX_PER_SEC);
+      if (s > 0) setLoopS((prev) => (prev && Math.abs(s - prev) / prev < 0.05 ? prev : s));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [shown]);
 
   useEffect(() => {
     let off = false;
@@ -79,7 +103,7 @@ export function TickerStrip() {
   return (
     <div className={`ticker${resumed ? ' ticker-resumed' : ''}`} aria-label="Live prices" onMouseLeave={() => setResumed(false)}>
       {items.length > 0 && (
-        <div className="ticker-track">
+        <div className="ticker-track" ref={trackRef} style={loopS ? { animationDuration: `${loopS}s` } : undefined}>
           {renderItems(false)}
           {renderItems(true)}
         </div>
