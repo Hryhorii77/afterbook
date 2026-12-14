@@ -16,6 +16,12 @@ export const ETH_USD_FEED = getAddress('0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb
 /** Uniswap v3 WETH/USDC 0.05% on Base (token0 WETH, token1 USDC; factory 0x33128a8f…; ~$750k USDC, 2026-12-13). */
 export const WETH_USDC_POOL = getAddress('0xd0b53D9277642d899DF5C87A3966A349A798F224');
 
+/** Chainlink's L2 Sequencer Uptime Status Feed on Base (answer 0 = up, 1 = down; read 2026-12-14). */
+export const SEQUENCER_UPTIME_FEED = getAddress('0xBCF85224fc0756B9Fa45aA7892530B47e10b6433');
+/** After Base's sequencer comes back up, prices are not trusted for this long (Chainlink's suggested grace period): the
+ *  feed may still carry a price from before the outage. */
+export const SEQUENCER_GRACE_S = 3_600;
+
 /** The feed and the pool may differ by at most this much (bp of the feed's price). */
 export const MAX_ETH_PRICE_GAP_BPS = 50;
 /** The feed's answer may be at most this old: twice its 20-minute heartbeat. */
@@ -40,7 +46,15 @@ const feedAbi = parseAbi(['function latestRoundData() view returns (uint80 round
 const poolAbi = parseAbi(['function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16, uint16, uint16, uint8, bool unlocked)']);
 
 /** USD per ETH from the feed's round and the pool's sqrtPriceX96, or the reason to refuse. Pure, for the tests. */
-export function ethUsdFrom(feed: { answer: bigint; updatedAt: bigint }, sqrtPriceX96: bigint, nowS: number): { price: number } | { problem: string } {
+export function ethUsdFrom(
+  feed: { answer: bigint; updatedAt: bigint },
+  sqrtPriceX96: bigint,
+  nowS: number,
+  sequencer: { answer: bigint; startedAt: bigint },
+): { price: number } | { problem: string } {
+  // Base's sequencer down, or back up less than an hour ago: the feed's price can't be trusted yet.
+  if (sequencer.answer !== BigInt(0)) return { problem: 'Base’s sequencer is down, so the ETH price can’t be trusted' };
+  if (sequencer.startedAt <= BigInt(0) || nowS - Number(sequencer.startedAt) < SEQUENCER_GRACE_S) return { problem: 'Base’s sequencer restarted recently, so the ETH price can’t be trusted yet' };
   if (feed.answer <= BigInt(0)) return { problem: 'the ETH price feed has no price' };
   const age = nowS - Number(feed.updatedAt);
   if (!(age <= MAX_FEED_AGE_S)) return { problem: 'the ETH price feed is out of date' };
@@ -55,18 +69,20 @@ export function ethUsdFrom(feed: { answer: bigint; updatedAt: bigint }, sqrtPric
   return { price };
 }
 
-/** Reads the feed and the pool with the caller's client (the server's, or the browser's own public RPC) and returns USD
- *  per ETH; throws a message safe to show when either fails or they disagree. */
 /** The one call readEthUsd makes: any client with a `readContract` (viem's on the server, wagmi's in the browser, a test's). */
 type ReadClient = { readContract: (args: { address: `0x${string}`; abi: typeof feedAbi | typeof poolAbi; functionName: string }) => Promise<unknown> };
 
+/** Reads the sequencer's status, the feed and the pool with the caller's client (the server's, or the browser's own public
+ *  RPC) and returns USD per ETH; throws a message safe to show when any read fails, the sequencer isn't trusted, or the
+ *  feed and pool disagree. */
 export async function readEthUsd(client: unknown, nowS = Math.floor(Date.now() / 1000)): Promise<number> {
   const c = client as ReadClient;
-  const [round, slot0] = await Promise.all([
+  const [seq, round, slot0] = await Promise.all([
+    c.readContract({ address: SEQUENCER_UPTIME_FEED, abi: feedAbi, functionName: 'latestRoundData' }) as Promise<readonly [bigint, bigint, bigint, bigint, bigint]>,
     c.readContract({ address: ETH_USD_FEED, abi: feedAbi, functionName: 'latestRoundData' }) as Promise<readonly [bigint, bigint, bigint, bigint, bigint]>,
     c.readContract({ address: WETH_USDC_POOL, abi: poolAbi, functionName: 'slot0' }) as Promise<readonly [bigint, ...unknown[]]>,
   ]);
-  const r = ethUsdFrom({ answer: round[1], updatedAt: round[3] }, slot0[0], nowS);
+  const r = ethUsdFrom({ answer: round[1], updatedAt: round[3] }, slot0[0], nowS, { answer: seq[1], startedAt: seq[2] });
   if ('problem' in r) throw new Error(r.problem);
   return r.price;
 }

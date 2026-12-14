@@ -14,6 +14,8 @@ import {
   MIN_ETH_RESERVE_WEI,
   NATIVE_ETH,
   readEthUsd,
+  SEQUENCER_GRACE_S,
+  SEQUENCER_UPTIME_FEED,
   WETH_USDC_POOL,
 } from '../lib/swap/ethPay';
 import { checkSwapCalldata, decodeSwapCall, KYBER_ROUTER, parseSwapRequest, swapValueOf, tokensFor, type SwapRequest, type SwapTx } from '../lib/swap/swap';
@@ -60,37 +62,47 @@ afterEach(() => vi.unstubAllEnvs());
 // sqrtPriceX96 for USDC per WETH = p (token0 WETH 18 dp, token1 USDC 6 dp): sqrt(p / 1e12) * 2^96.
 const sqrtFor = (p: number) => BigInt(Math.round(Math.sqrt(p / 1e12) * 2 ** 96));
 const NOW = 1_800_000_000;
+/** Base's sequencer up for a day. */
+const SEQ_UP = { answer: BigInt(0), startedAt: BigInt(NOW - 86_400) };
 
 describe('ethUsdFrom: Chainlink, cross-checked with the WETH/USDC pool', () => {
   const feed = (usd: number, age = 60) => ({ answer: BigInt(Math.round(usd * 1e8)), updatedAt: BigInt(NOW - age) });
   it('returns the feed price when the pool agrees', () => {
-    expect(ethUsdFrom(feed(1478.34), sqrtFor(1478.21), NOW)).toEqual({ price: 1478.34 });
+    expect(ethUsdFrom(feed(1478.34), sqrtFor(1478.21), NOW, SEQ_UP)).toEqual({ price: 1478.34 });
     // Just inside the limit.
-    expect('price' in ethUsdFrom(feed(1500), sqrtFor(1500 * (1 + (MAX_ETH_PRICE_GAP_BPS - 1) / 10_000)), NOW)).toBe(true);
+    expect('price' in ethUsdFrom(feed(1500), sqrtFor(1500 * (1 + (MAX_ETH_PRICE_GAP_BPS - 1) / 10_000)), NOW, SEQ_UP)).toBe(true);
   });
   it('refuses when the two disagree by more than 0.5%, either way', () => {
-    expect(ethUsdFrom(feed(1500), sqrtFor(1510), NOW)).toEqual({ problem: expect.stringMatching(/disagree/) });
-    expect(ethUsdFrom(feed(1500), sqrtFor(1490), NOW)).toEqual({ problem: expect.stringMatching(/disagree/) });
+    expect(ethUsdFrom(feed(1500), sqrtFor(1510), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/disagree/) });
+    expect(ethUsdFrom(feed(1500), sqrtFor(1490), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/disagree/) });
   });
   it('refuses a stale, future, zero or negative feed answer, and a pool with no price', () => {
-    expect(ethUsdFrom(feed(1500, MAX_FEED_AGE_S + 1), sqrtFor(1500), NOW)).toEqual({ problem: expect.stringMatching(/out of date/) });
-    expect(ethUsdFrom(feed(1500, -120), sqrtFor(1500), NOW)).toEqual({ problem: expect.stringMatching(/out of date/) });
-    expect(ethUsdFrom({ answer: BigInt(0), updatedAt: BigInt(NOW) }, sqrtFor(1500), NOW)).toEqual({ problem: expect.stringMatching(/no price/) });
-    expect(ethUsdFrom({ answer: BigInt(-1), updatedAt: BigInt(NOW) }, sqrtFor(1500), NOW)).toEqual({ problem: expect.stringMatching(/no price/) });
-    expect(ethUsdFrom(feed(1500), BigInt(0), NOW)).toEqual({ problem: expect.stringMatching(/could not be read/) });
+    expect(ethUsdFrom(feed(1500, MAX_FEED_AGE_S + 1), sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/out of date/) });
+    expect(ethUsdFrom(feed(1500, -120), sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/out of date/) });
+    expect(ethUsdFrom({ answer: BigInt(0), updatedAt: BigInt(NOW) }, sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/no price/) });
+    expect(ethUsdFrom({ answer: BigInt(-1), updatedAt: BigInt(NOW) }, sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/no price/) });
+    expect(ethUsdFrom(feed(1500), BigInt(0), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/could not be read/) });
+  });
+  it('refuses while Base’s sequencer is down, or for an hour after it comes back', () => {
+    const ok = { answer: BigInt(150_000_000_000), updatedAt: BigInt(NOW - 60) };
+    expect(ethUsdFrom(ok, sqrtFor(1500), NOW, { answer: BigInt(1), startedAt: BigInt(NOW - 86_400) })).toEqual({ problem: expect.stringMatching(/sequencer is down/) });
+    expect(ethUsdFrom(ok, sqrtFor(1500), NOW, { answer: BigInt(0), startedAt: BigInt(NOW - SEQUENCER_GRACE_S + 1) })).toEqual({ problem: expect.stringMatching(/restarted recently/) });
+    expect(ethUsdFrom(ok, sqrtFor(1500), NOW, { answer: BigInt(0), startedAt: BigInt(0) })).toEqual({ problem: expect.stringMatching(/restarted recently/) });
+    expect(ethUsdFrom(ok, sqrtFor(1500), NOW, { answer: BigInt(0), startedAt: BigInt(NOW - SEQUENCER_GRACE_S) })).toEqual({ price: 1500 });
   });
   it('readEthUsd reads exactly the pinned feed and pool, and throws the reason to refuse', async () => {
     const calls: string[] = [];
     const client = (pool: number) => ({
       readContract: async ({ address, functionName }: { address: string; functionName: string }) => {
         calls.push(`${address}:${functionName}`);
+        if (address === SEQUENCER_UPTIME_FEED) return [BigInt(1), BigInt(0), BigInt(NOW - 86_400), BigInt(NOW - 86_400), BigInt(1)];
         if (address === ETH_USD_FEED) return [BigInt(1), BigInt(150_000_000_000), BigInt(0), BigInt(NOW - 10), BigInt(1)];
         if (address === WETH_USDC_POOL) return [sqrtFor(pool), 0, 0, 0, 0, 0, true];
         throw new Error('unexpected read');
       },
     });
     expect(await readEthUsd(client(1500.5), NOW)).toBe(1500);
-    expect(calls.sort()).toEqual([`${ETH_USD_FEED}:latestRoundData`, `${WETH_USDC_POOL}:slot0`].sort());
+    expect(calls.sort()).toEqual([`${ETH_USD_FEED}:latestRoundData`, `${SEQUENCER_UPTIME_FEED}:latestRoundData`, `${WETH_USDC_POOL}:slot0`].sort());
     await expect(readEthUsd(client(1600), NOW)).rejects.toThrow(/disagree/);
   });
 });

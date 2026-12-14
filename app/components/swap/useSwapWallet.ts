@@ -99,7 +99,7 @@ export async function buildSwap(body: {
     // Paid with ETH: the ETH price, read here too (Chainlink, cross-checked with the WETH/USDC pool), never the server's.
     const ethUsd = payEth
       ? await readEthUsd(client).catch((e: Error) => {
-          throw new Error(`${/ETH price/.test(e.message) ? e.message.charAt(0).toUpperCase() + e.message.slice(1) : 'The ETH price couldn’t be read'}. This swap was not sent; try again in a moment.`);
+          throw new Error(`${/ETH price|sequencer/.test(e.message) ? e.message.charAt(0).toUpperCase() + e.message.slice(1) : 'The ETH price couldn’t be read'}. This swap was not sent; try again in a moment.`);
         })
       : undefined;
     // The stock's own pool, read here from public RPC (never the server), walked for exactly this amount.

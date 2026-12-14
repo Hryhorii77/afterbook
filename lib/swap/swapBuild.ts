@@ -46,7 +46,7 @@ async function ethUsdFor(req: SwapRequest, { cached = false }: { cached?: boolea
     return price;
   } catch (err) {
     // No "try again" here: the panel's preview already says it retries, and a build's error is shown as it is.
-    throw new SwapError(err instanceof Error && /ETH price/.test(err.message) ? err.message : 'the ETH price could not be read', 503);
+    throw new SwapError(err instanceof Error && /ETH price|sequencer/.test(err.message) ? err.message : 'the ETH price could not be read', 503);
   }
 }
 
