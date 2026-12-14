@@ -47,10 +47,38 @@ describe('scanNextEarnings', () => {
       return d === '2026-11-17' || d === '2026-11-20' ? new Set(['NVDA']) : new Set();
     });
     expect(EARNINGS_SCAN_DAYS).toBe(15);
-    expect(seen).toHaveLength(15);
-    expect(seen.at(-1)).toBe('2026-11-22');
+    // 15 days, plus the failed day tried once more.
+    expect(seen).toHaveLength(16);
+    expect(seen.filter((d) => d === '2026-11-09')).toHaveLength(2);
+    expect(seen.includes('2026-11-22')).toBe(true);
     expect(next).toEqual(new Map([['NVDA', '2026-11-17']]));
     expect(failedDays).toEqual(['2026-11-09']);
+  });
+});
+
+describe('scanNextEarnings retries and runs days at once', () => {
+  it('a day that fails once and then answers is not a failed day; at most five fetches run at a time', async () => {
+    const { scanNextEarnings, EARNINGS_SCAN_CONCURRENCY } = await vi.importActual<typeof import('../lib/stocks/earningsCalendar')>('../lib/stocks/earningsCalendar');
+    const now = Date.parse('2026-11-08T13:00:00Z');
+    const tries = new Map<string, number>();
+    let open = 0;
+    let most = 0;
+    const { next, failedDays } = await scanNextEarnings(['NVDA'], now, async (d) => {
+      open++;
+      most = Math.max(most, open);
+      await new Promise((r) => setTimeout(r, 5));
+      open--;
+      const n = (tries.get(d) ?? 0) + 1;
+      tries.set(d, n);
+      if (d === '2026-11-10' && n === 1) throw new Error('timeout');
+      if (d === '2026-11-11') return null;
+      // Two report days: the earliest wins even though later days may finish first.
+      return d === '2026-11-10' || d === '2026-11-20' ? new Set(['NVDA']) : new Set();
+    });
+    expect(most).toBe(EARNINGS_SCAN_CONCURRENCY);
+    expect(next).toEqual(new Map([['NVDA', '2026-11-10']]));
+    expect(failedDays).toEqual(['2026-11-11']);
+    expect(tries.get('2026-11-11')).toBe(2);
   });
 });
 
