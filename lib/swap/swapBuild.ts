@@ -5,7 +5,8 @@
 import 'server-only';
 import { getAddress, type Hex } from 'viem';
 import type { CbStock } from '../stocks/tokens';
-import { getCachedPoolState, poolDepth } from '../market/quote';
+import { getCachedPoolState, getClient, poolDepth } from '../market/quote';
+import { ETH_PRICE_QUOTE_CACHE_MS, ethToUsd, readEthUsd } from './ethPay';
 import { KYBER_SOURCE, kyberBase, kyberHeaders, logKyberFailure, redactKyber } from './kyberClient';
 import {
   checkSwapCalldata,
@@ -24,7 +25,29 @@ import {
 
 /** Afterbook's fee for this request: never on a meme buy (the owner has not decided one), else swapFee(). */
 function feeFor(req: SwapRequest): SwapFee | null {
-  return req.meme ? null : swapFee();
+  const fee = req.meme ? null : swapFee();
+  // A fee on an ETH buy would be charged in ETH, which no check here (or in the browser) allows for yet.
+  if (fee && req.payWith === 'ETH') throw new SwapError('paying with ETH is off while Afterbook charges a fee', 400);
+  return fee;
+}
+
+/** USD per ETH for a buy paid with ETH: Chainlink's feed, cross-checked with the WETH/USDC pool (ethPay.ts). A failed
+ *  read or a disagreement refuses (503: try again), never guesses. */
+let lastEthUsd: { price: number; at: number } | null = null;
+
+/** `cached`: the quote preview, polled every 15 s per open panel, may reuse a read up to ETH_PRICE_QUOTE_CACHE_MS old
+ *  (per server instance); a build always reads fresh. */
+async function ethUsdFor(req: SwapRequest, { cached = false }: { cached?: boolean } = {}): Promise<number | undefined> {
+  if (req.payWith !== 'ETH') return undefined;
+  if (cached && lastEthUsd && Date.now() - lastEthUsd.at < ETH_PRICE_QUOTE_CACHE_MS) return lastEthUsd.price;
+  try {
+    const price = await readEthUsd(getClient());
+    lastEthUsd = { price, at: Date.now() };
+    return price;
+  } catch (err) {
+    // No "try again" here: the panel's preview already says it retries, and a build's error is shown as it is.
+    throw new SwapError(err instanceof Error && /ETH price/.test(err.message) ? err.message : 'the ETH price could not be read', 503);
+  }
 }
 
 async function kyber<T>(path: string, init?: { body: unknown }): Promise<T> {
@@ -104,7 +127,7 @@ export function preferLighterRoute(first: { gas?: string; amountOut: string }, a
   return BigInt(alt.amountOut) * BigInt(10_000) >= BigInt(first.amountOut) * BigInt(10_000 - LIGHTER_ROUTE_MAX_WORSE_BP);
 }
 
-async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false }: { lighter?: boolean } = {}): Promise<{ summary: RouteSummary; quote: SwapQuote }> {
+async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false, preview = false }: { lighter?: boolean; preview?: boolean } = {}): Promise<{ summary: RouteSummary; quote: SwapQuote }> {
   const { tokenIn, tokenOut } = tokensFor(req);
   const params = new URLSearchParams({ tokenIn, tokenOut, amountIn: req.amountIn.toString() });
   if (fee) {
@@ -138,7 +161,10 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
       // A failed or malformed second answer keeps the first route.
     }
   }
-  const usdIn = Number(summary.amountInUsd);
+  // Paid with ETH: the caps use the ETH's value at Chainlink's price, or KyberSwap's own USD figure when that is higher
+  // (never the lower of the two), so neither a lagging feed nor KyberSwap's pricing can let a buy past a cap.
+  const ethUsd = await ethUsdFor(req, { cached: preview });
+  const usdIn = ethUsd != null ? Math.max(ethToUsd(req.amountIn, ethUsd), Number(summary.amountInUsd) || 0) : Number(summary.amountInUsd);
   const cap = req.meme ? MAX_MEME_SWAP_USD : MAX_SWAP_USD;
   if (!(usdIn > 0) || usdIn > cap) throw new SwapError(`${req.meme ? 'meme buys' : 'swaps'} are limited to $${cap.toLocaleString('en-US')} each`, 400);
   if (!req.meme && req.side === 'buy') {
@@ -159,12 +185,13 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
       side: req.side,
       amountIn: summary.amountIn,
       amountOut: summary.amountOut,
-      amountInUsd: usdIn,
+      amountInUsd: ethUsd != null ? ethToUsd(req.amountIn, ethUsd) : usdIn,
       amountOutUsd: Number(summary.amountOutUsd),
       gasUsd: Number(summary.gasUsd),
       feeBps: fee?.bps ?? 0,
       venues: [...new Set(summary.route.flat().map((h) => h.exchange))],
       ...(typeof summary.gas === 'string' ? { routeGas: summary.gas } : {}),
+      ...(ethUsd != null ? { payWith: 'ETH' as const, ethUsd } : {}),
     },
   };
 }
@@ -172,7 +199,7 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
 /** `lighter`: the site's preview (/api/swap/quote) picks its route the way the site's build does, so the review card
  *  doesn't differ from the preview by the lighter route's up-to-5 bp (2026-12-07). */
 export async function quoteSwap(req: SwapRequest, { lighter = false }: { lighter?: boolean } = {}): Promise<SwapQuote> {
-  return (await getRoute(req, feeFor(req), { lighter })).quote;
+  return (await getRoute(req, feeFor(req), { lighter, preview: true })).quote;
 }
 
 /** Builds the swap transaction for `account` and refuses it unless the decoded calldata is exactly
@@ -189,9 +216,11 @@ export async function buildSwap(req: SwapRequest, account: `0x${string}`, { dead
     { body: { routeSummary: summary, sender: account, recipient: account, slippageTolerance: req.slippageBps, source: KYBER_SOURCE, ...(deadline != null ? { deadline } : {}) } },
   );
   if (getAddress(built.routerAddress) !== KYBER_ROUTER) throw new SwapError('unexpected router');
-  if (built.transactionValue !== '0') throw new SwapError('swap must not send ETH');
+  // The ETH the transaction sends: exactly the amount paid for a buy paid with ETH, none for anything else.
+  const value = req.payWith === 'ETH' ? req.amountIn.toString() : '0';
+  if (built.transactionValue !== value) throw new SwapError(req.payWith === 'ETH' ? 'the swap’s ETH value does not match the amount' : 'swap must not send ETH');
 
-  const minAmountOut = checkSwapCalldata(req, account, fee, built.data, BigInt(summary.amountOut));
-  return { quote, to: KYBER_ROUTER, data: built.data, minAmountOut: minAmountOut.toString(), spender: KYBER_ROUTER, tokenIn: tokensFor(req).tokenIn };
+  const minAmountOut = checkSwapCalldata(req, account, fee, built.data, BigInt(summary.amountOut), BigInt(built.transactionValue));
+  return { quote, to: KYBER_ROUTER, data: built.data, minAmountOut: minAmountOut.toString(), spender: KYBER_ROUTER, tokenIn: tokensFor(req).tokenIn, value };
 }
 

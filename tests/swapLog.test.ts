@@ -334,3 +334,52 @@ describe('logSwap', () => {
     expect(ok.ok && ok.records.map((x) => x.hash)).toEqual([`${HASH}:0`]);
   });
 });
+
+describe('buys paid with ETH (2026-12-13)', () => {
+  const NATIVE = getAddress('0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE');
+  const WEI = BigInt(50_000_000_000_000_000);
+  const ethBuy = encodeFunctionData({
+    abi: routerAbi,
+    functionName: 'swap',
+    args: [{
+      callTarget: EXEC, approveTarget: EXEC, targetData: '0x', clientData: '0x',
+      desc: {
+        srcToken: NATIVE, dstToken: getAddress(getStock('NVDAc')!.tokenAddress), srcReceivers: [], srcAmounts: [],
+        feeReceivers: [], feeAmounts: [], dstReceiver: ACCOUNT, amount: WEI, minReturnAmount: BigInt(1), flags: BigInt(512), permit: '0x',
+      },
+    }],
+  });
+  const ranEvent = () => {
+    const topics = encodeEventTopics({ abi: swappedAbi, eventName: 'Swapped' });
+    const data = encodeAbiParameters(
+      [{ type: 'address' }, { type: 'address' }, { type: 'address' }, { type: 'address' }, { type: 'uint256' }, { type: 'uint256' }],
+      [ACCOUNT, NATIVE, getAddress(getStock('NVDAc')!.tokenAddress), ACCOUNT, WEI, BigInt(1)],
+    );
+    return { address: KYBER_ROUTER, topics: topics as [Hex, ...Hex[]], data };
+  };
+  const rememberEth = (payWith: 'ETH' | null = 'ETH') =>
+    rememberBuiltSwap({ data: ethBuy, quote: { symbol: 'NVDAc', side: 'buy', feeBps: 0, amountInUsd: 73.9, ...(payWith ? { payWith } : {}) } } as unknown as SwapTx, ACCOUNT, 'stock');
+
+  it('logs an ETH buy sent straight to the router at the build’s USD value, marked as paid with ETH, and counts it', async () => {
+    await rememberEth();
+    mine({ to: KYBER_ROUTER, from: ACCOUNT, input: withCode(ethBuy) }, [ranEvent()]);
+    const res = await logSwap(HASH);
+    expect(res.ok && res.records.map((x) => [x.symbol, x.side, x.usd, x.payWith])).toEqual([['NVDAc', 'buy', 73.9, 'ETH']]);
+    const s = await swapStats(7);
+    expect(s?.ethBuys).toEqual({ swaps: 1, volumeUsd: 73.9, traders: 1 });
+  });
+  it('reads an ETH buy inside a smart account’s operation only when it carries exactly the ETH it spends', async () => {
+    const ok = handleOps(batch([{ target: KYBER_ROUTER, value: WEI, data: withCode(ethBuy) }]));
+    expect(routerCalls({ to: EP, from: BUNDLER, input: ok }, [opEvent(true)])).toEqual([{ account: ACCOUNT, input: withCode(ethBuy), deployedBy: null }]);
+    for (const value of [WEI - BigInt(1), WEI + BigInt(1)]) {
+      const off = handleOps(batch([{ target: KYBER_ROUTER, value, data: withCode(ethBuy) }]));
+      expect(routerCalls({ to: EP, from: BUNDLER, input: off }, [opEvent(true)])).toEqual([]);
+    }
+  });
+  it('refuses an ETH buy whose build was not marked as paid with ETH', async () => {
+    await rememberEth(null);
+    mine({ to: KYBER_ROUTER, from: ACCOUNT, input: withCode(ethBuy) }, [ranEvent()]);
+    const res = await logSwap(HASH);
+    expect(!res.ok && res.reason).toBe('not the swap Afterbook built');
+  });
+});

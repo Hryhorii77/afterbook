@@ -1,0 +1,48 @@
+'use client';
+
+// The wallet reads a stock buy paid with ETH needs (2026-12-13, lib/swap/ethPay.ts): the connected wallet's ETH on
+// Base, and how much of it Max keeps back for the network fee, from the current fees rather than a guess.
+import { useEffect, useState } from 'react';
+import { useAccount, useBalance, usePublicClient } from 'wagmi';
+import { base } from 'wagmi/chains';
+import { parseAbi } from 'viem';
+import { ethGasReserve, MIN_ETH_RESERVE_WEI, RESERVE_L1_BYTES } from '@/lib/swap/ethPay';
+import { gasLimitFor } from '@/lib/swap/dryRun';
+
+/** Base's GasPriceOracle predeploy: `getL1FeeUpperBound(size)` is the most the L1 data fee can be for that many bytes. */
+const GAS_PRICE_ORACLE = '0x420000000000000000000000000000000000000F' as const;
+const oracleAbi = parseAbi(['function getL1FeeUpperBound(uint256 unsignedTxSize) view returns (uint256)']);
+
+/** The connected wallet's ETH on Base (wei), and a refetch. */
+export function useEthBalance(enabled: boolean) {
+  const { address } = useAccount();
+  const { data, refetch } = useBalance({ address, chainId: base.id, query: { enabled: enabled && !!address } });
+  return { ethBalance: data?.value, refetchEth: refetch };
+}
+
+/** The ETH Max keeps back for the swap's fee (ethGasReserve): the gas limit the site would send for this route (twice
+ *  KyberSwap's estimate plus 30k; 1.5M before there is a route) at three times the current max fee, plus twice the L1
+ *  data fee bound, never under 0.0002 ETH. Re-read every 30 s while `enabled`; the floor until the first read. */
+export function useEthReserve(enabled: boolean, routeGas: bigint | undefined): bigint {
+  const client = usePublicClient({ chainId: base.id });
+  const [fees, setFees] = useState<{ maxFee?: bigint; l1?: bigint }>({});
+  useEffect(() => {
+    if (!enabled || !client) return;
+    let cancelled = false;
+    const load = async () => {
+      const [f, l1] = await Promise.all([
+        client.estimateFeesPerGas().catch(() => null),
+        client.readContract({ address: GAS_PRICE_ORACLE, abi: oracleAbi, functionName: 'getL1FeeUpperBound', args: [RESERVE_L1_BYTES] }).catch(() => undefined),
+      ]);
+      if (!cancelled) setFees({ maxFee: f?.maxFeePerGas ?? undefined, l1 });
+    };
+    void load();
+    const every = setInterval(load, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(every);
+    };
+  }, [enabled, client]);
+  if (!enabled) return MIN_ETH_RESERVE_WEI;
+  return ethGasReserve(routeGas != null ? gasLimitFor(routeGas) : undefined, fees.maxFee, fees.l1);
+}

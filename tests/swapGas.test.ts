@@ -91,8 +91,12 @@ describe('approvalGasLimitFor', () => {
 // measured with KyberSwap's estimate for that same route.
 describe('site swap wiring', () => {
   const src = readFileSync(new URL('../app/components/swap/useSwapWallet.ts', import.meta.url), 'utf8');
-  it('sendSwap passes the route estimate of the tx it sends into swapGas, and swapGas into swapGasLimit', () => {
-    expect(src).toMatch(/await swapGas\(tx\.to, data, approvalBlock, routeGasOf\(tx\.quote\.routeGas\)\)/);
-    expect(src).toMatch(/swapGasLimit\(r\?\.status === 'success' \? r\.gasUsed : undefined, eth, fees\.maxFeePerGas, routeGas\)/);
+  it('sendSwap passes the route estimate and the ETH value of the tx it sends into swapGas, and swapGas into swapGasLimit', () => {
+    expect(src).toMatch(/const value = swapValueOf\(tx\);/);
+    expect(src).toMatch(/await swapGas\(tx\.to, data, approvalBlock, routeGasOf\(tx\.quote\.routeGas\), value\)/);
+    expect(src).toMatch(/sendTransactionAsync\(\{ to: tx\.to, data, value, chainId: base\.id/);
+    // An ETH buy's own ETH is not there for gas: the balance check uses what is left after it.
+    expect(src).toMatch(/swapGasLimit\(r\?\.status === 'success' \? r\.gasUsed : undefined, eth > value \? eth - value : BigInt\(0\), fees\.maxFeePerGas, routeGas\)/);
+    expect(src).toMatch(/simulateCalls\(\{ account: address, calls: \[\{ to, data, value \}\] \}\)/);
   });
 });

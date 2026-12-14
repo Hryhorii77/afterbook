@@ -29,13 +29,14 @@ import { getPublicClient, waitForCallsStatus } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { concat, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
-import { KYBER_ROUTER, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
-import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAtomically, type BatchCall } from '@/lib/swap/basketBatch';
+import { isEthBuy, KYBER_ROUTER, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
+import { CARD_MAX_AGE_MS, ETH_CARD_MAX_AGE_MS, NATIVE_ETH, readEthUsd } from '@/lib/swap/ethPay';
+import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAtomically, ethBuyBatchCalls, type BatchCall } from '@/lib/swap/basketBatch';
 import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
-import { poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
+import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -67,6 +68,8 @@ export async function buildSwap(body: {
   /** A meme buy: the meme's address, and the token it is paid with (USDC or its pool's stock token). */
   meme?: `0x${string}`;
   payToken?: `0x${string}`;
+  /** 'ETH' on a stock buy: paid with native ETH (amountIn in wei). A meme buy's payWith is its own (USDC or its stock). */
+  payWith?: string;
   [k: string]: unknown;
 }): Promise<SwapTx> {
   const account = body.account;
@@ -74,10 +77,12 @@ export async function buildSwap(body: {
   // The tokens the calldata must trade, from the person's own request, never from the server's answer.
   const stock = body.symbol ? getStock(body.symbol) : undefined;
   const usdc = USDC.address as `0x${string}`;
+  const payEth = !!stock && body.payWith === 'ETH';
+  if (payEth && body.side !== 'buy') throw new Error('Refused: only a stock buy can be paid with ETH.');
   const tokens = stock
     ? body.side === 'sell'
       ? { tokenIn: stock.tokenAddress, tokenOut: usdc }
-      : { tokenIn: usdc, tokenOut: stock.tokenAddress }
+      : { tokenIn: payEth ? NATIVE_ETH : usdc, tokenOut: stock.tokenAddress }
     : body.meme && body.payToken
       ? { tokenIn: body.payToken, tokenOut: body.meme }
       : null;
@@ -89,16 +94,26 @@ export async function buildSwap(body: {
   const floor = signedFloorProblem(tx, { amountIn: body.amountIn, account, slippageBps: body.slippageBps, ...tokens });
   if (floor) throw new Error(`Refused: ${floor}. This swap was not sent.`);
   if (stock) {
-    if (tx.quote.symbol !== stock.symbol || tx.quote.side !== body.side) throw new Error('Refused: the server built a different trade. This swap was not sent.');
+    if (tx.quote.symbol !== stock.symbol || tx.quote.side !== body.side || (tx.quote.payWith === 'ETH') !== payEth) throw new Error('Refused: the server built a different trade. This swap was not sent.');
+    const client = getPublicClient(wagmiConfig, { chainId: base.id }) as unknown as Parameters<typeof readPoolState>[1];
+    // Paid with ETH: the ETH price, read here too (Chainlink, cross-checked with the WETH/USDC pool), never the server's.
+    const ethUsd = payEth
+      ? await readEthUsd(client).catch((e: Error) => {
+          throw new Error(`${/ETH price/.test(e.message) ? e.message.charAt(0).toUpperCase() + e.message.slice(1) : 'The ETH price couldn’t be read'}. This swap was not sent; try again in a moment.`);
+        })
+      : undefined;
     // The stock's own pool, read here from public RPC (never the server), walked for exactly this amount.
     const pool = await (async () => {
-      const client = getPublicClient(wagmiConfig, { chainId: base.id }) as unknown as Parameters<typeof readPoolState>[1];
       const state = await readPoolState(stock, client);
       return { state, dist: await getLiquidityDistribution(stock, state, client, true) };
     })().catch(() => {
       throw new Error(`Couldn't read ${stock.symbol}'s pool to check the quote. This swap was not sent; try again.`);
     });
-    const gap = poolFillProblem(tx, stock, pool.state, pool.dist);
+    if (ethUsd != null) {
+      const cap = ethCapProblem(tx, stock, pool.state, ethUsd);
+      if (cap) throw new Error(`Refused: ${cap}. This swap was not sent.`);
+    }
+    const gap = poolFillProblem(tx, stock, pool.state, pool.dist, ethUsd);
     if (gap) throw new Error(`Refused: ${gap}. This swap was not sent.`);
   }
   return tx;
@@ -142,6 +157,8 @@ export function useSwapWallet() {
 
   /** What the router may spend of `token` from the connected wallet, read from the chain now. */
   const routerAllowance = async (token: `0x${string}`): Promise<bigint> => {
+    // ETH has no allowance and is never approved: a caller must not ask (needsApproval answers false for it).
+    if (getAddress(token) === NATIVE_ETH) throw new Error('Refused: ETH is never approved.');
     if (!address) return BigInt(0);
     return (await client().readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [address, KYBER_ROUTER] })) as bigint;
   };
@@ -193,7 +210,7 @@ export function useSwapWallet() {
    *  batches atomically, a contract, or Coinbase's EIP-7702 smart wallet: they set their own limits; any other
    *  EIP-7702 account is a plain sender), a dry run that failed or couldn't run, a limit over 3M, too little ETH for
    *  it, or no answer within 3 seconds (7 right after an approval). Never blocks a swap. */
-  const swapGas = async (to: `0x${string}`, data: Hex, atLeastBlock?: bigint, routeGas?: bigint): Promise<bigint | undefined> => {
+  const swapGas = async (to: `0x${string}`, data: Hex, atLeastBlock?: bigint, routeGas?: bigint, value: bigint = BigInt(0)): Promise<bigint | undefined> => {
     if (!address || canBatch) return undefined;
     const measure = async (): Promise<bigint | undefined> => {
       const c = client();
@@ -201,14 +218,15 @@ export function useSwapWallet() {
       if (atLeastBlock != null && !(await reachesBlock(() => c.getBlockNumber({ cacheTime: 0 }), atLeastBlock, 8, 500))) return undefined;
       const [code, sim, eth, fees] = await Promise.all([
         c.getCode({ address }),
-        c.simulateCalls({ account: address, calls: [{ to, data }] }),
+        c.simulateCalls({ account: address, calls: [{ to, data, value }] }),
         c.getBalance({ address }),
         c.estimateFeesPerGas(),
       ]);
       const lower = (code ?? '0x').toLowerCase();
       if (lower !== '0x' && (!lower.startsWith('0xef0100') || lower === COINBASE_7702_DESIGNATOR)) return undefined;
       const r = sim.results[0];
-      return swapGasLimit(r?.status === 'success' ? r.gasUsed : undefined, eth, fees.maxFeePerGas, routeGas);
+      // The ETH a buy paid with ETH sends is not there for gas: only what is left after it counts.
+      return swapGasLimit(r?.status === 'success' ? r.gasUsed : undefined, eth > value ? eth - value : BigInt(0), fees.maxFeePerGas, routeGas);
     };
     try {
       // 3 seconds to measure, plus up to 4 more right after an approval (as long as the main dry run waits for its block).
@@ -225,8 +243,10 @@ export function useSwapWallet() {
   const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint): Promise<Hex> => {
     if (getAddress(tx.to) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
     const data = concat([tx.data, BUILDER_CODE_SUFFIX]);
-    const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas));
-    const hash = await sendTransactionAsync({ to: tx.to, data, value: BigInt(0), chainId: base.id, ...(gas ? { gas } : {}) });
+    // Exactly the ETH a buy paid with ETH spends (checked against its calldata), else none.
+    const value = swapValueOf(tx);
+    const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas), value);
+    const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) });
     onSigned?.(hash);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
     let byBundler = false;
@@ -336,7 +356,11 @@ export function useSwapWallet() {
     await approveExact(token, BigInt(0), revertedMessage, onSigned);
   };
 
-  return { address, ensureBase, routerAllowance, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
+  /** Whether `tx` needs an exact approval before its swap: never for ETH, else when the router can't already spend its amount. */
+  const needsApproval = async (tx: SwapTx): Promise<boolean> =>
+    isEthBuy(tx) ? false : (await routerAllowance(tx.tokenIn)) < BigInt(tx.quote.amountIn);
+
+  return { address, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
 }
 
 /** Wording for a run that stops: what the panel says and what the toast says. */
@@ -461,6 +485,9 @@ export function useReviewedSwap(opts: {
     });
 
   const oneSignature = !!opts.oneSignature && wallet.canBatch;
+  /** How old a card may be before it is rebuilt for signing: 30 s when paid with ETH (its price moves while the card
+   *  waits, and every rebuild runs the caps again at a fresh ETH price), else a minute. */
+  const maxCardAge = (tx: SwapTx) => (isEthBuy(tx) ? ETH_CARD_MAX_AGE_MS : CARD_MAX_AGE_MS);
 
   /** A rebuild held to the reviewed card: the same trade with a minimum at least as good, or the new numbers
    *  are shown and nothing is signed. */
@@ -477,6 +504,12 @@ export function useReviewedSwap(opts: {
 
   /** The calls to dry-run (and, for one signature, to send): the exact approval when `approve`, then the swap. */
   const swapCalls = (tx: SwapTx, approve: boolean): BatchCall[] => {
+    // Paid with ETH: the swap alone, carrying exactly its ETH; never an approval (needsApproval is always false for it,
+    // so a caller asking for one is a bug).
+    if (isEthBuy(tx)) {
+      if (approve) throw new Error('Refused: ETH is never approved.');
+      return ethBuyBatchCalls(tx);
+    }
     if (!approve) return [{ to: tx.to, data: concat([tx.data, BUILDER_CODE_SUFFIX]), value: BigInt(0) }];
     return tx.quote.side === 'sell' ? basketSellBatchCalls([tx], [true]) : basketBatchCalls([tx], true);
   };
@@ -493,11 +526,10 @@ export function useReviewedSwap(opts: {
   };
 
   const confirmOneSignature = async (reviewed: SwapTx) => {
-    const reviewedIn = BigInt(reviewed.quote.amountIn);
-    let tx = Date.now() - reviewedAt > 60_000 ? await rebuildAgainst(reviewed, false) : reviewed;
-    const approve = (await wallet.routerAllowance(reviewed.tokenIn)) < reviewedIn;
+    let tx = Date.now() - reviewedAt > maxCardAge(reviewed) ? await rebuildAgainst(reviewed, false) : reviewed;
+    const approve = await wallet.needsApproval(reviewed);
     tx = await passDryRun(tx, reviewed, approve, false);
-    const calls = approve ? swapCalls(tx, true) : [{ to: tx.to, data: concat([tx.data, BUILDER_CODE_SUFFIX]), value: BigInt(0) }];
+    const calls = swapCalls(tx, approve);
     setBusy('swap');
     let signed = false;
     let hashes: Hex[];
@@ -532,10 +564,10 @@ export function useReviewedSwap(opts: {
       // Everything below uses the reviewed values, never the live input field.
       const reviewedIn = BigInt(review.quote.amountIn);
       let tx = review;
-      let stale = Date.now() - reviewedAt > 60_000;
+      let stale = Date.now() - reviewedAt > maxCardAge(review);
       let approvalDone = false;
       let approvalBlock: bigint | undefined;
-      if ((await wallet.routerAllowance(review.tokenIn)) < reviewedIn) {
+      if (await wallet.needsApproval(review)) {
         setBusy('approve');
         approvalBlock = await wallet.approveExact(review.tokenIn, reviewedIn, opts.texts.approvalReverted);
         stale = true;
