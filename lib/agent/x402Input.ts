@@ -4,6 +4,7 @@
 // words for Claude to answer; an agent's free text would only be prompt surface, and the numbers decide.
 // Unknown parameters are refused, so a typo ("budget=") is a 400 (not charged) instead of a silent default.
 import { parsePlanInput, type PlanInput } from './plan';
+import { PLAN_LIMITS } from './limits';
 import { parseBriefInput, type BriefInput } from './brief';
 import { SECTORS } from '../stocks/sectors';
 import { BASKET_THEMES, unknownParam } from '../server/x402Routes';
@@ -16,7 +17,7 @@ const opt = (params: URLSearchParams, k: string) => params.get(k) ?? undefined;
 export function planFromQuery(params: URLSearchParams, known: (symbol: string) => boolean): PlanInput | string {
   const bad = unknownParam('plan', params);
   if (bad) return bad;
-  return parsePlanInput(
+  const input = parsePlanInput(
     {
       symbols: list(params.get('symbols')),
       budgetUsd: opt(params, 'budgetUsd'),
@@ -26,6 +27,14 @@ export function planFromQuery(params: URLSearchParams, known: (symbol: string) =
     },
     known,
   );
+  if (typeof input === 'string') return input;
+  // A budget under the $10 minimum per stock can't size any buy (sizeLegs skips them all), so a paid plan would charge
+  // for nothing: refused free, before the paywall (precheck) and in the handler. No symbols means the anyCount deepest.
+  const stocks = input.symbols.length || PLAN_LIMITS.anyCount;
+  if (input.budgetUsd < stocks * PLAN_LIMITS.minLegUsd) {
+    return `the budget must be at least $${PLAN_LIMITS.minLegUsd} per stock: $${stocks * PLAN_LIMITS.minLegUsd} for ${stocks} stocks${input.symbols.length ? '' : ' (no symbols means the five deepest pools)'}`;
+  }
+  return input;
 }
 
 export function basketFromQuery(params: URLSearchParams): BriefInput | string {

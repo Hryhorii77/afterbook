@@ -5,7 +5,7 @@ import { syncEarningsMovesForDate } from '@/lib/stocks/earningsHistory';
 import { cronAuthorized } from '@/lib/server/sharedSecret';
 
 export const revalidate = 0;
-// 15 days fetched one after another, each given up to 5 s, plus the history day: 30 s was too tight.
+// 15 days, five at a time, each given up to 20 s and a failed day one retry (Nasdaq takes 8-10 s), plus the history day.
 export const maxDuration = 120;
 
 // How many days back to check for a just-completed report to record into

@@ -21,7 +21,9 @@ export async function fetchNasdaqEarningsForDate(dateStr: string, fetchFn: typeo
   try {
     const res = await fetchFn(`${NASDAQ_HOST}/api/calendar/earnings?date=${dateStr}`, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AfterbookCalendar/1.0)' },
-      signal: AbortSignal.timeout(5000),
+      // Nasdaq answers in 8-10 s from here and from Vercel (2026-12-14): at 5 s every day failed, earnings:syncedAt was
+      // never written, and every plan said it couldn't confirm earnings dates.
+      signal: AbortSignal.timeout(EARNINGS_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const json = await res.json();
@@ -108,26 +110,41 @@ export async function getNextEarnings(symbol: string): Promise<string | null> {
  *  (PLAN_LIMITS.maxEarningsDays, 14), so the window still covers 14 days when the plan reads it up to a
  *  day after the job ran. */
 export const EARNINGS_SCAN_DAYS = 15;
+/** One day's fetch; Nasdaq takes 8-10 s (2026-12-14). */
+export const EARNINGS_FETCH_TIMEOUT_MS = 20_000;
+/** Days fetched at once: 15 days one after another at ~9 s would pass the job's 120 s. */
+export const EARNINGS_SCAN_CONCURRENCY = 5;
 
-/** Walks the calendar day by day (Nasdaq has no range query) and records, per ticker, the earliest day
- *  it reports in the window. `failedDays` counts days whose fetch failed: with any, a ticker's absence
- *  proves nothing. */
+/** Reads the calendar day by day (Nasdaq has no range query), a few days at once, each failed day tried once more, and
+ *  records, per ticker, the earliest day it reports in the window. `failedDays` counts days still failed after the retry:
+ *  with any, a ticker's absence proves nothing. */
 export async function scanNextEarnings(
   tickers: string[],
   now: number,
   fetchDay: (dateStr: string) => Promise<Set<string> | null> = (d) => fetchNasdaqEarningsForDate(d),
   days = EARNINGS_SCAN_DAYS,
 ): Promise<{ next: Map<string, string>; failedDays: string[] }> {
+  const dates = Array.from({ length: days }, (_, i) => new Date(now + i * 86_400_000).toISOString().slice(0, 10));
+  const found: (Set<string> | null)[] = new Array(days).fill(null);
+  const run = async (idx: number[]) => {
+    let k = 0;
+    const worker = async () => {
+      while (k < idx.length) {
+        const i = idx[k++];
+        found[i] = await fetchDay(dates[i]).catch(() => null);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(EARNINGS_SCAN_CONCURRENCY, idx.length) }, worker));
+  };
+  await run(dates.map((_, i) => i));
+  await run(dates.flatMap((_, i) => (found[i] ? [] : [i])));
+  // In date order, so each ticker gets its earliest day.
   const next = new Map<string, string>();
   const failedDays: string[] = [];
-  for (let i = 0; i < days; i++) {
-    const dateStr = new Date(now + i * 86_400_000).toISOString().slice(0, 10);
-    const reporting = await fetchDay(dateStr);
-    if (!reporting) {
-      failedDays.push(dateStr);
-      continue;
-    }
+  dates.forEach((dateStr, i) => {
+    const reporting = found[i];
+    if (!reporting) return void failedDays.push(dateStr);
     for (const ticker of tickers) if (!next.has(ticker) && reporting.has(ticker)) next.set(ticker, dateStr);
-  }
+  });
   return { next, failedDays };
 }

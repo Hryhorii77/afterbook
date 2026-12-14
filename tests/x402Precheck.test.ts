@@ -29,6 +29,7 @@ describe('precheck', () => {
     expect(precheck('loan-health', q('wallet=0xa4d5947Eb727A052bae69C593FfC84247EC9864E&threshold=5'))).toMatch(/at most 3/);
     expect(precheck('liquidation-capacity', q('symbol=NVDAc&borrowUsd=10'))).toBe('pass both collateralShares and borrowUsd, or neither');
     expect(precheck('plan', q('budgetUsd=5'))).toMatch(/budget must be between/);
+    expect(precheck('plan', q('symbols=NVDAc,MSFTc,AAPLc&budgetUsd=25'))).toMatch(/at least \$10 per stock: \$30 for 3 stocks/);
     expect(precheck('plan', q('symbols=NVDAc,XYZ&budgetUsd=100'))).toBe('unknown symbol: XYZ');
     expect(precheck('tape', q('t=1'))).toBe('unknown parameter: t (allowed: none)');
   });

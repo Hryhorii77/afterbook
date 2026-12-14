@@ -79,6 +79,11 @@ describe('x402 query parsing', () => {
     });
     expect(planFromQuery(new URLSearchParams('budgetUsd=500'), known)).toMatchObject({ symbols: [] });
     expect(planFromQuery(new URLSearchParams('budgetUsd=1'), known)).toBe('the budget must be between $10 and $100,000');
+    // Under $10 a stock: no buy could be sized, so it is refused free instead of charged for a plan of skips.
+    expect(planFromQuery(new URLSearchParams('symbols=NVDAc,MSFTc&budgetUsd=19'), known)).toBe('the budget must be at least $10 per stock: $20 for 2 stocks');
+    expect(planFromQuery(new URLSearchParams('symbols=NVDAc,MSFTc&budgetUsd=20'), known)).toMatchObject({ budgetUsd: 20 });
+    expect(planFromQuery(new URLSearchParams('budgetUsd=49'), known)).toBe('the budget must be at least $10 per stock: $50 for 5 stocks (no symbols means the five deepest pools)');
+    expect(planFromQuery(new URLSearchParams('symbols=NVDAc&budgetUsd=10'), known)).toMatchObject({ budgetUsd: 10 });
     expect(planFromQuery(new URLSearchParams('budgetUsd=500&maxCostBp='), known)).toMatch(/most you'll pay to trade/);
   });
   it('refuses unknown parameters, and the note', () => {

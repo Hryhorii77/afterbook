@@ -82,7 +82,7 @@ export const X402_DISCOVERY = {
     input: { symbols: 'NVDAc,AAPLc', budgetUsd: 100 },
     properties: {
       symbols: { type: 'string', description: `Comma-separated tracked stocks, up to ${PLAN_LIMITS.maxSymbols}; left out = the ${PLAN_LIMITS.anyCount} deepest pools` },
-      budgetUsd: { type: 'number', minimum: PLAN_LIMITS.minBudgetUsd, maximum: PLAN_LIMITS.maxBudgetUsd, description: 'USDC to plan for' },
+      budgetUsd: { type: 'number', minimum: PLAN_LIMITS.minBudgetUsd, maximum: PLAN_LIMITS.maxBudgetUsd, description: `USDC to plan for, at least $${PLAN_LIMITS.minLegUsd} per stock (with no symbols, per each of the ${PLAN_LIMITS.anyCount} deepest pools)` },
       ...LIMITS,
     },
     required: ['budgetUsd'],

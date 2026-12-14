@@ -200,7 +200,7 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 #### GET /api/v1/x402/plan
 
 - `symbols` (optional): string. Comma-separated tracked stocks, up to 8; left out = the 5 deepest pools
-- `budgetUsd` (required): number, 10 to 100,000. USDC to plan for
+- `budgetUsd` (required): number, 10 to 100,000. USDC to plan for, at least $10 per stock (with no symbols, per each of the 5 deepest pools)
 - `maxPremiumBp` (optional): number, 0 to 500. Most the token may trade above the real stock, in bp (default 50)
 - `maxCostBp` (optional): number, 1 to 200. Most a fill may cost, price impact plus pool fee, in bp (default 30)
 - `earningsDays` (optional): integer, 0 to 14. Wait if the company reports within this many days (default 2; 0 ignores earnings)
