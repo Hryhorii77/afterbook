@@ -24,15 +24,18 @@ export function TickerStrip() {
   const trackRef = useRef<HTMLDivElement>(null);
   // The track renders only once some row has a price; measure it then.
   const shown = (rows ?? []).some((r) => r.onchainMidUsd != null);
-  // One loop's duration from the width of one copy of the list. Whole seconds, so a price update that changes the width
-  // by a few pixels doesn't restart the timing (a new duration moves the strip to the same fraction of the new loop).
+  // One loop's duration from the width of one copy of the list. A new duration does not keep the strip's place: the
+  // browser keeps the time since the animation started and recomputes the position from it, so after a few minutes
+  // even a 1 s change jumps the strip to an unrelated point. So it changes only when the length is over 5% off: right
+  // after load (the 60 s placeholder; little time has passed, so the jump is invisible) and when stocks are added or
+  // removed. Price refreshes, which move the width by a few pixels, never change it (review of #299).
   const [loopS, setLoopS] = useState<number | null>(null);
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
     const measure = () => {
       const s = Math.round(el.scrollWidth / 2 / PX_PER_SEC);
-      if (s > 0) setLoopS((prev) => (prev === s ? prev : s));
+      if (s > 0) setLoopS((prev) => (prev && Math.abs(s - prev) / prev < 0.05 ? prev : s));
     };
     measure();
     const ro = new ResizeObserver(measure);
