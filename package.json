@@ -38,7 +38,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@types/node": "^20.14.0",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "typescript": "^5.9.0",

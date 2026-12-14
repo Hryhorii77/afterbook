@@ -10,8 +10,10 @@ vi.mock('../lib/market/quote', () => ({
   getCachedPoolState: vi.fn(async () => ({})),
   poolDepth: vi.fn(() => ({ totalUsd: chain.depth })),
   getClient: () => ({
-    readContract: async ({ functionName }: { functionName: string }) => {
+    readContract: async ({ address, functionName }: { address: string; functionName: string }) => {
       chain.reads += 1;
+      // Base's sequencer: up for a day.
+      if (address === '0xBCF85224fc0756B9Fa45aA7892530B47e10b6433') return [BigInt(1), BigInt(0), BigInt(Math.floor(Date.now() / 1000) - 86_400), BigInt(0), BigInt(1)];
       if (functionName === 'latestRoundData') return [BigInt(1), BigInt(Math.round(chain.ethUsd * 1e8)), BigInt(0), BigInt(Math.floor(Date.now() / 1000) - 30), BigInt(1)];
       return [BigInt(Math.round(Math.sqrt(chain.poolUsd / 1e12) * 2 ** 96)), 0, 0, 0, 0, 0, true];
     },
@@ -109,7 +111,7 @@ describe('building an ETH buy', () => {
     await quoteSwap(ethReq(0.1));
     expect(chain.reads).toBe(afterFirst);
     await buildSwap(ethReq(0.1), ME);
-    expect(chain.reads).toBe(afterFirst + 2);
+    expect(chain.reads).toBe(afterFirst + 3);
   });
   it('a USDC buy is untouched: no ETH read, value 0', async () => {
     mockKyber(100);
