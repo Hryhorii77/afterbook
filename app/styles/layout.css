@@ -160,6 +160,7 @@
   align-items: center;
   width: max-content;
   height: 100%;
+  /* The duration is set from the list's width in TickerStrip (PX_PER_SEC); 60s only until it is measured. */
   animation: ticker-scroll 60s linear infinite;
 }
 .ticker-item {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { TapeRow } from '@/lib/market/tape';
@@ -8,6 +8,9 @@ import { bp, usd } from '@/lib/format';
 import { SymbolTile } from '../ui/SymbolTile';
 
 const POLL_MS = 30_000;
+/** The strip's speed. One loop used to take a fixed 60 s, so every stock added made it faster (about 100 px/s with
+ *  40 stocks, "blurry", a user, 2026-12-14); now a longer list makes a longer loop at the same speed. */
+const PX_PER_SEC = 28;
 
 // Slow marquee of every tracked name: on-chain price and the live basis.
 // Reads the same cached /api/tape the page uses. The strip reserves its height
@@ -18,6 +21,24 @@ export function TickerStrip() {
   // (until the pointer leaves), so a tap never leaves it frozen.
   const [resumed, setResumed] = useState(false);
   const pathname = usePathname();
+  const trackRef = useRef<HTMLDivElement>(null);
+  // The track renders only once some row has a price; measure it then.
+  const shown = (rows ?? []).some((r) => r.onchainMidUsd != null);
+  // One loop's duration from the width of one copy of the list. Whole seconds, so a price update that changes the width
+  // by a few pixels doesn't restart the timing (a new duration moves the strip to the same fraction of the new loop).
+  const [loopS, setLoopS] = useState<number | null>(null);
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const measure = () => {
+      const s = Math.round(el.scrollWidth / 2 / PX_PER_SEC);
+      if (s > 0) setLoopS((prev) => (prev === s ? prev : s));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [shown]);
 
   useEffect(() => {
     let off = false;
@@ -79,7 +100,7 @@ export function TickerStrip() {
   return (
     <div className={`ticker${resumed ? ' ticker-resumed' : ''}`} aria-label="Live prices" onMouseLeave={() => setResumed(false)}>
       {items.length > 0 && (
-        <div className="ticker-track">
+        <div className="ticker-track" ref={trackRef} style={loopS ? { animationDuration: `${loopS}s` } : undefined}>
           {renderItems(false)}
           {renderItems(true)}
         </div>
