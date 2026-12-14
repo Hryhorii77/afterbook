@@ -53,8 +53,9 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
   const referenceLabel = heroReferenceLabel(activeRow, tape);
   const heroCashLabel = tape.session.state === 'open' ? 'Cash price' : usingClose ? 'Cash close' : `Cash ${extendedName}`;
 
-  const scrollToLotLab = () => {
-    document.getElementById('lot-lab')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // The in-app Buy / Sell panel (ExecuteSection); the Lot Lab's cost-by-size calculator sits just above it.
+  const scrollToExecute = () => {
+    document.getElementById('execute')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
@@ -107,8 +108,8 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
         </div>
 
         <div className="hero-actions">
-          <button type="button" className="btn" onClick={scrollToLotLab}>
-            Size a {activeRow.symbol} trade ↓
+          <button type="button" className="btn" onClick={scrollToExecute}>
+            Trade {activeRow.symbol} ↓
           </button>
           <ShareButton
             path={`/${activeRow.symbol}`}
