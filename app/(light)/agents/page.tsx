@@ -176,13 +176,13 @@ export default function AgentsPage() {
         </ul>
         <p className="geo-note">
           The{' '}
-          <Link href="/terms" className="emph-link">
+          <Link prefetch={false} href="/terms" className="emph-link">
             terms of use
           </Link>{' '}
           apply to agents and their operators: you are responsible for what your agent does and for the trade route&apos;s declaration.
         </p>
         <p className="geo-note">
-          <Link href="/traction" className="page-link">
+          <Link prefetch={false} href="/traction" className="page-link">
             What people signed so far<span className="arrow">→</span>
           </Link>
         </p>

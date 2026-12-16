@@ -63,7 +63,7 @@ export default async function StocksPage() {
               {checked && <> (last {checked})</>}. Price, 24h move and volume are from each token&apos;s deepest pool on Base (any
               exchange, via Dexscreener, refreshed every few minutes); &ldquo;On Base&rdquo; is that price times the tokens in
               circulation on Base, not the company&apos;s market cap. Memes are the verified ones on{' '}
-              <Link href="/memes" className="emph-link">
+              <Link prefetch={false} href="/memes" className="emph-link">
                 Memestocks
               </Link>
               . Coinbase&apos;s stock tokens are not available to people in the United States.
@@ -79,12 +79,12 @@ export default async function StocksPage() {
       )}
 
       <p className="geo-note">
-        <Link href="/memes" className="page-link">
+        <Link prefetch={false} href="/memes" className="page-link">
           Memes traded against these stocks<span className="arrow">→</span>
         </Link>
       </p>
       <p className="geo-note">
-        <Link href="/markets" className="page-link">
+        <Link prefetch={false} href="/markets" className="page-link">
           Open the Tape<span className="arrow">→</span>
         </Link>
       </p>

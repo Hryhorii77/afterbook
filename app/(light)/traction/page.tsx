@@ -186,7 +186,7 @@ export default async function TractionPage() {
                 </div>
               )}
               <p className="geo-note">
-                <Link href="/agents" className="page-link">
+                <Link prefetch={false} href="/agents" className="page-link">
                   How agents use Afterbook<span className="arrow">→</span>
                 </Link>
               </p>
@@ -196,7 +196,7 @@ export default async function TractionPage() {
           <p className="geo-note">
             Left out as Afterbook&apos;s own tests: {num(t.all.testsLeftOut?.swaps ?? 0)} swaps ({usd(t.all.testsLeftOut?.volumeUsd ?? 0, 0)}). A swap from a
             smart account counts only from a genuine Coinbase Smart Wallet (Base Account). Updated at most hourly.{' '}
-            <Link href="/more" className="emph-link">
+            <Link prefetch={false} href="/more" className="emph-link">
               More
             </Link>
           </p>

@@ -1,4 +1,4 @@
-// After `npm run build`: the pages in app/(light) must load no wallet code (wagmi, RainbowKit, WalletConnect, Coinbase's
+// After `npm run build`: every page outside app/(wallet) (app/(light), and any page straight under app/) must load no wallet code (wagmi, RainbowKit, WalletConnect, Coinbase's
 // wallet SDK) and stay under a size budget (2026-12-16). Reads which JavaScript files each page loads from Next's build
 // manifests and looks for strings only the wallet libraries contain. A page that imports wallet code, directly or through
 // a shared component such as the header, fails here; at runtime it would also crash, with no wallet provider around it.
@@ -48,16 +48,21 @@ function inspect(manifestPath) {
   return { files, wallet, gzKB };
 }
 
-const light = manifests(join(NEXT, 'server/app/(light)'));
-if (light.length === 0) throw new Error('no pages found under .next/server/app/(light): run npm run build first');
+// Every page outside app/(wallet) is held to the light rules: app/(light), and any page added straight under app/ (the
+// not-found page today), so a new page can't skip the check by not choosing a group.
+const all = manifests(join(NEXT, 'server/app'));
+const light = all.filter((m) => !m.includes('/(wallet)/'));
+if (!light.some((m) => m.includes('/(light)/'))) throw new Error('no pages found under .next/server/app/(light): run npm run build first');
 let failed = false;
 for (const m of light) {
-  const page = '/' + relative(join(NEXT, 'server/app/(light)'), m).replace(/\/?page_client-reference-manifest\.js$/, '');
+  const page = '/' + relative(join(NEXT, 'server/app'), m).replace(/\/?page_client-reference-manifest\.js$/, '');
   const { files, wallet, gzKB } = inspect(m);
   const over = gzKB > BUDGET_KB;
   console.log(`${wallet.length || over ? 'FAIL' : 'ok  '} ${page.padEnd(16)} ${gzKB.toFixed(0).padStart(4)} KB gzipped in ${files.length} files${wallet.length ? `; wallet code in ${wallet.join(', ')}` : ''}${over ? `; over the ${BUDGET_KB} KB budget` : ''}`);
   if (wallet.length || over) failed = true;
 }
+// Not covered here: code a light page loads later (on scroll, a tap, a prefetch). Its links use prefetch={false}; check
+// those with the browser recipe in .claude/skills/verify/SKILL.md ("Pages without wallet code").
 const control = inspect(join(NEXT, 'server/app/(wallet)/markets/page_client-reference-manifest.js'));
 console.log(`control /markets: ${control.gzKB.toFixed(0)} KB gzipped, wallet code ${control.wallet.length ? 'found' : 'NOT found'}`);
 if (!control.wallet.length) {

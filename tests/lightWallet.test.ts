@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { hadWalletConnection } from '../app/components/layout/LightWalletButton';
+
+// What wagmi writes to localStorage['wagmi.store'] (@wagmi/core createConfig partialize: connections as a serialized Map
+// of uid -> connection, current = a uid), read on light pages to decide whether to reconnect quietly.
+const store = (current: unknown, uids: string[]) => ({
+  getItem: () =>
+    JSON.stringify({
+      state: { connections: { __type: 'Map', value: uids.map((u) => [u, { accounts: ['0x1'], chainId: 8453, connector: { id: 'x', name: 'x', type: 'x', uid: u } }]) }, chainId: 8453, current },
+      version: 2,
+    }),
+});
+
+describe('hadWalletConnection', () => {
+  it('is true only when current names a saved connection', () => {
+    expect(hadWalletConnection(store('abc', ['abc']))).toBe(true);
+    expect(hadWalletConnection(store('abc', ['def']))).toBe(false); // stale current
+    expect(hadWalletConnection(store('abc', []))).toBe(false); // connections cleared
+    expect(hadWalletConnection(store(null, ['abc']))).toBe(false); // disconnected
+    expect(hadWalletConnection(store('', ['']))).toBe(false);
+  });
+  it('is false with nothing saved, unreadable JSON or no storage', () => {
+    expect(hadWalletConnection({ getItem: () => null })).toBe(false);
+    expect(hadWalletConnection({ getItem: () => '{not json' })).toBe(false);
+    expect(hadWalletConnection({ getItem: () => JSON.stringify({ state: { current: 'abc' } }) })).toBe(false);
+    expect(hadWalletConnection(undefined)).toBe(false);
+  });
+});

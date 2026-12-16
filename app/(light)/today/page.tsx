@@ -187,7 +187,7 @@ export default async function TodayPage() {
 
                 {headlineBp != null && (
                   <div className="hero-actions">
-                    <Link href={`/${headline.symbol}#execute`} className="btn">
+                    <Link prefetch={false} href={`/${headline.symbol}#execute`} className="btn">
                       Trade {headline.symbol}
                     </Link>
                     <ShareButton
@@ -272,12 +272,12 @@ export default async function TodayPage() {
       </Suspense>
 
       <p className="geo-note">
-        <Link href="/build" className="page-link">
+        <Link prefetch={false} href="/build" className="page-link">
           Build a basket of 2 to 4 stocks<span className="arrow">→</span>
         </Link>
       </p>
       <p className="geo-note">
-        <Link href="/markets" className="page-link">
+        <Link prefetch={false} href="/markets" className="page-link">
           Open the Tape<span className="arrow">→</span>
         </Link>
       </p>

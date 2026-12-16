@@ -62,7 +62,7 @@ export default function MorePage() {
                     <span className="more-note">{i.note}</span>
                   </a>
                 ) : (
-                  <Link href={i.href}>
+                  <Link prefetch={false} href={i.href}>
                     <span className="more-label">{i.label}</span>
                     <span className="more-note">{i.note}</span>
                   </Link>

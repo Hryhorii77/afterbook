@@ -137,7 +137,7 @@ export default function BasketRisksPage() {
       </section>
 
       <p className="geo-note">
-        <Link href="/baskets" className="page-link">
+        <Link prefetch={false} href="/baskets" className="page-link">
           <span className="arrow arrow-back">←</span>Back to Baskets
         </Link>
       </p>

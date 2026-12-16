@@ -216,6 +216,20 @@ await p.goto('http://localhost:3000/baskets', { waitUntil: 'networkidle2' });
   route, the `?dry=1` forms of `/api/cron/basket-tilt` and
   `/api/cron/discover-tokens` (with `Authorization: Bearer $CRON_SECRET`).
 
+## Pages without wallet code (`app/(light)`, 2026-12-16)
+
+`npm run check-light-pages` (after `npm run build`) checks each light page's first-load JavaScript. It can't see code a page
+loads later, so after touching a light page, its links, the header or `LightWalletButton`, check in a real browser
+(production build, `next start`, headless Chrome via puppeteer-core):
+- Load each light page in a fresh browser context, scroll to the bottom in steps, wait a few seconds: no script response
+  may contain `WagmiProvider`, `RainbowKit` or `eth_requestAccounts`. Links on light pages use `prefetch={false}`: a
+  prefetched link to a trading page downloads that page's wallet code (the header tabs did, before 2026-12-16).
+- Tap the header's "Connect wallet": it says "Opening…" while the code downloads, then RainbowKit's list opens.
+- A returning wallet: before the page loads, set `localStorage['wagmi.store']` to
+  `{"state":{"connections":{"__type":"Map","value":[["u1",{"accounts":["0x…"],"chainId":8453,"connector":{"id":"x","name":"x","type":"x","uid":"u1"}}]]},"chainId":8453,"current":"u1"},"version":2}`:
+  wallet code must load only after the `load` event. With `current` naming no saved connection, it must not load at all.
+- Click from a light page to `/markets` and back: no full reload (a value set on `window` survives).
+
 ## Verifying the deployed site
 
 After a merge, wait for the Vercel production deployment to be `Ready`

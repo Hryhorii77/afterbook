@@ -29,7 +29,7 @@ export default function TermsPage() {
       <p className="geo-note" style={{ marginTop: 0 }}>
         Last updated {TERMS_UPDATED}. By using afterbook.app, its API, its MCP server or its Telegram bot, you agree to these terms. If you don&apos;t
         agree, don&apos;t use them. Baskets have their own extra terms on{' '}
-        <Link href="/baskets/risks" className="emph-link">
+        <Link prefetch={false} href="/baskets/risks" className="emph-link">
           basket risks and terms
         </Link>
         .
@@ -94,7 +94,7 @@ export default function TermsPage() {
           <li>
             One exception: Baskets (Basis Tilt) run on Glider, a third-party service whose automation key can move the basket account&apos;s funds
             and change its settings. Read{' '}
-            <Link href="/baskets/risks" className="emph-link">
+            <Link prefetch={false} href="/baskets/risks" className="emph-link">
               basket risks and terms
             </Link>{' '}
             before using it. New basket enrollments are paused.
@@ -160,7 +160,7 @@ export default function TermsPage() {
           </li>
           <li>
             The paid agent routes cost the USDC price listed on{' '}
-            <Link href="/agents" className="emph-link">
+            <Link prefetch={false} href="/agents" className="emph-link">
               the agents page
             </Link>{' '}
             per call.
@@ -267,7 +267,7 @@ export default function TermsPage() {
           <li>
             These terms may change; the date at the top shows the latest version, and using Afterbook after a change means you accept it. The
             versions are listed below, and every change to this page, wording fixes included, is in the{' '}
-            <a className="emph-link" href="https://github.com/Hryhorii77/afterbook/commits/main/app/terms/page.tsx" target="_blank" rel="noopener noreferrer">
+            <a className="emph-link" href="https://github.com/Hryhorii77/afterbook/commits/main/app/(light)/terms/page.tsx" target="_blank" rel="noopener noreferrer">
               page&apos;s history on GitHub&nbsp;<span className="ext-arrow">↗</span>
             </a>
             .
@@ -302,7 +302,7 @@ export default function TermsPage() {
       </section>
 
       <p className="geo-note">
-        <Link href="/more" className="page-link">
+        <Link prefetch={false} href="/more" className="page-link">
           <span className="arrow arrow-back">←</span>Back to More
         </Link>
       </p>

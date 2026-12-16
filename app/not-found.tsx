@@ -19,10 +19,10 @@ export default function NotFound() {
           stock Coinbase issues on Base is listed on the Stocks page.
         </p>
         <div className="basket-row">
-          <Link href="/markets" className="btn">
+          <Link prefetch={false} href="/markets" className="btn">
             Open Markets
           </Link>
-          <Link href="/stocks" className="btn btn-secondary">
+          <Link prefetch={false} href="/stocks" className="btn btn-secondary">
             All stocks
           </Link>
         </div>

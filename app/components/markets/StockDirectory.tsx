@@ -25,7 +25,7 @@ function Memes({ row }: { row: DirectoryRow }) {
   if (row.memes.length === 0) return <span className="directory-dim">—</span>;
   const shown = row.memes.slice(0, 3);
   return (
-    <Link href={`/memes?stock=${row.symbol}`} className="stock-memes" title={`${row.memes.length} meme${row.memes.length === 1 ? '' : 's'} priced in ${row.symbol}`}>
+    <Link prefetch={false} href={`/memes?stock=${row.symbol}`} className="stock-memes" title={`${row.memes.length} meme${row.memes.length === 1 ? '' : 's'} priced in ${row.symbol}`}>
       {shown.map((m) => (
         <SymbolTile key={m.address} cashTicker={m.symbol.slice(0, 4)} size="sm" iconUrl={m.imageUrl} />
       ))}
@@ -130,7 +130,7 @@ export function StockDirectory({ rows, liquid = null }: { rows: DirectoryRow[]; 
               return (
                 <li key={r.symbol} className="directory-row stock-row">
                   {r.status === 'tracked' ? (
-                    <Link href={`/${r.symbol}`} className="directory-main">
+                    <Link prefetch={false} href={`/${r.symbol}`} className="directory-main">
                       {name}
                     </Link>
                   ) : (
