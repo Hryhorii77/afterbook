@@ -35,3 +35,17 @@ describe('getTokenIcons', () => {
     expect(fx.calls).toBe(1);
   });
 });
+
+describe('trustedIconUrl', () => {
+  it("accepts Coinbase's two icon forms, the API one only for the token's own symbol", async () => {
+    const { trustedIconUrl } = await import('../lib/stocks/coinbaseIcons');
+    expect(trustedIconUrl('https://metadata.coinbase.com/equity_icons/1fee9b7a.png', 'NVDAc')).toBe('https://metadata.coinbase.com/equity_icons/1fee9b7a.png');
+    expect(trustedIconUrl('https://api.coinbase.com/v1/tokenized-stocks/images/NVDAc.png', 'NVDAc')).toBe('https://api.coinbase.com/v1/tokenized-stocks/images/NVDAc.png');
+    expect(trustedIconUrl('https://api.coinbase.com/v1/tokenized-stocks/images/TSLAc.png', 'NVDAc')).toBeNull();
+    expect(trustedIconUrl('https://api.coinbase.com/v1/tokenized-stocks/images/NVDAc.png?x=1', 'NVDAc')).toBeNull();
+    expect(trustedIconUrl('https://api.coinbase.com/v1/other/NVDAc.png', 'NVDAc')).toBeNull();
+    expect(trustedIconUrl('https://evil.example/equity_icons/x.png', 'NVDAc')).toBeNull();
+    expect(trustedIconUrl('https://metadata.coinbase.com/equity_icons/../x.png', 'NVDAc')).toBeNull();
+    expect(trustedIconUrl(undefined, 'NVDAc')).toBeNull();
+  });
+});

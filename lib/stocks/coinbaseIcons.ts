@@ -6,10 +6,21 @@ import { STOCKS } from './tokens';
 // Next's fetch cache for six hours, served stale while revalidating) and pass
 // plain URLs to the browser, so rows never call the API themselves.
 export const ICON_HOST = 'https://metadata.coinbase.com/equity_icons/';
+// Since 2026-12-16 the list gives each icon as Coinbase's own API path by symbol, which redirects to ICON_HOST.
+export const ICON_API_PATH = 'https://api.coinbase.com/v1/tokenized-stocks/images/';
+
+/** The icon URL if it is one of Coinbase's two icon forms: a file on ICON_HOST, or exactly
+ *  ICON_API_PATH + this token's own symbol + '.png' (so a record can't point at another token's icon). Else null. */
+export function trustedIconUrl(iconUrl: unknown, symbol: unknown): string | null {
+  if (typeof iconUrl !== 'string') return null;
+  if (iconUrl.startsWith(ICON_HOST) && /^[0-9a-zA-Z_-]+\.(png|svg|webp)$/.test(iconUrl.slice(ICON_HOST.length))) return iconUrl;
+  if (typeof symbol === 'string' && /^[A-Za-z0-9.]+$/.test(symbol) && iconUrl === `${ICON_API_PATH}${symbol}.png`) return iconUrl;
+  return null;
+}
 
 /** Icon URL by underlying cash ticker (e.g. "AAPL"), only for tokens Afterbook tracks.
  *  An entry is used only if its contract address matches the one in lib/stocks/tokens.ts
- *  AND the URL is an https icon on Coinbase's own metadata host, so a wrong or
+ *  AND the URL is one of Coinbase's own icon forms (trustedIconUrl), so a wrong or
  *  odd record can never swap in a different token's image or an arbitrary URL.
  *  Any failure returns an empty map and the app keeps its letter tiles. */
 // The root layout awaits this on every page, and the list can take several 8-second pages from Coinbase: once it
@@ -39,9 +50,8 @@ async function readTokenIcons(): Promise<Record<string, string>> {
     const tokens = await getCoinbaseStockList({ next: { revalidate: 6 * 60 * 60 } });
     const byAddress = new Map<string, string>();
     for (const t of tokens) {
-      if (typeof t.contract_address === 'string' && typeof t.icon_url === 'string' && t.icon_url.startsWith(ICON_HOST)) {
-        byAddress.set(t.contract_address.toLowerCase(), t.icon_url);
-      }
+      const url = trustedIconUrl(t.icon_url, t.symbol);
+      if (typeof t.contract_address === 'string' && url) byAddress.set(t.contract_address.toLowerCase(), url);
     }
     const out: Record<string, string> = {};
     for (const s of STOCKS) {

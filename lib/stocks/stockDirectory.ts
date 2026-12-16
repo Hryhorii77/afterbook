@@ -7,7 +7,7 @@
 import { unstable_cache } from 'next/cache';
 import { splitListedTokens } from './coinbaseStockList';
 import { getCoinbaseStockList } from './coinbaseListGuard';
-import { ICON_HOST } from './coinbaseIcons';
+import { trustedIconUrl } from './coinbaseIcons';
 import { getMemeBoard } from '../memes/memestocks';
 import { redis } from '../server/redis';
 import { STOCKS } from './tokens';
@@ -169,7 +169,7 @@ export async function getStockDirectory(trackedDepth: Record<string, number | nu
   for (const t of tokens) {
     const symbol = t.symbol as string;
     const address = t.contract_address as string;
-    const iconUrl = typeof t.icon_url === 'string' && t.icon_url.startsWith(ICON_HOST) ? t.icon_url : null;
+    const iconUrl = trustedIconUrl(t.icon_url, symbol);
     const name = typeof t.name === 'string' ? t.name : '';
     const market = markets[address.toLowerCase()] ?? { priceUsd: null, change24Pct: null, volume24Usd: null, onBaseUsd: null };
     // Tracked means the same contract as lib/stocks/tokens.ts, not just the same ticker.
