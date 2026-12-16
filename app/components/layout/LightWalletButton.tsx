@@ -1,15 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import dynamic from 'next/dynamic';
+import { useEffect, useState, type ComponentType } from 'react';
 import { ConnectPill } from './ConnectPill';
 
 // The header's wallet button on pages without wallet code (app/(light)): the plain "Connect wallet" pill until the wallet
 // code is needed. A tap loads it and opens the wallet list; a wallet that was connected before is reconnected quietly
 // after the page's load event, once the browser is idle, so its address still shows without slowing the page's load.
-// While the island downloads, a tapped pill says "Opening…"; a quiet load shows the plain pill.
-const loadingPill = { current: false };
-const WalletIsland = dynamic(() => import('./WalletIsland'), { ssr: false, loading: () => <ConnectPill loading={loadingPill.current} /> });
+// While the island downloads, a tapped pill says "Opening…"; a quiet load shows the plain pill. If the download fails,
+// the plain pill comes back, so a tap can try again.
+type Island = ComponentType<{ openOnLoad: boolean }>;
 
 /** wagmi saves its connections in localStorage ('wagmi.store': `current` is a connection's uid, `connections` a
  *  serialized Map of them). True only when `current` names a saved connection, so a stale or cleared store doesn't
@@ -54,7 +53,19 @@ export function LightWalletButton() {
     if (!hadWalletConnection(typeof window === 'undefined' ? undefined : window.localStorage)) return;
     return afterLoadWhenIdle(() => setLoad((l) => l ?? 'quiet'));
   }, []);
-  loadingPill.current = load === 'open';
+  const [Island, setIsland] = useState<Island | null>(null);
+  useEffect(() => {
+    if (!load || Island) return;
+    let off = false;
+    import('./WalletIsland').then(
+      (m) => !off && setIsland(() => m.default),
+      () => !off && setLoad(null),
+    );
+    return () => {
+      off = true;
+    };
+  }, [load, Island]);
   if (!load) return <ConnectPill onConnect={() => setLoad('open')} />;
-  return <WalletIsland openOnLoad={load === 'open'} />;
+  if (!Island) return <ConnectPill loading={load === 'open'} />;
+  return <Island openOnLoad={load === 'open'} />;
 }

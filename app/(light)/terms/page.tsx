@@ -269,8 +269,12 @@ export default function TermsPage() {
             versions are listed below, and every change to this page, wording fixes included, is in the{' '}
             <a className="emph-link" href="https://github.com/Hryhorii77/afterbook/commits/main/app/(light)/terms/page.tsx" target="_blank" rel="noopener noreferrer">
               page&apos;s history on GitHub&nbsp;<span className="ext-arrow">↗</span>
+            </a>{' '}
+            (changes before 16 December 2026 are in its{' '}
+            <a className="emph-link" href="https://github.com/Hryhorii77/afterbook/commits/main/app/terms/page.tsx" target="_blank" rel="noopener noreferrer">
+              earlier history&nbsp;<span className="ext-arrow">↗</span>
             </a>
-            .
+            , from before the file moved).
           </li>
           <li>
             Legal, privacy and abuse requests:{' '}
