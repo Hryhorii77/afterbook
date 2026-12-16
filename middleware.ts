@@ -60,7 +60,7 @@ export function middleware(request: NextRequest) {
     "default-src 'self'",
     scriptSrc,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://explorer-api.walletconnect.com https://api.web3modal.org https://metadata.coinbase.com https://cdn.dexscreener.com",
+    "img-src 'self' data: blob: https://explorer-api.walletconnect.com https://api.web3modal.org https://metadata.coinbase.com https://api.coinbase.com/v1/tokenized-stocks/images/ https://cdn.dexscreener.com",
     "connect-src 'self' https://*.walletconnect.com https://*.walletconnect.org wss://*.walletconnect.com wss://*.walletconnect.org https://*.reown.com https://api.web3modal.org https://pulse.walletconnect.org https://mainnet.base.org https://base-rpc.publicnode.com https://*.wallet.coinbase.com",
     "frame-src https://*.coinbase.com https://keys.coinbase.com https://verify.walletconnect.org https://verify.walletconnect.com",
     "frame-ancestors 'none'",
