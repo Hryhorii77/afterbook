@@ -17,7 +17,7 @@ export function BasketPicker({ symbols, initial }: Props) {
   const router = useRouter();
   // Load the new basket without jumping to the top: scroll: false keeps the
   // position, and the transition keeps this page on screen until the new one
-  // is ready (app/build/[spec] has no loading.tsx on purpose; its full-page
+  // is ready (app/(wallet)/build/[spec] has no loading.tsx on purpose; its full-page
   // placeholder replaced the page on every change and the view jumped).
   const [pending, startTransition] = useTransition();
   const [legs, setLegs] = useState(() => initial.map((l) => ({ symbol: l.symbol, weight: String(l.weightPct) })));

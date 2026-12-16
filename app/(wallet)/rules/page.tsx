@@ -1,7 +1,7 @@
 import { getTape } from '@/lib/market/tape';
 import { getGeoInfo } from '@/lib/server/geo';
 import { shareMetadata } from '@/lib/share/shareMeta';
-import { RulesClient } from '../components/agent/RulesClient';
+import { RulesClient } from '@/app/components/agent/RulesClient';
 
 export const metadata = shareMetadata({
   title: 'Stock rules — Afterbook',

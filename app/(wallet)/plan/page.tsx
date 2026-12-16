@@ -1,7 +1,7 @@
 import { getTape } from '@/lib/market/tape';
 import { getGeoInfo } from '@/lib/server/geo';
 import { shareMetadata } from '@/lib/share/shareMeta';
-import { PlanClient } from '../components/agent/PlanClient';
+import { PlanClient } from '@/app/components/agent/PlanClient';
 
 export const metadata = shareMetadata({
   title: 'Trade plan — Afterbook',

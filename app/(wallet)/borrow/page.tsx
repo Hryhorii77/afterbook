@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { LoanLookup } from '../components/lending/LoanLookup';
+import { LoanLookup } from '@/app/components/lending/LoanLookup';
 import Link from 'next/link';
 import { SymbolTile } from '@/app/components/ui/SymbolTile';
 import { BorrowCalculator, type CalculatorMarket } from '@/app/components/lending/BorrowCalculator';

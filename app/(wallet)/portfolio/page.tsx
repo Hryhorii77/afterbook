@@ -1,6 +1,6 @@
 import Link from 'next/link';
-import { MyLots } from '../components/portfolio/MyLots';
-import { RouterApprovals } from '../components/swap/RouterApprovals';
+import { MyLots } from '@/app/components/portfolio/MyLots';
+import { RouterApprovals } from '@/app/components/swap/RouterApprovals';
 import { shareMetadata } from '@/lib/share/shareMeta';
 
 export const metadata = shareMetadata({

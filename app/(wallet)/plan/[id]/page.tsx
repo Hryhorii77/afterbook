@@ -7,7 +7,7 @@ import { readSavedPlan } from '@/lib/agent/savedPlan';
 import { PLAN_ID_RE } from '@/lib/agent/planLink';
 import { recheckSavedPlan } from '@/lib/agent/runPlan';
 import { getGeoInfo } from '@/lib/server/geo';
-import { SavedPlanClient } from '../../components/agent/SavedPlanClient';
+import { SavedPlanClient } from '@/app/components/agent/SavedPlanClient';
 import { planFills } from '@/lib/swap/swapLog';
 import { unstable_cache } from 'next/cache';
 

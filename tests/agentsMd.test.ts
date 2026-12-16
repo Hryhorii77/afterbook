@@ -103,8 +103,9 @@ describe('AGENTS.md', () => {
   it('lists only site routes that have a page or route file', () => {
     for (const { path } of SITE_ROUTES) {
       if (path.endsWith('/*')) continue;
-      const dir = `app${path === '/' ? '' : path}`;
-      const found = ['page.tsx', 'route.ts', 'route.tsx'].some((f) => existsSync(`${dir}/${f}`));
+      // Pages sit in route groups (app/(light), app/(wallet)), which don't appear in the URL.
+      const rel = path === '/' ? '' : path;
+      const found = ['app', 'app/(light)', 'app/(wallet)'].some((root) => ['page.tsx', 'route.ts', 'route.tsx'].some((f) => existsSync(`${root}${rel}/${f}`)));
       expect(found, path).toBe(true);
     }
   });

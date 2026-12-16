@@ -3,12 +3,10 @@ import { Poppins } from 'next/font/google';
 import { headers } from 'next/headers';
 import '@rainbow-me/rainbowkit/styles.css';
 import './globals.css';
-import { Providers } from './providers';
-import { SiteHeader } from './components/layout/SiteHeader';
+import { QueryProvider } from './QueryProvider';
 import { NotifyProvider } from './components/notifications/notify';
 import { Toaster } from './components/notifications/Toaster';
 import { LiveAlerts } from './components/notifications/LiveAlerts';
-import { TickerStrip } from './components/layout/TickerStrip';
 import { TokenIconsProvider } from './components/ui/TokenIcons';
 import { getTokenIcons } from '@/lib/stocks/coinbaseIcons';
 import { Analytics } from '@vercel/analytics/next';
@@ -69,11 +67,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <link rel="alternate" type="text/plain" href="/llms.txt" title="Afterbook index for LLMs" />
       </head>
       <body>
-        <Providers>
+        <QueryProvider>
           <NotifyProvider>
             <TokenIconsProvider icons={icons}>
-              <SiteHeader />
-              <TickerStrip />
+              {/* The header and ticker are in each route group's layout: app/(wallet) (pages that trade, with the wallet
+                  providers) and app/(light) (pages without wallet code); error and not-found draw their own (SiteChrome). */}
               {children}
               <Toaster />
               <LiveAlerts />
@@ -81,7 +79,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <Analytics />
             </TokenIconsProvider>
           </NotifyProvider>
-        </Providers>
+        </QueryProvider>
       </body>
     </html>
   );

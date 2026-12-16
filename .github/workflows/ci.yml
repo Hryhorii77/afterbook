@@ -34,3 +34,5 @@ jobs:
       - run: npm test
       - run: npm run generate-agents-md -- --check
       - run: npm run build
+      # Pages in app/(light) must load no wallet code and stay under their size budget (2026-12-16).
+      - run: npm run check-light-pages

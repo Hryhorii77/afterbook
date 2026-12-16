@@ -12,7 +12,8 @@
     "start": "next start",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "generate-agents-md": "node scripts/generate-agents-md.mts"
+    "generate-agents-md": "node scripts/generate-agents-md.mts",
+    "check-light-pages": "node scripts/check-light-pages.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

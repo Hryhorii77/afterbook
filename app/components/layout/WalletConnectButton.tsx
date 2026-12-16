@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { ConnectPill } from './ConnectPill';
 
 const truncateAddr = (addr: string) => `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 
@@ -139,13 +140,7 @@ export function WalletButtonView({
     }
   };
 
-  if (!address) {
-    return (
-      <button type="button" className="wallet-connect-btn" onClick={onConnect} disabled={!onConnect} title="Wallet optional: connect to see your lots or trade">
-        Connect wallet
-      </button>
-    );
-  }
+  if (!address) return <ConnectPill onConnect={onConnect} />;
 
   // chainId is undefined while a connection is settling; only a known other chain is "wrong".
   const wrongNetwork = chainId !== undefined && chainId !== base.id;

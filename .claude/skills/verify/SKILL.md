@@ -298,7 +298,7 @@ rendered client-side.
 
 Both My Lots' own "Connect wallet" and the header's "Connect wallet"
 button (`app/components/layout/WalletConnectButton.tsx`) open the same
-RainbowKit multi-wallet picker (`app/providers.tsx`, `lib/wallet/wagmiConfig.ts`)
+RainbowKit multi-wallet picker (`app/components/layout/WalletProviders.tsx`, `lib/wallet/wagmiConfig.ts`; on pages without wallet code the header button loads it on a tap, `LightWalletButton.tsx`)
 instead of grabbing `window.ethereum` directly — they read the same
 global wagmi account state, so testing either one is equivalent. Once
 connected, clicking the button opens an account panel (it does not
