@@ -337,7 +337,7 @@ function StockIcon({ icon, cashTicker }: { icon: string | null; cashTicker: stri
   );
 }
 
-/** app/today's own card — one number, not a grid. Distinct from buildOgImage
+/** app/(light)/today's own card — one number, not a grid. Distinct from buildOgImage
  *  above: that one either shows a specific requested symbol or a 6-wide
  *  movers grid, this shows the single row with the largest |basis|
  *  (lib/market/todaySnapshot.ts), same "one screenshot stat" this page is built

@@ -90,7 +90,7 @@ export function NotificationBell() {
                 <div key={e.id} className="bell-recent-item">
                   <div>
                     {e.href ? (
-                      <Link href={e.href} onClick={() => setOpen(false)}>
+                      <Link href={e.href} prefetch={false} onClick={() => setOpen(false)}>
                         {e.title}
                       </Link>
                     ) : (

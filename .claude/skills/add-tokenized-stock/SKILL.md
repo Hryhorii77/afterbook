@@ -114,7 +114,7 @@ the interface above documents the fields.
 ## 5. Update everything that counts or lists the stocks
 
 ```bash
-grep -rnE "\bten\b|10 stocks" app lib README.md | grep -v "^app/baskets/risks"
+grep -rnE "\bten\b|10 stocks" app lib README.md | grep -v "^app/(light)/baskets/risks"
 ```
 
 - Wording that describes the **tracked list** must change (My Lots empty

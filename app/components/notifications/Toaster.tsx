@@ -7,6 +7,8 @@ export function Toaster() {
   const { toasts, dismiss } = useNotify();
   return (
     // aria-live so screen readers announce a toast without stealing focus.
+    // Links don't prefetch: toasts also show on pages without wallet code, where a trading page's prefetch would
+    // download its wallet code (2026-12-16).
     <div className="toaster" aria-live="polite" aria-relevant="additions">
       {toasts.map((t) => (
         <div key={t.id} className={`toast toast-${t.tone}`} role={t.tone === 'error' ? 'alert' : 'status'}>
@@ -15,7 +17,7 @@ export function Toaster() {
             <div className="toast-title">{t.title}</div>
             {t.body && <div className="toast-body">{t.body}</div>}
             {t.href && (
-              <Link href={t.href} className="toast-link" onClick={() => dismiss(t.id)}>
+              <Link href={t.href} prefetch={false} className="toast-link" onClick={() => dismiss(t.id)}>
                 View →
               </Link>
             )}

@@ -86,7 +86,7 @@ export default function HomeClient({ initialTape, initialGeo, initialSymbol, cor
   const activeRow = tape.rows.find((r) => r.symbol === symbol);
 
   // Plain history API, not next/navigation's router.replace() — /[symbol]
-  // is backed by an async Server Component (app/[symbol]/page.tsx) that
+  // is backed by an async Server Component (app/(wallet)/[symbol]/page.tsx) that
   // re-fetches getTape()/getGeoInfo() on every navigation. router.replace()
   // was triggering that full server round-trip on every single symbol
   // click even though this component already has everything it needs

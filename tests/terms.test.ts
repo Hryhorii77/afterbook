@@ -53,9 +53,9 @@ describe('terms of use', () => {
 // 2026-12-11 (owner): the site's X links go to the project's account, never the owner's personal one.
 describe('contacts', () => {
   it('/terms shows CONTACT_EMAIL as a mailto link', () => {
-    expect(src('app/terms/page.tsx')).toMatch(/href=\{`mailto:\$\{CONTACT_EMAIL\}`\}>\s*\{CONTACT_EMAIL\}/);
+    expect(src('app/(light)/terms/page.tsx')).toMatch(/href=\{`mailto:\$\{CONTACT_EMAIL\}`\}>\s*\{CONTACT_EMAIL\}/);
   });
-  for (const p of ['app/terms/page.tsx', 'app/components/home/TradeHome.tsx', 'app/components/markets/MarketsFooter.tsx']) {
+  for (const p of ['app/(light)/terms/page.tsx', 'app/components/home/TradeHome.tsx', 'app/components/markets/MarketsFooter.tsx']) {
     it(`${p} links @afterbookapp and not the personal account`, () => {
       expect(src(p)).toContain('https://x.com/afterbookapp');
       expect(src(p)).not.toMatch(/(?:x|twitter)\.com\/hryhorii77/i);

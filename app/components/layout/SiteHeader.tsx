@@ -4,7 +4,6 @@ import { BrandMark } from './BrandMark';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { WalletConnectButton } from './WalletConnectButton';
 import { ThemeToggle } from './ThemeToggle';
 import { NotificationBell } from '../notifications/NotificationBell';
 import { isActiveTab, NAV_TAB_HREFS, type NavTabHref } from './navTabs';
@@ -32,7 +31,11 @@ const TAB_LOOK: Record<NavTabHref, { label: string; icon: React.ReactNode }> = {
 
 const TABS = NAV_TAB_HREFS.map((href) => ({ href, ...TAB_LOOK[href] }));
 
-export function SiteHeader() {
+/** `wallet` is the header's wallet button: the real one (WalletConnectButton) on pages that trade, LightWalletButton on
+ *  pages without wallet code. The header itself must never import wallet code (see app/(light)/layout.tsx). */
+/** `prefetch={false}` on pages without wallet code: Next prefetches a visible link's page code, and every tab but More
+ *  leads to a page with the wallet libraries, which would then download during the light page's own load (2026-12-16). */
+export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; prefetch?: false }) {
   const pathname = usePathname() ?? '/';
 
   // Condense into the floating pill after a short scroll (desktop). Different on/off thresholds
@@ -56,19 +59,19 @@ export function SiteHeader() {
     <>
       <header className="site-header" data-scrolled={scrolled}>
         <div className="site-header-inner">
-          <Link href="/" className="site-brand" aria-label="Afterbook home">
+          <Link href="/" className="site-brand" aria-label="Afterbook home" prefetch={prefetch}>
             <BrandMark size={26} />
             <span className="site-brand-text">Afterbook</span>
           </Link>
           <nav className="site-nav" aria-label="Main">
             {TABS.map((t) => (
-              <Link key={t.href} href={t.href} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
+              <Link key={t.href} href={t.href} prefetch={prefetch} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
                 {t.label}
               </Link>
             ))}
           </nav>
           <div className="site-header-actions">
-            <WalletConnectButton />
+            {wallet}
             <NotificationBell />
             <ThemeToggle />
           </div>
@@ -76,7 +79,7 @@ export function SiteHeader() {
       </header>
       <nav className="tab-bar" aria-label="Main">
         {TABS.map((t) => (
-          <Link key={t.href} href={t.href} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
+          <Link key={t.href} href={t.href} prefetch={prefetch} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
             {t.icon}
             <span>{t.label}</span>
           </Link>
