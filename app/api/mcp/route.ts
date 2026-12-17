@@ -131,9 +131,6 @@ const handler = createMcpHandler((server) => {
       }
     },
   );
-  // Free read of a wallet's stock loans (2026-11-22): the same answer as the paid /api/v1/x402/loan-health
-  // (lib/lending/loanReport.ts), including the health if the next open matches Base's price. Read-only; held to
-  // one call per request and the read routes' per-caller limit in POST below.
   // The free trade check (2026-12-17, lib/swap/agentTradeCheck.ts): what the paid x402 trade route checks before it asks
   // KyberSwap for a route, so an agent pays only for a trade that passes. Reads; never builds, signs or sends.
   server.registerTool(
@@ -159,6 +156,9 @@ const handler = createMcpHandler((server) => {
     },
   );
 
+  // Free read of a wallet's stock loans (2026-11-22): the same answer as the paid /api/v1/x402/loan-health
+  // (lib/lending/loanReport.ts), including the health if the next open matches Base's price. Read-only; held to
+  // one call per request and the read routes' per-caller limit in POST below.
   server.registerTool(
     'check_loan_health',
     {

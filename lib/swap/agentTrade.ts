@@ -156,6 +156,7 @@ export function poolSimFill(req: SwapRequest, state: PoolState, dist: LiquidityD
     if (r.exhaustedWindow) return { amountOut: null, costBp: Infinity };
     out = r.usdcOut * 10 ** USDC.decimals;
   }
+  if (!Number.isFinite(out)) return { amountOut: null, costBp: Infinity };
   const amountOut = BigInt(Math.max(0, Math.floor(out)));
   return { amountOut, costBp: quoteCostBp({ quote: { side: req.side, amountIn: req.amountIn.toString(), amountOut: amountOut.toString() } as SwapTx['quote'] }, stock, state) };
 }

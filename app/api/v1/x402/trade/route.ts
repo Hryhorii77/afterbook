@@ -158,7 +158,8 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
       // quote's amountInUsd and amountOutUsd are KyberSwap's own estimates; for the price, use `prices` (Afterbook's,
       // one unit: USD per share of the real stock).
       quote: swap.quote,
-      prices: await pricesFor(req, poolState, swap.quote.amountOut, swap.minAmountOut),
+      // Display only: any failure here leaves prices null, never the built trade.
+      prices: await pricesFor(req, poolState, swap.quote.amountOut, swap.minAmountOut).catch(() => null),
       minAmountOut: swap.minAmountOut,
       slippageBps,
       // The swap's onchain deadline: mined after it, the swap reverts. Call again (with a new payment) rather than send.

@@ -15,14 +15,18 @@ import { SwapError, type SwapRequest } from './swap';
 import { tradePrices, type TradePrices } from './tradePrices';
 
 /** The paid route's fee in raw USDC: a buy's wallet must keep it besides the amount. */
+const TAPE_WAIT_MS = 2000;
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
 
 /** Afterbook's prices for a trade (lib/swap/tradePrices.ts), with the real stock's price from the tape. A tape that
  *  can't be read leaves the reference empty; it never fails the answer. */
 export async function pricesFor(req: SwapRequest, state: PoolState, amountOut: bigint | string, minAmountOut?: bigint | string | null): Promise<TradePrices | null> {
-  const row = await getTape()
-    .then((t) => t.rows.find((r) => r.symbol === req.stock.symbol) ?? null)
-    .catch(() => null);
+  // At most TAPE_WAIT_MS: a cold tape read (a sell has no plan to warm it) must not eat into a built swap's 2 minutes.
+  const tape = getTape().then((t) => t.rows.find((r) => r.symbol === req.stock.symbol) ?? null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const row = await Promise.race([tape, new Promise<null>((ok) => (timer = setTimeout(() => ok(null), TAPE_WAIT_MS)))])
+    .catch(() => null)
+    .finally(() => clearTimeout(timer));
   return tradePrices({
     stock: req.stock,
     side: req.side,
@@ -61,6 +65,8 @@ const NOT_CHECKED = [
   'the real KyberSwap route (the paid build must be within 1% of the pool and inside maxCostBp on the real quote)',
   'the dry run on Base',
   'price moves between this check and the paid build',
+  "the paid route's rate limits (per wallet: 30 a minute, 20 builds an hour, 5 refusals after a route was built; site-wide KyberSwap limits): a 429 or 503 there is not charged",
+  'with account: a smart wallet not deployed yet (paying with an ERC-6492 signature) skips the ETH check on the paid route; here it may be refused for gas',
 ];
 
 /** `get` reads one parameter. Throws only on an unexpected failure (answer 502); a refusal is an answer. */
