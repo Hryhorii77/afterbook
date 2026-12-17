@@ -9,6 +9,7 @@ import { fetchCoinbaseStockList } from '@/lib/stocks/coinbaseStockList';
 import { checkCoinbaseList, recordGuardAlerts } from '@/lib/stocks/coinbaseListGuard';
 import { computeLiquidBar } from '@/lib/market/liquidityBar';
 import { refreshOpenLeaderboard } from '@/lib/market/openLeaderboard';
+import { iconAlert as iconAlertFor, iconLoadProblem, iconsFromList, probeSample } from '@/lib/stocks/coinbaseIcons';
 
 export const revalidate = 0;
 // 120 s: after Denim (2026-11-05) each pool over $50k needs ~27 log reads for its three-hour low.
@@ -22,6 +23,8 @@ const LIQUID_NOTIFIED_KEY = 'discover:liquid';
 const SKIPPED_NOTIFIED_KEY = 'discover:skipped';
 /** Consecutive daily runs whose Coinbase list fetch failed. */
 const FETCH_FAIL_KEY = 'cblist:fetchfail';
+/** What the last icons alert was about (iconAlert's key), so a break is sent once; cleared when every logo is fine. */
+const ICONS_ALERTED_KEY = 'icons:alerted';
 const MAX_SKIPPED_LINES = 10;
 /** Depth at which a candidate is worth a ready-to-paste snippet. Half the tape's
  *  own "liquid" line, since the rows it would join start as thin books anyway. */
@@ -93,6 +96,22 @@ export async function GET(request: NextRequest) {
       await recordGuardAlerts(guard, sent, staleSent).catch(() => {});
     }
   }
+  // Logos (2026-12-16: a URL form change turned every logo into a letter tile unnoticed): alert when any tracked stock
+  // gets no icon from the list, or one of four logos spread across the list doesn't load as an image from an allowed host (each redirect hop checked,
+  // a temporary failure retried once). A failed Redis write after a send means one repeat the next day.
+  // Sent once per break (by what is broken); a Redis read error skips the send rather than risk repeats.
+  const shown = Object.values(iconsFromList(guard.useList));
+  const iconAlert = iconAlertFor(guard.useList, await iconLoadProblem(probeSample(shown)));
+  if (!dry && redis) {
+    if (!iconAlert) await redis.del(ICONS_ALERTED_KEY).catch(() => {});
+    else {
+      const last = await redis.get<string>(ICONS_ALERTED_KEY).then((v) => v ?? '', () => null);
+      if (last !== null && last !== iconAlert.key && (await sendTelegramMessageOk(adminChatId!, iconAlert.text))) {
+        await redis.set(ICONS_ALERTED_KEY, iconAlert.key).catch(() => {});
+      }
+    }
+  }
+  if (dry && request.nextUrl.searchParams.get('icons') === '1') return NextResponse.json({ ok: true, dry: true, iconAlert });
   if (dry && request.nextUrl.searchParams.get('guard') === '1') {
     const { useList, ...summary } = guard;
     return NextResponse.json({ ok: true, dry: true, guard: { ...summary, usingLastGood: useList !== raw } });
