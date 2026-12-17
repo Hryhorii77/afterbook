@@ -51,6 +51,7 @@ const fx = vi.hoisted(() => ({
   kyberCalls: 0,
   nonces: new Set<string>(),
   tapeFails: false,
+  pending: [] as unknown[],
 }));
 
 vi.mock('server-only', () => ({}));
@@ -111,6 +112,7 @@ vi.mock('../lib/market/swapSim', () => ({
   simulateSell: (_s: unknown, _d: unknown, _st: unknown, sharesIn: number) => ({ usdcOut: sharesIn * 100 * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),
 }));
 vi.mock('../lib/swap/swapLog', () => ({ rememberBuiltSwap: async (...a: unknown[]) => void fx.remembered.push(a) }));
+vi.mock('../lib/swap/agentSwapIndex', () => ({ notePendingAgentSwap: async (p: unknown) => void fx.pending.push(p) }));
 vi.mock('../lib/agent/runPlan', () => ({
   checkPlan: async () => ({
     legs: [
@@ -192,7 +194,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, gasUsed: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, routeGas: undefined, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map(), tapeFails: false });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, gasUsed: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, routeGas: undefined, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map(), tapeFails: false, pending: [] });
 });
 
 describe('payerOf', () => {
@@ -250,6 +252,8 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(body.prices.priceImpactBp).toBeCloseTo(body.check.costBp, 1);
     expect(body.prices.premiumBp).toBeCloseTo(15, 0);
     expect(fx.remembered).toEqual([[expect.anything(), PAYER, 'x402']]);
+    // Noted for the chain indexer: the payer, the token the swap spends, and the swap's own deadline (2026-12-17).
+    expect(fx.pending).toEqual([{ account: PAYER, tokenIn: USDC_ADDR, builtAtMs: expect.any(Number), deadlineMs: fx.deadlines[0]! * 1000 }]);
   });
 
   it('no approval when the allowance already covers it; a dry run the node can’t do doesn’t block', async () => {
@@ -560,6 +564,7 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(res.status).toBe(422);
     expect((await res.json()).charged).toBe(false);
     expect(fx.remembered).toEqual([]);
+    expect(fx.pending).toEqual([]);
     expect((await call('symbol=NVDAc&side=sell&tokensIn=0.123456789&notUsPerson=true')).status).toBe(400); // 9 decimals, the token has 8
   });
   it('a tape that cannot be read leaves prices without a reference; the paid build still answers', async () => {

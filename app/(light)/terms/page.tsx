@@ -9,7 +9,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { shareMetadata } from '@/lib/share/shareMeta';
 import { PLAN_LINK_TTL_S } from '@/lib/agent/planLink';
-import { AGENT_DECLARATION_TTL_S, API_KEY_TTL_S, CLICK_LOG_MAX_ENTRIES, PLAN_FILLS_TTL_S, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '@/lib/legal/retention';
+import { AGENT_DECLARATION_TTL_S, AGENT_PENDING_MAX_MIN, API_KEY_TTL_S, CLICK_LOG_MAX_ENTRIES, PLAN_FILLS_TTL_S, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '@/lib/legal/retention';
 import { CONTACT_EMAIL, TERMS_UPDATED, TERMS_VERSIONS } from '@/lib/legal/terms';
 import { BUILDER_CODE } from '@/lib/wallet/builderCode';
 
@@ -210,7 +210,12 @@ export default function TermsPage() {
           </li>
           <li>
             Agent trades: each wallet&apos;s declaration (when it first and last asked for a trade, how many times, and the declaration&apos;s wording;
-            no IP), kept {days(AGENT_DECLARATION_TTL_S)} days after the last trade built for it.
+            no IP), kept {days(AGENT_DECLARATION_TTL_S)} days after the last trade built for it. A trade built for an agent&apos;s wallet is noted (the wallet, the token it spends and its two-minute window) until Afterbook has
+            looked for it onchain, at most {AGENT_PENDING_MAX_MIN} minutes after the trade expires. Swaps signed by agents&apos; own wallets are listed publicly on{' '}
+            <Link prefetch={false} href="/traction" className="emph-link">
+              /traction
+            </Link>{' '}
+            with their transactions, which lead to the wallet; swaps people sign on the site are never listed.
           </li>
           <li>
             Plans: saved plan links for {days(PLAN_LINK_TTL_S)} days. To write a plan&apos;s or basket&apos;s explanation, the finished plan and any

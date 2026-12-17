@@ -3,7 +3,7 @@ import sitemap from '../app/sitemap';
 import { buildAgentsMd, buildLlmsTxt } from '../lib/agent/agentsMd';
 import { TERMS_PATH, TERMS_UPDATED, TERMS_VERSIONS } from '../lib/legal/terms';
 import { readFileSync } from 'node:fs';
-import { AGENT_DECLARATION_TTL_S, API_KEY_TTL_S, CLICK_LOG_MAX_ENTRIES, PLAN_FILLS_TTL_S, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '../lib/legal/retention';
+import { AGENT_DECLARATION_TTL_S, AGENT_PENDING_MAX_MIN, API_KEY_TTL_S, CLICK_LOG_MAX_ENTRIES, PLAN_FILLS_TTL_S, SHARE_SNAPSHOT_TTL_S, SWAP_RECORD_TTL_S, days } from '../lib/legal/retention';
 
 const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -31,6 +31,7 @@ describe('terms of use', () => {
     expect(days(SHARE_SNAPSHOT_TTL_S)).toBe(30);
     expect(days(PLAN_FILLS_TTL_S)).toBe(8);
     expect(days(API_KEY_TTL_S)).toBe(365);
+    expect(AGENT_PENDING_MAX_MIN).toBe(90);
     expect(CLICK_LOG_MAX_ENTRIES).toBe(10_000);
   });
 
@@ -42,6 +43,7 @@ describe('terms of use', () => {
     ['lib/server/clicks.ts', ['CLICK_LOG_MAX_ENTRIES'], /const MAX_LOG_ENTRIES = CLICK_LOG_MAX_ENTRIES;/],
     ['app/api/v1/x402/trade/route.ts', ['AGENT_DECLARATION_TTL_S'], /\.expire\(decl, AGENT_DECLARATION_TTL_S\)/],
     ['lib/server/apiKeys.ts', ['API_KEY_TTL_S'], /ex: API_KEY_TTL_S/],
+    ['lib/swap/agentSwapIndex.ts', ['AGENT_PENDING_MAX_MIN'], /const GIVE_UP_MS = AGENT_PENDING_MAX_MIN \* 60_000;/],
   ])('%s reads its retention from lib/legal/retention.ts', (path, names, use) => {
     const code = src(path);
     for (const n of names) expect(code).toMatch(new RegExp(`import \\{[^}]*\\b${n}\\b[^}]*\\} from '(\\.\\./legal|@/lib/legal)/retention'`));

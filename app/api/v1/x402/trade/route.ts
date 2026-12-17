@@ -20,6 +20,7 @@ import { readAgentTrade } from '@/lib/swap/agentTradeInput';
 import { pricesFor } from '@/lib/swap/tradePrices';
 import { SwapError } from '@/lib/swap/swap';
 import { rememberBuiltSwap } from '@/lib/swap/swapLog';
+import { notePendingAgentSwap } from '@/lib/swap/agentSwapIndex';
 import { agentTradeKyberLimiter, agentTradeWalletLimiter, swapLimiter } from '@/lib/server/ratelimit';
 import { redis } from '@/lib/server/redis';
 import { limitRead } from '@/lib/server/readGuard';
@@ -143,6 +144,9 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
     const { swap, transactions, check, deadline, poolState } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account), validForS: VALID_FOR_S });
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
+    // So the swap is counted from the chain even if the agent never reports its hash (lib/swap/agentSwapIndex.ts, the
+    // 5-minute cron). Bookkeeping: never fails the trade.
+    await notePendingAgentSwap({ account, tokenIn: swap.tokenIn, builtAtMs: Date.now(), deadlineMs: deadline * 1000 });
     // A record of the eligibility declaration behind each built trade (owner, 2026-12-04): when this wallet first and last
     // declared notUsPerson=true. One small hash per wallet (expiry below). Bookkeeping: never fails the trade.
     const now = Date.now();

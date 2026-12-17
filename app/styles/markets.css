@@ -1050,6 +1050,12 @@ td.depth-cell {
 .traction-hashes { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .traction-hashes li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 14px; }
 .traction-scroll { overflow-x: auto; }
+/* Latest agent trades (2026-12-17): the date under the trade (shown at every width, unlike .traction-note), so three
+   columns fit a 390px phone; each Basescan link is a 44px tap target. */
+.traction-when { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--text-dim); }
+.traction-agent-swaps td, .traction-agent-swaps th { vertical-align: middle; }
+.traction-agent-swaps tbody th, .traction-agent-swaps tbody td { padding-top: 4px; padding-bottom: 4px; }
+.traction-tx a { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
 .traction-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 600px) {
   .traction-grid .stat-card { padding: 12px 10px; }

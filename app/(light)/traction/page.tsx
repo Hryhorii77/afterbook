@@ -129,6 +129,43 @@ export default async function TractionPage() {
             )}
           </section>
 
+          {t.agentSwaps.length > 0 && (
+            <section className="panel">
+              <h2>Latest trades signed by agents</h2>
+              <p className="geo-note" style={{ marginTop: 0 }}>
+                Each was built by Afterbook&apos;s paid trade route for the agent&apos;s own wallet, signed and sent by that wallet, and found onchain
+                with Afterbook&apos;s Builder Code, whether or not the agent reported it. Check any of them on Basescan.
+              </p>
+              <div className="traction-scroll">
+                <table className="traction-table traction-agent-swaps">
+                  <thead>
+                    <tr>
+                      <th>Trade (date, UTC)</th>
+                      <th>Size</th>
+                      <th>Transaction</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {t.agentSwaps.map((s, i) => (
+                      <tr key={`${s.tx}-${i}`}>
+                        <th scope="row">
+                          {s.side === 'buy' ? 'Bought' : 'Sold'} {s.symbol}
+                          <span className="traction-when">{date(s.at)}</span>
+                        </th>
+                        <td>{usd(s.usd, 2)}</td>
+                        <td className="traction-tx">
+                          <a className="emph-link" href={`https://basescan.org/tx/${s.tx}`} target="_blank" rel="noopener noreferrer">
+                            {s.tx.slice(0, 8)}…&nbsp;<span className="ext-arrow">↗</span>
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           <section className="panel">
             <h2>Plan links</h2>
             <p className="geo-note" style={{ marginTop: 0 }}>
