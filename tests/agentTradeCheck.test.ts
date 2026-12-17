@@ -8,7 +8,8 @@ import { NextRequest } from 'next/server';
 const fx = vi.hoisted(() => ({ nanFill: false, tapeHangs: false, mult: BigInt(10) ** BigInt(18), verdict: 'buy' as 'buy' | 'wait', legUsd: 100, balance: BigInt(10) ** BigInt(30), eth: BigInt(10) ** BigInt(18), poolFails: false, poolCostBp: 5, depthUsd: 2_000_000, kyberCalls: 0, reads: 0 }));
 
 vi.mock('server-only', () => ({}));
-vi.mock('../lib/server/readGuard', () => ({ limitRead: () => null }));
+const limitNames = vi.hoisted(() => [] as string[]);
+vi.mock('../lib/server/readGuard', () => ({ limitRead: (_r: Request, name: string) => (limitNames.push(name), null) }));
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
 vi.mock('../lib/market/tape', () => ({ getTape: () => (fx.tapeHangs ? new Promise(() => {}) : Promise.resolve({ rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'after-hours', cashStale: false }] })) }));
 vi.mock('../lib/market/swapSim', () => ({
@@ -56,6 +57,8 @@ describe('GET /api/v1/trade-check', () => {
     expect(b.notChecked.length).toBeGreaterThan(0);
     expect(fx.reads).toBe(0);
     expect(fx.kyberCalls).toBe(0);
+    // The same bucket name as MCP check_trade, so the two share one per-caller limit.
+    expect(limitNames.at(-1)).toBe('trade-check');
   });
   it('a plan that says wait is an answer: pass false, the paid route would answer 422', async () => {
     fx.verdict = 'wait';

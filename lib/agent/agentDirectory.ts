@@ -10,7 +10,7 @@ export const MCP_URL = 'https://afterbook.app/api/mcp';
 export const TOOLS: { name: string; does: string }[] = [
   { name: 'make_plan', does: 'A checked buy, wait or skip per stock, sized within your cost limit, $25k and 10% of the pool, plus planUrl: a link a person opens to sign.' },
   { name: 'make_basket', does: 'A 2–4 stock basket from a theme or sectors, the deepest steady pools that pass, plus buyUrl to sign it.' },
-  { name: 'check_trade', does: 'Free: every check the paid trade route runs before it builds (plan, caps, the pool’s simulated fill, your wallet), pass or the exact refusal, with prices in one unit. Pay only for a trade that passes.' },
+  { name: 'check_trade', does: 'Free: the checks the paid trade route runs before it asks KyberSwap for a route (plan, caps, the pool’s simulated fill, your wallet), pass or the exact refusal, with prices in one unit. Pay only for a trade that passes.' },
   { name: 'check_loan_health', does: 'A wallet’s Aave and Morpho stock loans: health now and if the next open matches Base’s price (weekends, holidays).' },
   { name: 'make_rescue_link', does: 'For an Aave loan, a link that opens Afterbook’s rescue planner set to repay or add collateral. No amount, no wallet in the link.' },
   { name: 'get_tape', does: 'Every tracked stock: the token’s onchain price on Aero against the real stock, the gap in bp, and real pool depth.' },

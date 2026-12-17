@@ -58,7 +58,7 @@ This is the entry point for AI agents and the models behind them: what Afterbook
 | --- | --- |
 | make_plan | A checked buy, wait or skip per stock, sized within your cost limit, $25k and 10% of the pool, plus planUrl: a link a person opens to sign. |
 | make_basket | A 2–4 stock basket from a theme or sectors, the deepest steady pools that pass, plus buyUrl to sign it. |
-| check_trade | Free: every check the paid trade route runs before it builds (plan, caps, the pool’s simulated fill, your wallet), pass or the exact refusal, with prices in one unit. Pay only for a trade that passes. |
+| check_trade | Free: the checks the paid trade route runs before it asks KyberSwap for a route (plan, caps, the pool’s simulated fill, your wallet), pass or the exact refusal, with prices in one unit. Pay only for a trade that passes. |
 | check_loan_health | A wallet’s Aave and Morpho stock loans: health now and if the next open matches Base’s price (weekends, holidays). |
 | make_rescue_link | For an Aave loan, a link that opens Afterbook’s rescue planner set to repay or add collateral. No amount, no wallet in the link. |
 | get_tape | Every tracked stock: the token’s onchain price on Aero against the real stock, the gap in bp, and real pool depth. |
