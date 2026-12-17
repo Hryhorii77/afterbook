@@ -62,12 +62,51 @@ export function iconsFromList(tokens: { contract_address?: unknown; icon_url?: u
   return out;
 }
 
-/** The alert text when fewer than half the tracked stocks get an icon from the list, else null. */
-export function iconAlertText(tokens: { contract_address?: unknown; icon_url?: unknown; symbol?: unknown }[]): string | null {
-  const have = Object.keys(iconsFromList(tokens)).length;
-  if (have * 2 >= STOCKS.length) return null;
-  const sample = tokens.find((t) => typeof t.icon_url === 'string')?.icon_url;
-  return `Token icons: only ${have} of ${STOCKS.length} tracked stocks get a logo from Coinbase's list, so the site shows letter tiles. Coinbase may have changed the icon URL form${typeof sample === 'string' ? ` (one entry now has ${sample.slice(0, 120)})` : ''}; update trustedIconUrl in lib/stocks/coinbaseIcons.ts and the CSP img-src in middleware.ts.`;
+type ListEntry = { contract_address?: unknown; icon_url?: unknown; symbol?: unknown };
+
+/** Tracked stocks that get no icon from the list, and for the first one the URL its entry gave (if any), so an
+ *  alert quotes a URL that was actually rejected. Every tracked stock had an icon on 2026-12-17 (39 of 39). */
+export function missingIcons(tokens: ListEntry[]): { missing: string[]; sample: string | null } {
+  const have = iconsFromList(tokens);
+  const missing = STOCKS.filter((s) => !have[s.cashTicker]);
+  const first = missing[0] && tokens.find((t) => typeof t.contract_address === 'string' && t.contract_address.toLowerCase() === missing[0].tokenAddress.toLowerCase());
+  return { missing: missing.map((s) => s.symbol), sample: typeof first?.icon_url === 'string' ? first.icon_url : null };
+}
+
+const PNG = [0x89, 0x50, 0x4e, 0x47];
+/** Downloads `urls` the way a browser would (following redirects) and returns a problem, or null when each ends on a
+ *  host the CSP's img-src allows, answers 200, and is a PNG, WebP or SVG. A URL can pass trustedIconUrl and still
+ *  404 or redirect somewhere the page may not load from. */
+export async function iconLoadProblem(urls: string[], fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  for (const url of urls) {
+    try {
+      const res = await fetchImpl(url, { redirect: 'follow', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      const final = res.url || url;
+      if (!res.ok) return `${url} answered ${res.status}`;
+      if (!final.startsWith(ICON_HOST) && !final.startsWith(ICON_API_PATH)) return `${url} now ends at ${final.slice(0, 120)}, which the CSP img-src doesn't allow`;
+      const b = new Uint8Array(await res.arrayBuffer()).slice(0, 64);
+      const text = new TextDecoder().decode(b);
+      const isImage = PNG.every((x, k) => b[k] === x) || (text.startsWith('RIFF') && text.slice(8, 12) === 'WEBP') || /<svg|<\?xml/.test(text);
+      if (!isImage) return `${url} did not return an image`;
+    } catch (err) {
+      return `${url} could not be downloaded (${err instanceof Error ? err.message : 'error'})`;
+    }
+  }
+  return null;
+}
+
+/** The daily job's alert: tracked stocks without a logo, or logos that don't download. `key` names what is broken, so
+ *  the same break is sent once and a different one is sent again. Null when every logo is fine. */
+export function iconAlert(tokens: ListEntry[], loadProblem: string | null): { text: string; key: string } | null {
+  const { missing, sample } = missingIcons(tokens);
+  if (!missing.length && !loadProblem) return null;
+  const parts: string[] = [];
+  if (missing.length) {
+    const names = missing.length > 8 ? `${missing.slice(0, 8).join(', ')} and ${missing.length - 8} more` : missing.join(', ');
+    parts.push(`${missing.length} of ${STOCKS.length} tracked stocks get no logo from Coinbase's list (${names}), so they show letter tiles.${sample ? ` ${missing[0]}'s entry gives ${sample.slice(0, 120)}.` : ` ${missing[0]} has no icon in the list.`} If Coinbase changed the icon URL form, update trustedIconUrl in lib/stocks/coinbaseIcons.ts and the CSP img-src in middleware.ts.`);
+  }
+  if (loadProblem) parts.push(`A logo the site would show doesn't load: ${loadProblem}.`);
+  return { text: `Token icons: ${parts.join(' ')}`, key: `${missing.join(',')}|${loadProblem ? 'load' : ''}` };
 }
 
 async function readTokenIcons(): Promise<Record<string, string>> {

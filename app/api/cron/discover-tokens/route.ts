@@ -9,7 +9,7 @@ import { fetchCoinbaseStockList } from '@/lib/stocks/coinbaseStockList';
 import { checkCoinbaseList, recordGuardAlerts } from '@/lib/stocks/coinbaseListGuard';
 import { computeLiquidBar } from '@/lib/market/liquidityBar';
 import { refreshOpenLeaderboard } from '@/lib/market/openLeaderboard';
-import { iconAlertText } from '@/lib/stocks/coinbaseIcons';
+import { iconAlert as iconAlertFor, iconLoadProblem, iconsFromList } from '@/lib/stocks/coinbaseIcons';
 
 export const revalidate = 0;
 // 120 s: after Denim (2026-11-05) each pool over $50k needs ~27 log reads for its three-hour low.
@@ -23,7 +23,7 @@ const LIQUID_NOTIFIED_KEY = 'discover:liquid';
 const SKIPPED_NOTIFIED_KEY = 'discover:skipped';
 /** Consecutive daily runs whose Coinbase list fetch failed. */
 const FETCH_FAIL_KEY = 'cblist:fetchfail';
-/** Set while the icons-missing alert has been sent, so it is sent once until the icons come back. */
+/** What the last icons alert was about (iconAlert's key), so a break is sent once; cleared when every logo is fine. */
 const ICONS_ALERTED_KEY = 'icons:alerted';
 const MAX_SKIPPED_LINES = 10;
 /** Depth at which a candidate is worth a ready-to-paste snippet. Half the tape's
@@ -96,13 +96,18 @@ export async function GET(request: NextRequest) {
       await recordGuardAlerts(guard, sent, staleSent).catch(() => {});
     }
   }
-  // Logos: alert once when most tracked stocks get no icon from the list (2026-12-16: a URL form change turned every
-  // logo into a letter tile unnoticed); cleared when they come back, so the next break alerts again.
-  const iconAlert = iconAlertText(guard.useList);
+  // Logos (2026-12-16: a URL form change turned every logo into a letter tile unnoticed): alert when any tracked stock
+  // gets no icon from the list, or two of the logos the site would show don't download as images from an allowed host.
+  // Sent once per break (by what is broken); a Redis read error skips the send rather than risk repeats.
+  const shown = Object.values(iconsFromList(guard.useList));
+  const iconAlert = iconAlertFor(guard.useList, await iconLoadProblem(shown.slice(0, 2)));
   if (!dry && redis) {
     if (!iconAlert) await redis.del(ICONS_ALERTED_KEY).catch(() => {});
-    else if (!(await redis.get(ICONS_ALERTED_KEY).catch(() => null)) && (await sendTelegramMessageOk(adminChatId!, iconAlert))) {
-      await redis.set(ICONS_ALERTED_KEY, '1', { ex: 30 * 24 * 3600 }).catch(() => {});
+    else {
+      const last = await redis.get<string>(ICONS_ALERTED_KEY).then((v) => v ?? '', () => null);
+      if (last !== null && last !== iconAlert.key && (await sendTelegramMessageOk(adminChatId!, iconAlert.text))) {
+        await redis.set(ICONS_ALERTED_KEY, iconAlert.key).catch(() => {});
+      }
     }
   }
   if (dry && request.nextUrl.searchParams.get('icons') === '1') return NextResponse.json({ ok: true, dry: true, iconAlert });
