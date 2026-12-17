@@ -9,7 +9,7 @@ import { fetchCoinbaseStockList } from '@/lib/stocks/coinbaseStockList';
 import { checkCoinbaseList, recordGuardAlerts } from '@/lib/stocks/coinbaseListGuard';
 import { computeLiquidBar } from '@/lib/market/liquidityBar';
 import { refreshOpenLeaderboard } from '@/lib/market/openLeaderboard';
-import { iconAlert as iconAlertFor, iconLoadProblem, iconsFromList } from '@/lib/stocks/coinbaseIcons';
+import { iconAlert as iconAlertFor, iconLoadProblem, iconsFromList, probeSample } from '@/lib/stocks/coinbaseIcons';
 
 export const revalidate = 0;
 // 120 s: after Denim (2026-11-05) each pool over $50k needs ~27 log reads for its three-hour low.
@@ -97,10 +97,11 @@ export async function GET(request: NextRequest) {
     }
   }
   // Logos (2026-12-16: a URL form change turned every logo into a letter tile unnoticed): alert when any tracked stock
-  // gets no icon from the list, or two of the logos the site would show don't download as images from an allowed host.
+  // gets no icon from the list, or one of four logos spread across the list doesn't load as an image from an allowed host (each redirect hop checked,
+  // a temporary failure retried once). A failed Redis write after a send means one repeat the next day.
   // Sent once per break (by what is broken); a Redis read error skips the send rather than risk repeats.
   const shown = Object.values(iconsFromList(guard.useList));
-  const iconAlert = iconAlertFor(guard.useList, await iconLoadProblem(shown.slice(0, 2)));
+  const iconAlert = iconAlertFor(guard.useList, await iconLoadProblem(probeSample(shown)));
   if (!dry && redis) {
     if (!iconAlert) await redis.del(ICONS_ALERTED_KEY).catch(() => {});
     else {

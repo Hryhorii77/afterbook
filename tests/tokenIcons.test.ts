@@ -82,18 +82,59 @@ describe('iconAlert (daily job)', () => {
 
 describe('iconLoadProblem', () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const answer = (body: Uint8Array | string, status: number, url: string) =>
-    (async () => ({ ok: status >= 200 && status < 300, status, url, arrayBuffer: async () => (typeof body === 'string' ? new TextEncoder().encode(body) : body).buffer })) as unknown as typeof fetch;
   const api = 'https://api.coinbase.com/v1/tokenized-stocks/images/NVDAc.png';
-  it('passes a PNG that ends on the allowed host', async () => {
+  const meta = 'https://metadata.coinbase.com/equity_icons/abc.png';
+  // A fake web: url -> answers in order (the last repeats); counts calls.
+  const web = (routes: Record<string, (() => Response | Error)[]>) => {
+    const calls: string[] = [];
+    const f = (async (u: string) => {
+      calls.push(u);
+      const list = routes[u] ?? [() => new Response('nope', { status: 404 })];
+      const a = (list.length > 1 ? list.shift()! : list[0])();
+      if (a instanceof Error) throw a;
+      return a;
+    }) as unknown as typeof fetch;
+    return { f, calls };
+  };
+  const redirect = (to: string) => () => new Response(null, { status: 302, headers: { location: to } });
+  const ok = (body: BodyInit) => () => new Response(body);
+  it('follows an allowed redirect to a PNG', async () => {
     const { iconLoadProblem } = await import('../lib/stocks/coinbaseIcons');
-    expect(await iconLoadProblem([api], answer(png, 200, 'https://metadata.coinbase.com/equity_icons/abc.png'))).toBeNull();
+    expect(await iconLoadProblem([api], web({ [api]: [redirect(meta)], [meta]: [ok(png)] }).f, 0)).toBeNull();
   });
-  it('flags a 404, a redirect to another host, a non-image and a network error', async () => {
+  it('stops at a hop to a host the CSP does not allow, without loading it', async () => {
     const { iconLoadProblem } = await import('../lib/stocks/coinbaseIcons');
-    expect(await iconLoadProblem([api], answer('no', 404, api))).toContain('404');
-    expect(await iconLoadProblem([api], answer(png, 200, 'https://cdn.example/abc.png'))).toContain("CSP img-src doesn't allow");
-    expect(await iconLoadProblem([api], answer('<html>', 200, 'https://metadata.coinbase.com/equity_icons/abc.png'))).toContain('did not return an image');
-    expect(await iconLoadProblem([api], (async () => { throw new Error('timeout'); }) as unknown as typeof fetch)).toContain('could not be downloaded');
+    const w = web({ [api]: [redirect('https://cdn.example/abc.png')] });
+    expect(await iconLoadProblem([api], w.f, 0)).toContain("CSP img-src doesn't allow");
+    expect(w.calls).toEqual([api]);
+  });
+  it('flags a 404 and a non-image at once', async () => {
+    const { iconLoadProblem } = await import('../lib/stocks/coinbaseIcons');
+    const w = web({});
+    expect(await iconLoadProblem([api], w.f, 0)).toContain('404');
+    expect(w.calls).toHaveLength(1);
+    expect(await iconLoadProblem([api], web({ [api]: [ok('<html>')] }).f, 0)).toContain('did not return an image');
+  });
+  it('retries a blip once: a 503 then a PNG passes, two network errors alert', async () => {
+    const { iconLoadProblem } = await import('../lib/stocks/coinbaseIcons');
+    expect(await iconLoadProblem([meta], web({ [meta]: [() => new Response('x', { status: 503 }), ok(png)] }).f, 0)).toBeNull();
+    const w = web({ [meta]: [() => new Error('timeout')] });
+    expect(await iconLoadProblem([meta], w.f, 0)).toContain('could not be downloaded');
+    expect(w.calls).toHaveLength(2);
+  });
+  it('reads at most the first bytes of a large body', async () => {
+    const { iconLoadProblem } = await import('../lib/stocks/coinbaseIcons');
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(pulled === 1 ? png : new Uint8Array(1 << 20)); } });
+    expect(await iconLoadProblem([meta], web({ [meta]: [ok(body)] }).f, 0)).toBeNull();
+    expect(pulled).toBeLessThan(10);
+  });
+});
+
+describe('probeSample', () => {
+  it('spreads the probes across the list', async () => {
+    const { probeSample } = await import('../lib/stocks/coinbaseIcons');
+    expect(probeSample([...Array(39).keys()])).toEqual([0, 13, 25, 38]);
+    expect(probeSample([1, 2])).toEqual([1, 2]);
   });
 });

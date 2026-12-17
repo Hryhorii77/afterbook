@@ -74,28 +74,83 @@ export function missingIcons(tokens: ListEntry[]): { missing: string[]; sample: 
 }
 
 const PNG = [0x89, 0x50, 0x4e, 0x47];
-/** Downloads `urls` the way a browser would (following redirects) and returns a problem, or null when each ends on a
- *  host the CSP's img-src allows, answers 200, and is a PNG, WebP or SVG. A URL can pass trustedIconUrl and still
- *  404 or redirect somewhere the page may not load from. */
-export async function iconLoadProblem(urls: string[], fetchImpl: typeof fetch = fetch): Promise<string | null> {
-  for (const url of urls) {
-    try {
-      const res = await fetchImpl(url, { redirect: 'follow', cache: 'no-store', signal: AbortSignal.timeout(8000) });
-      const final = res.url || url;
-      if (!res.ok) return `${url} answered ${res.status}`;
-      if (!final.startsWith(ICON_HOST) && !final.startsWith(ICON_API_PATH)) return `${url} now ends at ${final.slice(0, 120)}, which the CSP img-src doesn't allow`;
-      const b = new Uint8Array(await res.arrayBuffer()).slice(0, 64);
-      const text = new TextDecoder().decode(b);
-      const isImage = PNG.every((x, k) => b[k] === x) || (text.startsWith('RIFF') && text.slice(8, 12) === 'WEBP') || /<svg|<\?xml/.test(text);
-      if (!isImage) return `${url} did not return an image`;
-    } catch (err) {
-      return `${url} could not be downloaded (${err instanceof Error ? err.message : 'error'})`;
+const allowedIconUrl = (u: string) => u.startsWith(ICON_HOST) || u.startsWith(ICON_API_PATH);
+
+/** The first `n` bytes of a body, without reading the rest (an unexpectedly large answer is never buffered). */
+async function firstBytes(res: Response, n: number): Promise<Uint8Array> {
+  const reader = res.body?.getReader();
+  if (!reader) return new Uint8Array(await res.arrayBuffer()).slice(0, n);
+  const out = new Uint8Array(n);
+  let got = 0;
+  try {
+    while (got < n) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const take = value.subarray(0, n - got);
+      out.set(take, got);
+      got += take.length;
     }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return out.slice(0, got);
+}
+
+/** One logo, the way a browser would load it, checking every redirect hop: each must stay on a host the CSP's
+ *  img-src allows, and the last must answer 200 with a PNG, WebP or SVG. `retry: true` marks a problem worth one
+ *  more try (a 5xx, 429, timeout or network error), not a real break. */
+async function loadOne(url: string, fetchImpl: typeof fetch): Promise<{ problem: string; retry: boolean } | null> {
+  let at = url;
+  for (let hop = 0; hop < 4; hop++) {
+    let res: Response;
+    try {
+      res = await fetchImpl(at, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    } catch (err) {
+      return { problem: `${url} could not be downloaded (${err instanceof Error ? err.message : 'error'})`, retry: true };
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const next = res.headers.get('location');
+      await res.body?.cancel().catch(() => {});
+      if (!next) return { problem: `${url} redirected without a location`, retry: false };
+      at = new URL(next, at).toString();
+      if (!allowedIconUrl(at)) return { problem: `${url} now redirects to ${at.slice(0, 120)}, which the CSP img-src doesn't allow`, retry: false };
+      continue;
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { problem: `${url} answered ${res.status}`, retry: res.status >= 500 || res.status === 429 };
+    }
+    const b = await firstBytes(res, 64).catch(() => null);
+    if (!b) return { problem: `${url} could not be read`, retry: true };
+    const text = new TextDecoder().decode(b);
+    const isImage = PNG.every((x, k) => b[k] === x) || (text.startsWith('RIFF') && text.slice(8, 12) === 'WEBP') || /<svg|<\?xml/.test(text);
+    return isImage ? null : { problem: `${url} did not return an image`, retry: false };
+  }
+  return { problem: `${url} redirected more than 3 times`, retry: false };
+}
+
+/** The logos to probe: `n` spread across the list (first, last and evenly between), not only the first few. */
+export function probeSample<T>(items: T[], n = 4): T[] {
+  if (items.length <= n) return items;
+  return [...new Set(Array.from({ length: n }, (_, k) => Math.round((k * (items.length - 1)) / (n - 1))))].map((i) => items[i]);
+}
+
+/** Downloads `urls` and returns the first problem, or null when each loads as an image from an allowed host.
+ *  A temporary failure (5xx, 429, timeout, network) is retried once after `retryMs`, so a blip doesn't alert.
+ *  A URL can pass trustedIconUrl and still 404 or redirect somewhere the page may not load from. */
+export async function iconLoadProblem(urls: string[], fetchImpl: typeof fetch = fetch, retryMs = 3000): Promise<string | null> {
+  for (const url of urls) {
+    let r = await loadOne(url, fetchImpl);
+    if (r?.retry) {
+      await new Promise((ok) => setTimeout(ok, retryMs));
+      r = await loadOne(url, fetchImpl);
+    }
+    if (r) return r.problem;
   }
   return null;
 }
 
-/** The daily job's alert: tracked stocks without a logo, or logos that don't download. `key` names what is broken, so
+/** The daily job's alert: tracked stocks without a logo, or logos that don't download (iconLoadProblem on a probeSample). `key` names what is broken, so
  *  the same break is sent once and a different one is sent again. Null when every logo is fine. */
 export function iconAlert(tokens: ListEntry[], loadProblem: string | null): { text: string; key: string } | null {
   const { missing, sample } = missingIcons(tokens);
