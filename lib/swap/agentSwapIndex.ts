@@ -39,11 +39,17 @@ export interface PendingAgentSwap {
   deadlineMs: number;
 }
 
+/** The stored member, fields in one fixed order: the same string whether written here or rebuilt from a member Upstash
+ *  returned already parsed, so the ZREM always matches. */
+function memberOf(p: PendingAgentSwap): string {
+  return JSON.stringify({ account: p.account.toLowerCase(), tokenIn: p.tokenIn.toLowerCase(), builtAtMs: p.builtAtMs, deadlineMs: p.deadlineMs });
+}
+
 /** Called by the paid trade route after a build. Bookkeeping: never throws. */
 export async function notePendingAgentSwap(p: PendingAgentSwap): Promise<void> {
   if (!redis) return;
   try {
-    await redis.zadd(KEY, { score: p.deadlineMs, member: JSON.stringify({ ...p, account: p.account.toLowerCase(), tokenIn: p.tokenIn.toLowerCase() }) });
+    await redis.zadd(KEY, { score: p.deadlineMs, member: memberOf(p) });
   } catch (err) {
     console.error('[agentSwapIndex] note', err instanceof Error ? err.message : err);
   }
@@ -104,7 +110,7 @@ export async function indexAgentSwaps(
   let clock: ChainClock | null = null;
   for (const member of due) {
     if (elapsed() > RUN_BUDGET_MS) break;
-    const raw = typeof member === 'string' ? member : JSON.stringify(member);
+    const raw = typeof member === 'string' ? member : memberOf(member as PendingAgentSwap);
     let p: PendingAgentSwap | null = null;
     try {
       p = JSON.parse(raw) as PendingAgentSwap;
@@ -118,6 +124,7 @@ export async function indexAgentSwaps(
     try {
       clock ??= await (deps.clock ?? (() => readChainClock()))();
       for (const hash of await find(p, clock)) {
+        if (elapsed() > RUN_BUDGET_MS + 10_000) break; // a stalling node: leave the rest (the agent can still report it)
         const r = await log(hash).catch(() => null);
         if (r?.ok && !r.duplicate) out.counted += r.records.length;
       }
