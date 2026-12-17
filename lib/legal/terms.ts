@@ -10,4 +10,5 @@ export const TERMS_VERSIONS: { date: string; what: string }[] = [
   { date: '2026-12-09', what: 'Every trade, borrow and lend box says the same sentence, covering each condition in “Who may use it”, and links here.' },
   { date: '2026-12-09', what: 'A contact email for legal, privacy and abuse requests.' },
   { date: '2026-12-11', what: 'The contact email and X account are now Afterbook’s own.' },
+  { date: '2026-12-18', what: 'Agent trades are noted until Afterbook finds them onchain, and agents’ swaps are listed on /traction with their transactions.' },
 ];
