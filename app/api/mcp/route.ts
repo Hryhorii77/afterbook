@@ -20,6 +20,7 @@ import { loanHealthReport } from '@/lib/lending/loanReport';
 import { DEFAULT_ALERT_HEALTH, healthAtAero } from '@/lib/lending/loanHealth';
 import { getWalletLoans } from '@/lib/lending/loanPositions';
 import { rescueLinks, rescueScenario } from '@/lib/lending/rescueLink';
+import { checkAgentTrade } from '@/lib/swap/agentTradeCheck';
 
 const HISTORY_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 
@@ -133,6 +134,31 @@ const handler = createMcpHandler((server) => {
   // Free read of a wallet's stock loans (2026-11-22): the same answer as the paid /api/v1/x402/loan-health
   // (lib/lending/loanReport.ts), including the health if the next open matches Base's price. Read-only; held to
   // one call per request and the read routes' per-caller limit in POST below.
+  // The free trade check (2026-12-17, lib/swap/agentTradeCheck.ts): what the paid x402 trade route checks before it asks
+  // KyberSwap for a route, so an agent pays only for a trade that passes. Reads; never builds, signs or sends.
+  server.registerTool(
+    'check_trade',
+    {
+      title: 'Check a trade before paying for it',
+      description:
+        "Free: runs every check Afterbook's paid trade route (/api/v1/x402/trade, $0.02) runs before it builds a swap: on a buy the trade plan (gap against the real stock, earnings, cost, size, which may size it down), the $1 minimum and $25,000 cap, the stock's own pool's simulated fill within maxCostBp, a sell's 10%-of-pool cap and, with account, the wallet's balance and gas. Answers pass or the exact refusal, and prices in one unit (USD per share of the real stock): the real stock's price, the pool's mid, the estimated fill, premiumBp and priceImpactBp. A pass is not a promise: the paid build still checks the real route and dry-runs it. Reads only; builds, signs and sends nothing.",
+      inputSchema: MCP_INPUTS.check_trade,
+    },
+    async (args) => {
+      try {
+        const get = (k: string) => {
+          const v = (args as Record<string, unknown>)[k];
+          return v === undefined || v === null ? null : String(v);
+        };
+        const { status, body } = await checkAgentTrade(get);
+        return status === 200 ? { content: [{ type: 'text', text: JSON.stringify(body) }] } : err('error' in body ? body.error : 'check unavailable');
+      } catch (e) {
+        console.error('[/api/mcp check_trade]', e);
+        return err('check unavailable, try again shortly');
+      }
+    },
+  );
+
   server.registerTool(
     'check_loan_health',
     {
@@ -202,6 +228,7 @@ const handler = createMcpHandler((server) => {
  *  instance and, across instances, to `mcpPlanLimiter` (Upstash). */
 const PLAN_TOOLS = new Set(['make_plan', 'make_basket']);
 const LOAN_TOOLS = new Set(['check_loan_health', 'make_rescue_link']);
+const TRADE_TOOLS = new Set(['check_trade']);
 const rpcError = (status: number, message: string, headers?: HeadersInit) =>
   NextResponse.json({ jsonrpc: '2.0', id: null, error: { code: -32000, message } }, { status, headers });
 async function POST(request: Request) {
@@ -216,6 +243,13 @@ async function POST(request: Request) {
   const loanCalls = named(LOAN_TOOLS);
   if (planCalls > 1) return rpcError(400, 'one make_plan or make_basket call per request');
   if (loanCalls > 1) return rpcError(400, 'one check_loan_health or make_rescue_link call per request');
+  const tradeCalls = named(TRADE_TOOLS);
+  if (tradeCalls > 1) return rpcError(400, 'one check_trade call per request');
+  if (tradeCalls === 1) {
+    // A pool and liquidity read (and the tape): the same per-caller limit as GET /api/v1/trade-check, shared with it.
+    const limited = limitRead(request, 'trade-check', 'lots');
+    if (limited) return rpcError(429, 'too many requests, try again shortly', { 'Retry-After': limited.headers.get('Retry-After') ?? '60' });
+  }
   if (loanCalls === 1) {
     // Several chain reads, no Redis: the read routes' in-memory per-caller limit.
     const limited = limitRead(request, 'mcp-loan-health', 'lots');

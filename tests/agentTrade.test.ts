@@ -50,6 +50,7 @@ const fx = vi.hoisted(() => ({
   kyberOk: true,
   kyberCalls: 0,
   nonces: new Set<string>(),
+  tapeFails: false,
 }));
 
 vi.mock('server-only', () => ({}));
@@ -99,6 +100,10 @@ vi.mock('../lib/server/redis', () => {
   };
 });
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
+// The real stock's price for the answer's prices (2026-12-17): $99.90 a share, against the mock pool's $100. Offline.
+vi.mock('../lib/market/tape', () => ({
+  getTape: async () => (fx.tapeFails ? Promise.reject(new Error('yahoo down')) : { rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'regular', cashStale: false }] }),
+}));
 vi.mock('../lib/swap/swapFloor', () => ({ poolFillProblem: () => fx.fill }));
 // The pool's own fill at the mock's $100 a token, less fx.poolCostBp (the cost check before KyberSwap is asked).
 vi.mock('../lib/market/swapSim', () => ({
@@ -187,7 +192,7 @@ const call = (query: string, from: string | null = PAYER, header?: string) => {
 };
 
 beforeEach(() => {
-  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, gasUsed: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, routeGas: undefined, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map() });
+  Object.assign(fx, { balance: BigInt(10) ** BigInt(30), allowance: BigInt(0), sim: 'ok', simCalls: [], lateSim: 'reverts', lateTime: null, gasUsed: null, deadlines: [], remembered: [], verdict: 'buy', legUsd: 100, built: [], fill: null, poolFails: false, nonces: new Set(), costBp: 5, depthUsd: 2_000_000, usdc: BigInt(0), kyberOk: true, kyberCalls: 0, kyberFails: false, routeGas: undefined, poolCostBp: 5, counts: new Map(), sets: new Map(), siteTokens: 0, walletOk: true, eth: BigInt(10) ** BigInt(18), code: undefined, declared: new Map(), tapeFails: false });
 });
 
 describe('payerOf', () => {
@@ -238,6 +243,12 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     });
     expect(body.check.costBp).toBeCloseTo(5, 1);
     expect(fx.simCalls).toHaveLength(2);
+    // Afterbook's own prices, in USD per share (2026-12-17): the fill at 5 bp over the pool's $100, so 15 bp over the
+    // real stock's $99.90; priceImpactBp is the same number as check.costBp.
+    expect(body.prices).toMatchObject({ unit: 'USD per share of the real stock', referencePriceUsd: 99.9, referenceType: 'regular', poolMidPriceUsd: 100 });
+    expect(body.prices.executionPriceUsd).toBeCloseTo(100.05, 2);
+    expect(body.prices.priceImpactBp).toBeCloseTo(body.check.costBp, 1);
+    expect(body.prices.premiumBp).toBeCloseTo(15, 0);
     expect(fx.remembered).toEqual([[expect.anything(), PAYER, 'x402']]);
   });
 
@@ -550,5 +561,13 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect((await res.json()).charged).toBe(false);
     expect(fx.remembered).toEqual([]);
     expect((await call('symbol=NVDAc&side=sell&tokensIn=0.123456789&notUsPerson=true')).status).toBe(400); // 9 decimals, the token has 8
+  });
+  it('a tape that cannot be read leaves prices without a reference; the paid build still answers', async () => {
+    fx.tapeFails = true;
+    const res = await call('symbol=NVDAc&side=buy&usdcIn=250&notUsPerson=true');
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.prices).toMatchObject({ referencePriceUsd: null, premiumBp: null, poolMidPriceUsd: 100 });
+    expect(body.prices.priceImpactBp).toBeCloseTo(body.check.costBp, 1);
   });
 });

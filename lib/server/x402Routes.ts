@@ -205,6 +205,7 @@ export const X402_DISCOVERY = {
       account: '0x00000000000000000000000000000000000000a1',
       plan: { verdict: 'buy', usd: 100, costBp: 5.2, gapBp: 3.1 },
       quote: { amountIn: '100000000', amountOut: '650000000000000000', amountInUsd: 100, amountOutUsd: 99.9, gasUsd: 0.01, feeBps: 0, venues: ['aerodrome-cl'] },
+      prices: { unit: 'USD per share of the real stock', referencePriceUsd: 153.35, referenceType: 'regular', referenceStale: false, poolMidPriceUsd: 153.42, executionPriceUsd: 153.5, worstPriceUsd: 154.27, premiumBp: 9.8, priceImpactBp: 5.2, sharesPerToken: 1.0005 },
       minAmountOut: '646750000000000000',
       transactions: [
         { step: 'approve', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', data: '0x095ea7b3…', dataLength: 196, byteLength: 97, dataHash: '0x5f0c…', value: '0', chainId: 8453, gas: '114000' },
