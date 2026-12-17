@@ -5,15 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 
-const fx = vi.hoisted(() => ({ verdict: 'buy' as 'buy' | 'wait', legUsd: 100, balance: BigInt(10) ** BigInt(30), eth: BigInt(10) ** BigInt(18), poolFails: false, poolCostBp: 5, depthUsd: 2_000_000, kyberCalls: 0, reads: 0 }));
+const fx = vi.hoisted(() => ({ nanFill: false, tapeHangs: false, mult: BigInt(10) ** BigInt(18), verdict: 'buy' as 'buy' | 'wait', legUsd: 100, balance: BigInt(10) ** BigInt(30), eth: BigInt(10) ** BigInt(18), poolFails: false, poolCostBp: 5, depthUsd: 2_000_000, kyberCalls: 0, reads: 0 }));
 
 vi.mock('server-only', () => ({}));
 vi.mock('../lib/server/readGuard', () => ({ limitRead: () => null }));
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
-vi.mock('../lib/market/tape', () => ({ getTape: async () => ({ rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'after-hours', cashStale: false }] }) }));
+vi.mock('../lib/market/tape', () => ({ getTape: () => (fx.tapeHangs ? new Promise(() => {}) : Promise.resolve({ rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'after-hours', cashStale: false }] })) }));
 vi.mock('../lib/market/swapSim', () => ({
   simulateBuy: (_s: unknown, _d: unknown, _st: unknown, usdcIn: number) => ({ sharesOut: (usdcIn / 100) * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),
-  simulateSell: (_s: unknown, _d: unknown, _st: unknown, sharesIn: number) => ({ usdcOut: sharesIn * 100 * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),
+  simulateSell: (_s: unknown, _d: unknown, _st: unknown, sharesIn: number) => ({ usdcOut: fx.nanFill ? NaN : sharesIn * 100 * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),
 }));
 vi.mock('../lib/agent/runPlan', () => ({
   checkPlan: async () => ({
@@ -27,7 +27,7 @@ vi.mock('../lib/market/quote', () => ({
   poolDepth: () => ({ totalUsd: fx.depthUsd }),
   readPoolState: async () => {
     if (fx.poolFails) throw new Error('rpc down');
-    return { multiplier: BigInt(10) ** BigInt(18) };
+    return { multiplier: fx.mult };
   },
   getClient: () => ({
     readContract: async () => (fx.reads++, fx.balance),
@@ -41,7 +41,7 @@ vi.mock('../lib/market/quote', () => ({
 import { GET } from '../app/api/v1/trade-check/route';
 const call = async (q: string) => GET(new NextRequest(`https://afterbook.app/api/v1/trade-check?${q}`));
 
-beforeEach(() => Object.assign(fx, { verdict: 'buy', legUsd: 100, balance: BigInt(10) ** BigInt(30), eth: BigInt(10) ** BigInt(18), poolFails: false, poolCostBp: 5, depthUsd: 2_000_000, kyberCalls: 0, reads: 0 }));
+beforeEach(() => Object.assign(fx, { nanFill: false, tapeHangs: false, mult: BigInt(10) ** BigInt(18), verdict: 'buy', legUsd: 100, balance: BigInt(10) ** BigInt(30), eth: BigInt(10) ** BigInt(18), poolFails: false, poolCostBp: 5, depthUsd: 2_000_000, kyberCalls: 0, reads: 0 }));
 
 describe('GET /api/v1/trade-check', () => {
   it('a buy that passes: the plan sized it, the pool estimate and prices, no wallet read, no KyberSwap', async () => {
@@ -86,11 +86,36 @@ describe('GET /api/v1/trade-check', () => {
     expect((await call('symbol=NVDAc&side=buy&usdcIn=50&account=0x123')).status).toBe(400);
     expect((await call('symbol=NVDAc&side=hold')).status).toBe(400);
   });
+  it('a plan refusal names the stock as listed, whatever case was asked', async () => {
+    fx.verdict = 'wait';
+    expect((await (await call('symbol=nvdac&side=buy&usdcIn=250')).json()).symbol).toBe('NVDAc');
+  });
+  it('a simulated fill that is not a number is a refusal (like the old Infinity), not a crash', async () => {
+    fx.nanFill = true;
+    const res = await call('symbol=NVDAc&side=sell&tokensIn=1');
+    expect(res.status).toBe(200);
+    const b = await res.json();
+    expect(b).toMatchObject({ pass: false, tradeStatus: 422 });
+    expect(b.refusedBecause).toContain('more than NVDAc');
+  });
   it('a pool that cannot be read is a 503, not a refusal of the trade', async () => {
     fx.poolFails = true;
     const res = await call('symbol=NVDAc&side=buy&usdcIn=250');
     expect(res.status).toBe(503);
     expect((await res.json()).pass).toBeUndefined();
+  });
+});
+
+describe('pricesFor', () => {
+  it('a tape that does not answer in time leaves the reference empty and still gives the pool prices', async () => {
+    fx.tapeHangs = true;
+    const { pricesFor } = await import('../lib/swap/tradePrices');
+    const { STOCKS } = await import('../lib/stocks/tokens');
+    const stock = STOCKS.find((x) => x.symbol === 'NVDAc')!;
+    const t0 = Date.now();
+    const p = await pricesFor({ stock, side: 'buy', amountIn: BigInt(100_000_000), slippageBps: 50 }, { multiplier: BigInt(10) ** BigInt(18) } as never, BigInt(99_000_000), null, 50);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(p).toMatchObject({ referencePriceUsd: null, premiumBp: null, poolMidPriceUsd: 100 });
   });
 });
 

@@ -17,7 +17,7 @@ import { parseUnits } from 'viem';
 import { USDC } from '@/lib/stocks/tokens';
 import { buildAgentTrade, paymentOf } from '@/lib/swap/agentTrade';
 import { readAgentTrade } from '@/lib/swap/agentTradeInput';
-import { pricesFor } from '@/lib/swap/agentTradeCheck';
+import { pricesFor } from '@/lib/swap/tradePrices';
 import { SwapError } from '@/lib/swap/swap';
 import { rememberBuiltSwap } from '@/lib/swap/swapLog';
 import { agentTradeKyberLimiter, agentTradeWalletLimiter, swapLimiter } from '@/lib/server/ratelimit';

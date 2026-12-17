@@ -2,9 +2,15 @@
 // KyberSwap's own USD estimates (amountInUsd, amountOutUsd), from its own token prices; an agent mixing them with the
 // token amounts or the cash price read a 2 bp trade as about 1.5%. These are Afterbook's numbers, all in one unit:
 // USD per share of the real stock (a token is `multiplier` shares), the unit of the tape's cash price and pool mid.
-// Display and decision help only: nothing here is checked, signed or sent.
+// Display and decision help only: nothing here is checked, signed or sent. Used by the paid trade route and the free
+// trade check (lib/swap/agentTradeCheck.ts).
 import { USDC, type CbStock } from '../stocks/tokens';
-import type { SwapSide } from './swap';
+import { getTape } from '../market/tape';
+import { midPriceUsd, MULTIPLIER_ONE, type PoolState } from '../market/quote';
+import type { SwapRequest, SwapSide } from './swap';
+
+/** How long pricesFor waits for the tape (the real stock's price) before leaving the reference empty. */
+export const TAPE_WAIT_MS = 2000;
 
 export interface TradePrices {
   unit: 'USD per share of the real stock';
@@ -73,4 +79,26 @@ export function tradePrices(t: TradePricesInput): TradePrices | null {
     priceImpactBp: against(t.poolMidPriceUsd),
     sharesPerToken: t.sharesPerToken,
   };
+}
+
+/** Afterbook's prices for a trade (lib/swap/tradePrices.ts), with the real stock's price from the tape. A tape that
+ *  can't be read in time leaves the reference empty; it never fails the answer. The tape is cached for about 20 s, so
+ *  a plan's buy (which read it) pays nothing more; a sell after a cold start waits at most waitMs. */
+export async function pricesFor(req: SwapRequest, state: PoolState, amountOut: bigint | string, minAmountOut?: bigint | string | null, waitMs = TAPE_WAIT_MS): Promise<TradePrices | null> {
+  // At most waitMs: a cold tape read (a sell has no plan to warm it) must not eat into a built swap's 2 minutes.
+  const tape = getTape().then((t) => t.rows.find((r) => r.symbol === req.stock.symbol) ?? null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const row = await Promise.race([tape, new Promise<null>((ok) => (timer = setTimeout(() => ok(null), waitMs)))])
+    .catch(() => null)
+    .finally(() => clearTimeout(timer));
+  return tradePrices({
+    stock: req.stock,
+    side: req.side,
+    amountIn: req.amountIn,
+    amountOut,
+    minAmountOut,
+    poolMidPriceUsd: midPriceUsd(state, req.stock),
+    sharesPerToken: Number(state.multiplier) / MULTIPLIER_ONE,
+    reference: row ? { priceUsd: row.cashLastUsd, type: row.cashPriceType, stale: row.cashStale } : null,
+  });
 }

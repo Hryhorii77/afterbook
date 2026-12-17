@@ -5,39 +5,15 @@
 // A pass is not a promise: the paid build still checks the real route (within 1% of the pool, maxCostBp against the
 // real quote), dry-runs it on Base, and the price can move in between.
 import { getAddress, isAddress, parseUnits } from 'viem';
-import { getTape } from '../market/tape';
-import { midPriceUsd, MULTIPLIER_ONE, type PoolState } from '../market/quote';
-import { USDC } from '../stocks/tokens';
+import { getStock, USDC } from '../stocks/tokens';
 import { X402_PRICE } from '../server/x402Prices';
 import { agentPoolChecks, agentWalletChecks } from './agentTrade';
 import { readAgentTrade, type AgentTradePlan } from './agentTradeInput';
-import { SwapError, type SwapRequest } from './swap';
-import { tradePrices, type TradePrices } from './tradePrices';
+import { SwapError } from './swap';
+import { pricesFor, type TradePrices } from './tradePrices';
 
 /** The paid route's fee in raw USDC: a buy's wallet must keep it besides the amount. */
-const TAPE_WAIT_MS = 2000;
 const FEE_RAW = parseUnits(X402_PRICE.replace('$', ''), USDC.decimals);
-
-/** Afterbook's prices for a trade (lib/swap/tradePrices.ts), with the real stock's price from the tape. A tape that
- *  can't be read leaves the reference empty; it never fails the answer. */
-export async function pricesFor(req: SwapRequest, state: PoolState, amountOut: bigint | string, minAmountOut?: bigint | string | null): Promise<TradePrices | null> {
-  // At most TAPE_WAIT_MS: a cold tape read (a sell has no plan to warm it) must not eat into a built swap's 2 minutes.
-  const tape = getTape().then((t) => t.rows.find((r) => r.symbol === req.stock.symbol) ?? null);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const row = await Promise.race([tape, new Promise<null>((ok) => (timer = setTimeout(() => ok(null), TAPE_WAIT_MS)))])
-    .catch(() => null)
-    .finally(() => clearTimeout(timer));
-  return tradePrices({
-    stock: req.stock,
-    side: req.side,
-    amountIn: req.amountIn,
-    amountOut,
-    minAmountOut,
-    poolMidPriceUsd: midPriceUsd(state, req.stock),
-    sharesPerToken: Number(state.multiplier) / MULTIPLIER_ONE,
-    reference: row ? { priceUsd: row.cashLastUsd, type: row.cashPriceType, stale: row.cashStale } : null,
-  });
-}
 
 export interface TradeCheckAnswer {
   /** True when every check the paid route runs before KyberSwap passed. */
@@ -74,7 +50,7 @@ export async function checkAgentTrade(get: (key: string) => string | null | unde
   const rawAccount = get('account');
   if (rawAccount && !isAddress(rawAccount)) return { status: 400, body: { error: 'account must be a 0x address on Base' } };
   const account = rawAccount ? getAddress(rawAccount) : null;
-  const symbol = get('symbol') ?? '';
+  const symbol = getStock(get('symbol') ?? '')?.symbol ?? get('symbol') ?? '';
   const side = get('side') === 'sell' ? 'sell' : 'buy';
   const input = await readAgentTrade(get);
   const base = { symbol, side, walletChecked: false, notChecked: NOT_CHECKED } as const;
