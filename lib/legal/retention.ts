@@ -16,5 +16,8 @@ export const PLAN_FILLS_TTL_S = 8 * DAY_S;
 export const API_KEY_TTL_S = 365 * DAY_S;
 /** The outbound-click log keeps only this many newest entries (stock, size, venue, country, time). */
 export const CLICK_LOG_MAX_ENTRIES = 10_000;
+/** A paid agent trade's pending note (`agenttrade:pending`: wallet, token, window), until it is looked for onchain;
+ *  dropped this long after the trade's deadline at the latest. */
+export const AGENT_PENDING_MAX_MIN = 90;
 
 export const days = (seconds: number) => Math.round(seconds / DAY_S);

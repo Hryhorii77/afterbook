@@ -3,16 +3,17 @@
 // check a reported hash gets). Redis and the chain are faked; logSwap is a stub.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fx = vi.hoisted(() => ({ z: new Map<string, number>(), removed: [] as string[], zrangeFails: false }));
+const fx = vi.hoisted(() => ({ z: new Map<string, number>(), removed: [] as string[], zrangeFails: false, parsed: false }));
+vi.hoisted(() => { process.env.X402_PAYOUT_ADDRESS = '0x00000000000000000000000000000000000000Fe'; });
 vi.mock('server-only', () => ({}));
 vi.mock('../lib/server/redis', () => ({
   redis: {
     zadd: async (_k: string, { score, member }: { score: number; member: string }) => void fx.z.set(member, score),
     zrange: async (_k: string, _min: number, max: number, o: { count: number }) => {
       if (fx.zrangeFails) throw new Error('redis down');
-      return [...fx.z.entries()].filter(([, sc]) => sc <= max).sort((a, b) => a[1] - b[1]).slice(0, o.count).map(([m]) => m);
+      return [...fx.z.entries()].filter(([, sc]) => sc <= max).sort((a, b) => a[1] - b[1]).slice(0, o.count).map(([m]) => (fx.parsed ? JSON.parse(m) : m)); // Upstash returns JSON members already parsed
     },
-    zrem: async (_k: string, m: string) => (fx.removed.push(m), fx.z.delete(m) ? 1 : 0),
+    zrem: async (_k: string, m: unknown) => { const k = typeof m === 'string' ? m : JSON.stringify(m); fx.removed.push(k); return fx.z.delete(k) ? 1 : 0; },
     zremrangebyscore: async (_k: string, _min: number, max: number) => {
       for (const [m, sc] of [...fx.z.entries()]) if (sc <= max) fx.z.delete(m);
     },
@@ -37,6 +38,7 @@ beforeEach(() => {
   fx.z = new Map();
   fx.removed = [];
   fx.zrangeFails = false;
+  fx.parsed = false;
   log.mockClear();
 });
 
@@ -93,14 +95,54 @@ describe('indexAgentSwaps', () => {
   });
 });
 
+describe('indexAgentSwaps, review of #304', () => {
+  it('reads members Upstash returns already parsed, and removes them', async () => {
+    fx.parsed = true;
+    await notePendingAgentSwap(entry(NOW - 5 * 60_000));
+    expect(await indexAgentSwaps(NOW, { find: async () => [SWAP], log, clock })).toEqual({ checked: 1, counted: 1, failed: 0 });
+    expect(fx.z.size).toBe(0);
+  });
+  it('a malformed parsed member, or one built after its deadline, is dropped without a lookup and never stops the run', async () => {
+    fx.parsed = true;
+    fx.z.set(JSON.stringify({ account: null, tokenIn: 5 }), NOW - 6 * 60_000);
+    fx.z.set(JSON.stringify({ ...entry(NOW - 5 * 60_000), account: A.toLowerCase(), tokenIn: USDC.toLowerCase(), builtAtMs: NOW }), NOW - 5 * 60_000);
+    await notePendingAgentSwap(entry(NOW - 4 * 60_000));
+    const find = vi.fn(async () => [SWAP]);
+    expect(await indexAgentSwaps(NOW, { find, log, clock })).toEqual({ checked: 1, counted: 1, failed: 0 });
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(fx.z.size).toBe(0);
+  });
+  it('logSwap throwing (a node or Redis error) puts the entry back for the next run', async () => {
+    await notePendingAgentSwap(entry(NOW - 5 * 60_000));
+    const throws = vi.fn(async () => { throw new Error('receipt timeout'); });
+    expect(await indexAgentSwaps(NOW, { find: async () => [FEE, SWAP], log: throws as never, clock })).toMatchObject({ checked: 1, failed: 1 });
+    expect(throws).toHaveBeenCalledTimes(2);
+    expect(fx.z.size).toBe(1);
+  });
+  it('running out of time part way through an entry puts it back', async () => {
+    await notePendingAgentSwap(entry(NOW - 5 * 60_000));
+    let t = 0;
+    const slow = vi.fn(async (h: `0x${string}`) => ((t = 31_000), log(h)));
+    expect(await indexAgentSwaps(NOW, { find: async () => [FEE, SWAP], log: slow, clock, elapsed: () => t })).toMatchObject({ failed: 1, counted: 0 });
+    expect(slow).toHaveBeenCalledTimes(1);
+    expect(fx.z.size).toBe(1);
+  });
+});
+
 describe('findCandidateTxs', () => {
-  it('measures the block time once; looks from 30 s before the build to 30 s after the deadline; at most 5 transactions', async () => {
+  it('measures the block time once; looks from 30 s before the build to 30 s after the deadline; leaves x402 fees out; at most 5 transactions', async () => {
     const headMs = NOW;
     let asked: { address: string; args: { from: string }; fromBlock: bigint; toBlock: bigint } | null = null;
     const hashes = Array.from({ length: 8 }, (_, i) => (`0x${String(i).repeat(64)}`) as `0x${string}`);
     const client = {
       getBlock: async (o?: { blockNumber: bigint }) => (o ? { number: o.blockNumber, timestamp: BigInt((headMs - 2_000_000) / 1000) } : { number: BigInt(10_000_000), timestamp: BigInt(headMs / 1000) }),
-      getLogs: async (q: typeof asked) => ((asked = q), [SWAP, SWAP, FEE, ...hashes].map((transactionHash) => ({ transactionHash }))),
+      getLogs: async (q: typeof asked) => (
+        (asked = q),
+        [
+          ...['0x' + 'c'.repeat(64), '0x' + 'd'.repeat(64)].map((transactionHash) => ({ transactionHash, args: { to: '0x00000000000000000000000000000000000000fE' } })), // x402 fees: left out before the cap
+          ...[SWAP, SWAP, FEE, ...hashes].map((transactionHash) => ({ transactionHash, args: { to: '0x00000000000000000000000000000000000000b0' } })),
+        ]
+      ),
     };
     const c = await readChainClock(client as never);
     expect(c.msPerBlock).toBe(200);

@@ -11,6 +11,7 @@ import { getAddress, parseAbiItem, type Hex } from 'viem';
 import { redis } from '../server/redis';
 import { getClient } from '../market/quote';
 import { logSwap } from './swapLog';
+import { AGENT_PENDING_MAX_MIN } from '../legal/retention';
 
 const KEY = 'agenttrade:pending';
 /** Entries handled per cron run (a paid build is rare; this only bounds a backlog). */
@@ -21,8 +22,13 @@ const MAX_PER_RUN = 20;
 const MAX_TXS_PER_ENTRY = 5;
 /** Stop starting new entries after this long, so the alerts beside it keep their time. */
 const RUN_BUDGET_MS = 20_000;
-/** Give up on an entry this long after its deadline (logSwap needs the build, which is remembered 2 hours). */
-const GIVE_UP_MS = 90 * 60_000;
+/** Give up on an entry this long after its deadline (logSwap needs the build, which is remembered 2 hours; /terms states
+ *  it from the same constant). */
+const GIVE_UP_MS = AGENT_PENDING_MAX_MIN * 60_000;
+/** Where x402 fees are paid: a buy's fee is a USDC transfer out of the same wallet in the same window, never the swap, so
+ *  it is left out before the MAX_TXS_PER_ENTRY cap (review of #304: several buys within 30 s would otherwise crowd out a
+ *  swap). Read from the env directly: lib/server/x402.ts pulls in the whole x402 server. */
+const PAYOUT = /^0x[0-9a-fA-F]{40}$/.test(process.env.X402_PAYOUT_ADDRESS?.trim() ?? '') ? process.env.X402_PAYOUT_ADDRESS!.trim().toLowerCase() : null;
 /** Look this much before the build and after the deadline, in time (the block estimate below can drift a little). */
 const MARGIN_MS = 30_000;
 /** Blocks back from the head to measure the chain's block time (Base: 2 s until 2026, 200 ms when checked 2026-12-17). */
@@ -42,7 +48,36 @@ export interface PendingAgentSwap {
 /** The stored member, fields in one fixed order: the same string whether written here or rebuilt from a member Upstash
  *  returned already parsed, so the ZREM always matches. */
 function memberOf(p: PendingAgentSwap): string {
-  return JSON.stringify({ account: p.account.toLowerCase(), tokenIn: p.tokenIn.toLowerCase(), builtAtMs: p.builtAtMs, deadlineMs: p.deadlineMs });
+  return JSON.stringify({ account: String(p.account).toLowerCase(), tokenIn: String(p.tokenIn).toLowerCase(), builtAtMs: p.builtAtMs, deadlineMs: p.deadlineMs });
+}
+
+/** A member read back from Redis (a string, or an object Upstash already parsed) as its stored string, or null when it
+ *  can't be one. Never throws. */
+function rawMember(member: unknown): string | null {
+  if (typeof member === 'string') return member;
+  if (!member || typeof member !== 'object') return null;
+  try {
+    // A valid entry in the fixed field order; anything else exactly as it came (parsing and re-serialising a JSON string
+    // gives the same string back), so its ZREM still matches and it is dropped.
+    return isPending(member) ? memberOf(member) : JSON.stringify(member);
+  } catch {
+    return null;
+  }
+}
+
+function isPending(p: unknown): p is PendingAgentSwap {
+  const q = p as Partial<PendingAgentSwap> | null;
+  return (
+    !!q &&
+    typeof q.account === 'string' &&
+    /^0x[0-9a-f]{40}$/.test(q.account) &&
+    typeof q.tokenIn === 'string' &&
+    /^0x[0-9a-f]{40}$/.test(q.tokenIn) &&
+    typeof q.builtAtMs === 'number' &&
+    typeof q.deadlineMs === 'number' &&
+    q.builtAtMs > 0 &&
+    q.builtAtMs <= q.deadlineMs
+  );
 }
 
 /** Called by the paid trade route after a build. Bookkeeping: never throws. */
@@ -79,7 +114,7 @@ export async function findCandidateTxs(p: PendingAgentSwap, clock: ChainClock, c
   const toBlock = [blockAt(p.deadlineMs + MARGIN_MS), clock.headNumber].reduce((a, b) => (a < b ? a : b));
   if (toBlock < fromBlock) return [];
   const logs = await client.getLogs({ address: getAddress(p.tokenIn), event: TRANSFER, args: { from: getAddress(p.account) }, fromBlock, toBlock });
-  const all = [...new Set(logs.map((l) => l.transactionHash))];
+  const all = [...new Set(logs.filter((l) => !PAYOUT || l.args.to?.toLowerCase() !== PAYOUT).map((l) => l.transactionHash))];
   if (all.length > MAX_TXS_PER_ENTRY) console.warn('[agentSwapIndex] busy window', all.length, 'transfers; looking at', MAX_TXS_PER_ENTRY);
   return all.slice(0, MAX_TXS_PER_ENTRY);
 }
@@ -110,27 +145,46 @@ export async function indexAgentSwaps(
   let clock: ChainClock | null = null;
   for (const member of due) {
     if (elapsed() > RUN_BUDGET_MS) break;
-    const raw = typeof member === 'string' ? member : memberOf(member as PendingAgentSwap);
-    let p: PendingAgentSwap | null = null;
+    // A member that can't be read is removed as it is (the cleanup above drops it anyway once it is old).
+    const raw = rawMember(member);
+    if (raw == null) {
+      await redis.zrem(KEY, member as string).catch(() => {});
+      continue;
+    }
+    let p: unknown = null;
     try {
-      p = JSON.parse(raw) as PendingAgentSwap;
+      p = JSON.parse(raw);
     } catch {
       p = null;
     }
     // Removed first: whatever happens next, this entry can't come back on its own.
     if ((await redis.zrem(KEY, raw).catch(() => null)) !== 1) continue; // gone already, or Redis failed: leave it
-    if (!p || !/^0x[0-9a-f]{40}$/.test(p.account) || !/^0x[0-9a-f]{40}$/.test(p.tokenIn) || !(p.deadlineMs > 0)) continue;
+    if (!isPending(p)) continue;
     out.checked++;
+    // Put back for the next run (logSwap is idempotent, so hashes already looked at are safe to look at again) when the
+    // chain read failed, logSwap threw (a node or Redis error; a transaction that isn't our swap is an answer, not a
+    // throw), or the run ran out of time part way.
+    let retry = false;
     try {
       clock ??= await (deps.clock ?? (() => readChainClock()))();
       for (const hash of await find(p, clock)) {
-        if (elapsed() > RUN_BUDGET_MS + 10_000) break; // a stalling node: leave the rest (the agent can still report it)
-        const r = await log(hash).catch(() => null);
+        if (elapsed() > RUN_BUDGET_MS + 10_000) {
+          retry = true;
+          break;
+        }
+        const r = await log(hash).catch((err) => {
+          retry = true;
+          console.error('[agentSwapIndex] logSwap', err instanceof Error ? err.message : err);
+          return null;
+        });
         if (r?.ok && !r.duplicate) out.counted += r.records.length;
       }
     } catch (err) {
-      out.failed++;
+      retry = true;
       console.error('[agentSwapIndex] lookup', err instanceof Error ? err.message : err);
+    }
+    if (retry) {
+      out.failed++;
       if (now - p.deadlineMs < GIVE_UP_MS) await redis.zadd(KEY, { score: p.deadlineMs, member: raw }).catch(() => {});
     }
   }
