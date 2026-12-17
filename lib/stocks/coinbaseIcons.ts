@@ -45,20 +45,34 @@ export async function getTokenIcons(waitMs = ICONS_WAIT_MS): Promise<Record<stri
   }
 }
 
+/** Icon URL by cash ticker for the tracked stocks whose list entry has a matching contract address and a trusted URL.
+ *  Also used by the daily discover-tokens job to alert when the icons drop out (Coinbase changed the URL form on
+ *  2026-12-16 and every logo turned into a letter tile unnoticed). */
+export function iconsFromList(tokens: { contract_address?: unknown; icon_url?: unknown; symbol?: unknown }[]): Record<string, string> {
+  const byAddress = new Map<string, string>();
+  for (const t of tokens) {
+    const url = trustedIconUrl(t.icon_url, t.symbol);
+    if (typeof t.contract_address === 'string' && url) byAddress.set(t.contract_address.toLowerCase(), url);
+  }
+  const out: Record<string, string> = {};
+  for (const s of STOCKS) {
+    const url = byAddress.get(s.tokenAddress.toLowerCase());
+    if (url) out[s.cashTicker] = url;
+  }
+  return out;
+}
+
+/** The alert text when fewer than half the tracked stocks get an icon from the list, else null. */
+export function iconAlertText(tokens: { contract_address?: unknown; icon_url?: unknown; symbol?: unknown }[]): string | null {
+  const have = Object.keys(iconsFromList(tokens)).length;
+  if (have * 2 >= STOCKS.length) return null;
+  const sample = tokens.find((t) => typeof t.icon_url === 'string')?.icon_url;
+  return `Token icons: only ${have} of ${STOCKS.length} tracked stocks get a logo from Coinbase's list, so the site shows letter tiles. Coinbase may have changed the icon URL form${typeof sample === 'string' ? ` (one entry now has ${sample.slice(0, 120)})` : ''}; update trustedIconUrl in lib/stocks/coinbaseIcons.ts and the CSP img-src in middleware.ts.`;
+}
+
 async function readTokenIcons(): Promise<Record<string, string>> {
   try {
-    const tokens = await getCoinbaseStockList({ next: { revalidate: 6 * 60 * 60 } });
-    const byAddress = new Map<string, string>();
-    for (const t of tokens) {
-      const url = trustedIconUrl(t.icon_url, t.symbol);
-      if (typeof t.contract_address === 'string' && url) byAddress.set(t.contract_address.toLowerCase(), url);
-    }
-    const out: Record<string, string> = {};
-    for (const s of STOCKS) {
-      const url = byAddress.get(s.tokenAddress.toLowerCase());
-      if (url) out[s.cashTicker] = url;
-    }
-    return out;
+    return iconsFromList(await getCoinbaseStockList({ next: { revalidate: 6 * 60 * 60 } }));
   } catch {
     return {};
   }

@@ -62,3 +62,14 @@ describe('getTokenIcons with the list as Coinbase serves it since 2026-12-16', (
     expect(await again.getTokenIcons(500)).toEqual({});
   });
 });
+
+describe('iconAlertText (daily job)', () => {
+  it('alerts when most tracked stocks get no icon, with a sample of the new form; quiet otherwise', async () => {
+    const { iconAlertText } = await import('../lib/stocks/coinbaseIcons');
+    expect(iconAlertText([{ contract_address: '0xNVDA', symbol: 'NVDAc', icon_url: 'https://api.coinbase.com/v1/tokenized-stocks/images/NVDAc.png' }])).toBeNull();
+    const text = iconAlertText([{ contract_address: '0xNVDA', symbol: 'NVDAc', icon_url: 'https://cdn.coinbase.com/new/NVDAc.png' }]);
+    expect(text).toContain('only 0 of 1');
+    expect(text).toContain('https://cdn.coinbase.com/new/NVDAc.png');
+    expect(iconAlertText([])).toContain('only 0 of 1');
+  });
+});

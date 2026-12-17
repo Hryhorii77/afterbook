@@ -9,6 +9,7 @@ import { fetchCoinbaseStockList } from '@/lib/stocks/coinbaseStockList';
 import { checkCoinbaseList, recordGuardAlerts } from '@/lib/stocks/coinbaseListGuard';
 import { computeLiquidBar } from '@/lib/market/liquidityBar';
 import { refreshOpenLeaderboard } from '@/lib/market/openLeaderboard';
+import { iconAlertText } from '@/lib/stocks/coinbaseIcons';
 
 export const revalidate = 0;
 // 120 s: after Denim (2026-11-05) each pool over $50k needs ~27 log reads for its three-hour low.
@@ -22,6 +23,8 @@ const LIQUID_NOTIFIED_KEY = 'discover:liquid';
 const SKIPPED_NOTIFIED_KEY = 'discover:skipped';
 /** Consecutive daily runs whose Coinbase list fetch failed. */
 const FETCH_FAIL_KEY = 'cblist:fetchfail';
+/** Set while the icons-missing alert has been sent, so it is sent once until the icons come back. */
+const ICONS_ALERTED_KEY = 'icons:alerted';
 const MAX_SKIPPED_LINES = 10;
 /** Depth at which a candidate is worth a ready-to-paste snippet. Half the tape's
  *  own "liquid" line, since the rows it would join start as thin books anyway. */
@@ -93,6 +96,16 @@ export async function GET(request: NextRequest) {
       await recordGuardAlerts(guard, sent, staleSent).catch(() => {});
     }
   }
+  // Logos: alert once when most tracked stocks get no icon from the list (2026-12-16: a URL form change turned every
+  // logo into a letter tile unnoticed); cleared when they come back, so the next break alerts again.
+  const iconAlert = iconAlertText(guard.useList);
+  if (!dry && redis) {
+    if (!iconAlert) await redis.del(ICONS_ALERTED_KEY).catch(() => {});
+    else if (!(await redis.get(ICONS_ALERTED_KEY).catch(() => null)) && (await sendTelegramMessageOk(adminChatId!, iconAlert))) {
+      await redis.set(ICONS_ALERTED_KEY, '1', { ex: 30 * 24 * 3600 }).catch(() => {});
+    }
+  }
+  if (dry && request.nextUrl.searchParams.get('icons') === '1') return NextResponse.json({ ok: true, dry: true, iconAlert });
   if (dry && request.nextUrl.searchParams.get('guard') === '1') {
     const { useList, ...summary } = guard;
     return NextResponse.json({ ok: true, dry: true, guard: { ...summary, usingLastGood: useList !== raw } });
