@@ -14,6 +14,8 @@ const fx = vi.hoisted(() => ({
   deliver: true as boolean | 'refused',
   loans: null as unknown,
   lockHeld: false,
+  indexRuns: 0,
+  indexThrows: false,
   unreadable: [] as string[],
   duringSend: null as null | ((chat: string) => void),
   rereadFails: false,
@@ -56,6 +58,14 @@ vi.mock('../lib/server/redis', () => ({
   },
 }));
 vi.mock('../lib/share/siteUrl', () => ({ siteUrl: 'https://afterbook.app' }));
+// Agent swaps from the chain (2026-12-17): its own module, run under the lock beside the alerts; mocked so tests stay offline.
+vi.mock('../lib/swap/agentSwapIndex', () => ({
+  indexAgentSwaps: async () => {
+    fx.indexRuns++;
+    if (fx.indexThrows) throw new Error('rpc down');
+    return { checked: 1, counted: 1, failed: 0 };
+  },
+}));
 
 import { GET } from '../app/api/cron/alerts/route';
 
@@ -78,6 +88,8 @@ beforeEach(() => {
   fx.deliver = true;
   fx.loans = [lowLoan];
   fx.lockHeld = false;
+  fx.indexRuns = 0;
+  fx.indexThrows = false;
   fx.unreadable = [];
   fx.duringSend = null;
   fx.rereadFails = false;
@@ -140,10 +152,20 @@ describe('alerts cron', () => {
     expect(rotate([], 3)).toEqual([]);
   });
 
+  it('indexes agent swaps once per run, and its failure never stops the alerts', async () => {
+    expect(await run()).toMatchObject({ ok: true, agentSwaps: { checked: 1, counted: 1, failed: 0 } });
+    expect(fx.indexRuns).toBe(1);
+    fx.indexThrows = true;
+    const r = await run();
+    expect(r).toMatchObject({ ok: true, agentSwaps: null });
+    expect(typeof r.chats).toBe('number');
+  });
+
   it('a run that finds another one sending skips, and sends nothing', async () => {
     fx.lockHeld = true;
     expect(await run()).toMatchObject({ ok: true, skipped: 'another run is sending' });
     expect(fx.sent).toEqual([]);
+    expect(fx.indexRuns).toBe(0);
     expect(stored().active).toBe(false);
   });
 

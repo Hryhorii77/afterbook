@@ -14,6 +14,7 @@ import { longBreakClose, nextOpenWeekday } from '@/lib/market/marketClock';
 import { loanAlertText, longBreakText, loanReadFailText, nextLoanState, worstHealth, LOAN_READ_FAIL_NOTICE, type WalletLoan } from '@/lib/lending/loanHealth';
 import { rescueLinks } from '@/lib/lending/rescueLink';
 import { siteUrl } from '@/lib/share/siteUrl';
+import { indexAgentSwaps } from '@/lib/swap/agentSwapIndex';
 
 export const revalidate = 0;
 export const maxDuration = 60;
@@ -45,7 +46,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: true, skipped: 'another run is sending' });
   }
   try {
-    return NextResponse.json(await evaluateRules(tape, marketClosed, closeDigest));
+    // Agent swaps from the chain (lib/swap/agentSwapIndex.ts), alongside the alerts and apart from them: it never throws,
+    // and it only adds records logSwap would add for a reported hash. Under the lock, so a double-invoked cron reads once.
+    const [result, agentSwaps] = await Promise.all([evaluateRules(tape, marketClosed, closeDigest), indexAgentSwaps().catch(() => null)]);
+    return NextResponse.json({ ...result, agentSwaps });
   } finally {
     if (redis) await redis.eval(RELEASE_LOCK, [ALERTS_LOCK], [lockToken]).catch(() => {});
   }

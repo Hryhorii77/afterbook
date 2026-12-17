@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('server-only', () => ({}));
+vi.mock('next/cache', () => ({ unstable_cache: (f: unknown) => f }));
 import { summarizeSwaps, type SwapRecord } from '../lib/swap/swapLog';
 import { testWalletIds, walletId } from '../lib/swap/testWallets';
 
@@ -52,5 +54,26 @@ describe('traction numbers', () => {
     const s = summarizeSwaps(records, 30, ids);
     expect(s.recentAgentLinkSwaps).toEqual([{ hash: `0x${'3'.repeat(64)}`, at: 3, symbol: 'NVDAc', side: 'buy', usd: 20 }]);
     expect(JSON.stringify(s.recentAgentLinkSwaps)).not.toContain('wallet');
+  });
+});
+
+describe('latest agent swaps on /traction (2026-12-17)', () => {
+  it("x402 swaps only, test wallets out, newest first, at most n, a smart account's id cut to its transaction", async () => {
+    const { latestAgentSwaps } = await import('../lib/swap/traction');
+    const A = '0x4444444444444444444444444444444444444444';
+    const records = [
+      rec(A, 10, 'x402', 5),
+      rec(A, 20, 'x402', 9, `0x${'9'.repeat(64)}:2`),
+      rec(OTHER_TEST, 99, 'x402', 8),
+      rec(A, 30, 'agent', 7),
+      rec(A, 40, 'x402', 1),
+      rec(A, 50, 'x402', 6, 'not-a-hash'),
+    ];
+    const rows = latestAgentSwaps(records, testWalletIds(OTHER_TEST), 2);
+    expect(rows).toEqual([
+      { at: 9, symbol: 'NVDAc', side: 'buy', usd: 20, tx: `0x${'9'.repeat(64)}` },
+      { at: 5, symbol: 'NVDAc', side: 'buy', usd: 10, tx: `0x${(5).toString(16).padStart(64, '0')}` },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain('wallet');
   });
 });
