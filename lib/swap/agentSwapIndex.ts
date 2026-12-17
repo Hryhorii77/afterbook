@@ -5,8 +5,9 @@
 // logSwap, the same check a reported hash gets (the mined call must be exactly one Afterbook built, from that wallet,
 // with the router's own Swapped event). Nothing is counted that logSwap wouldn't count; a swap already reported is a
 // duplicate there. Bookkeeping only: never part of building, checking or sending a trade.
-// Cost: one Redis ZADD per paid build; per cron run one ZRANGE (and a ZREM per entry handled), plus two block reads per run
-// (the block time), and per entry due one ZREM and one log query over the window (about 900 blocks at Base's 200 ms).
+// Cost: one Redis ZADD per paid build; per cron run one ZREMRANGEBYSCORE and one ZRANGE, plus two block reads (the block
+// time) when an entry is due; per entry due one ZREM (and a ZADD when it is put back) and one log query over the window
+// (about 1,200 blocks at Base's 200 ms).
 import { getAddress, parseAbiItem, type Hex } from 'viem';
 import { redis } from '../server/redis';
 import { getClient } from '../market/quote';
@@ -16,9 +17,9 @@ import { AGENT_PENDING_MAX_MIN } from '../legal/retention';
 const KEY = 'agenttrade:pending';
 /** Entries handled per cron run (a paid build is rare; this only bounds a backlog). */
 const MAX_PER_RUN = 20;
-/** Transactions handed to logSwap per entry: a real trade is the swap plus, on a buy, the x402 fee's transfer. A wallet
- *  that moves the token many times in the window gets only its first few looked at (review of 2026-12-17: a few hundred
- *  transfers must not stretch a run past the cron's 60 s). */
+/** Transactions handed to logSwap per entry, counted after x402 fee payments are left out (a real trade is one swap). A
+ *  wallet that moves the token many times in the window gets only its first few looked at (review of 2026-12-17: a few
+ *  hundred transfers must not stretch a run past the cron's 60 s). */
 const MAX_TXS_PER_ENTRY = 5;
 /** Stop starting new entries after this long, so the alerts beside it keep their time. */
 const RUN_BUDGET_MS = 20_000;
@@ -106,8 +107,8 @@ export async function readChainClock(client = getClient()): Promise<ChainClock> 
 }
 
 /** Transactions in which `tokenIn` left `account` between the build and the deadline (block numbers estimated from the
- *  clock, widened by MARGIN_MS each side), at most MAX_TXS_PER_ENTRY, in chain order. The x402 fee's own transfer shows
- *  up on a buy too; logSwap refuses it without writing anything. */
+ *  clock, widened by MARGIN_MS each side), in chain order, leaving out transfers to the x402 payout address (a buy's
+ *  fee), then at most MAX_TXS_PER_ENTRY. Anything else that isn't our swap, logSwap refuses without writing anything. */
 export async function findCandidateTxs(p: PendingAgentSwap, clock: ChainClock, client = getClient()): Promise<Hex[]> {
   const blockAt = (ms: number) => clock.headNumber - BigInt(Math.max(0, Math.round((clock.headMs - ms) / clock.msPerBlock)));
   const fromBlock = blockAt(p.builtAtMs - MARGIN_MS);
@@ -126,7 +127,8 @@ export interface IndexRunResult {
 }
 
 /** The cron's step. Each due entry is removed before it is looked up, so a run cut short can never leave one that blocks
- *  later runs; a caught read error puts it back until GIVE_UP_MS. Entries past that are dropped in one command per run.
+ *  later runs. It is put back, until GIVE_UP_MS, when the chain read fails, logSwap throws, or the run runs out of time
+ *  part way (see below). Entries past GIVE_UP_MS are dropped in one command per run.
  *  Never throws. */
 export async function indexAgentSwaps(
   now = Date.now(),
