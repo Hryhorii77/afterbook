@@ -14,14 +14,13 @@ import { AGENT_DECLARATION_TTL_S } from '@/lib/legal/retention';
 import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
 import { parseUnits } from 'viem';
-import { getStock, USDC } from '@/lib/stocks/tokens';
-import { checkPlan } from '@/lib/agent/runPlan';
-import { parsePlanInput } from '@/lib/agent/plan';
+import { USDC } from '@/lib/stocks/tokens';
 import { buildAgentTrade, paymentOf } from '@/lib/swap/agentTrade';
-import { parseSlippageBps, SwapError, type SwapRequest } from '@/lib/swap/swap';
+import { readAgentTrade } from '@/lib/swap/agentTradeInput';
+import { pricesFor } from '@/lib/swap/tradePrices';
+import { SwapError } from '@/lib/swap/swap';
 import { rememberBuiltSwap } from '@/lib/swap/swapLog';
 import { agentTradeKyberLimiter, agentTradeWalletLimiter, swapLimiter } from '@/lib/server/ratelimit';
-import { PLAN_DEFAULTS, PLAN_LIMITS } from '@/lib/agent/limits';
 import { redis } from '@/lib/server/redis';
 import { limitRead } from '@/lib/server/readGuard';
 import { siteUrl } from '@/lib/share/siteUrl';
@@ -134,51 +133,14 @@ async function beforeKyber(stage: Stage, account: `0x${string}`) {
 }
 
 async function build(params: URLSearchParams, account: `0x${string}`, stage: Stage, undeployed: boolean): Promise<NextResponse> {
-
-  const stock = getStock(params.get('symbol') ?? '');
-  if (!stock) return refuse('unknown symbol');
-  const side = params.get('side');
-  if (side !== 'buy' && side !== 'sell') return refuse('side must be buy or sell');
-  const slippageBps = parseSlippageBps(params.get('slippageBps') || undefined);
-  if (typeof slippageBps === 'string') return refuse(slippageBps);
-
-  let amountIn: bigint;
-  let maxCostBp: number = PLAN_DEFAULTS.maxCostBp;
-  let plan: Record<string, unknown> | null = null;
   try {
-    if (side === 'buy') {
-      // The plan's checks on this one stock, with the agent's limits; its size is the most this buy may spend.
-      const input = parsePlanInput(
-        { symbols: [stock.symbol], budgetUsd: params.get('usdcIn'), maxPremiumBp: params.get('maxPremiumBp') || undefined, maxCostBp: params.get('maxCostBp') || undefined, earningsDays: params.get('earningsDays') || undefined },
-        (s) => !!getStock(s),
-        { minUsd: PLAN_LIMITS.agentTradeMinUsd },
-      );
-      if (typeof input === 'string') return refuse(input);
-      maxCostBp = input.maxCostBp;
-      const { legs } = await checkPlan(input);
-      const leg = legs[0];
-      plan = { verdict: leg?.verdict ?? 'skip', usd: leg?.usd ?? null, costBp: leg?.costBp ?? null, gapBp: leg?.gapBp ?? null, decidedBy: leg?.decidedBy ?? null, reasons: leg?.reasons ?? [] };
-      if (!leg || leg.verdict !== 'buy' || !((leg.usd ?? 0) > 0)) {
-        return refuse(`the plan's checks say ${leg?.verdict ?? 'skip'}: ${leg?.decidedBy ?? 'this stock could not be checked'}`, 422, { plan });
-      }
-      // The plan already sized it to the cent: toFixed(2), not a second floor, so 1.15 stays 1.15 (review of #269).
-      amountIn = parseUnits(leg.usd!.toFixed(2), USDC.decimals);
-    } else {
-      const raw = params.get('tokensIn') ?? '';
-      const decimals = raw.split('.')[1]?.length ?? 0;
-      if (!/^[0-9]{1,12}(\.[0-9]{1,18})?$/.test(raw) || decimals > stock.decimals) return refuse(`tokensIn must be a number of ${stock.symbol} tokens with at most ${stock.decimals} decimals`);
-      amountIn = parseUnits(raw, stock.decimals);
-      if (amountIn <= BigInt(0)) return refuse('tokensIn must be above zero');
-      const cost = params.get('maxCostBp');
-      if (cost) {
-        const n = Number(cost);
-        if (!Number.isFinite(n) || n < 1 || n > PLAN_LIMITS.maxCostBp) return refuse(`maxCostBp must be between 1 and ${PLAN_LIMITS.maxCostBp}`);
-        maxCostBp = n;
-      }
-    }
-
-    const req: SwapRequest = { stock, side, amountIn, slippageBps };
-    const { swap, transactions, check, deadline } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account), validForS: VALID_FOR_S });
+    // The same reading and plan checks as the free check (/api/v1/trade-check), so a check that passes builds the same.
+    const input = await readAgentTrade((k) => params.get(k));
+    if (!input.ok) return refuse(input.error, input.status, input.plan ? { plan: input.plan } : {});
+    const { req, slippageBps, maxCostBp, plan } = input;
+    const stock = req.stock;
+    const side = req.side;
+    const { swap, transactions, check, deadline, poolState } = await buildAgentTrade(req, account, { maxCostBp, keepUsdcRaw: FEE_RAW, undeployedSmartWallet: undeployed, beforeKyber: () => beforeKyber(stage, account), validForS: VALID_FOR_S });
     // So /api/swap/log can verify the mined swap and count it (source 'x402'). Bookkeeping: never fails the trade.
     await rememberBuiltSwap(swap, account, 'x402');
     // A record of the eligibility declaration behind each built trade (owner, 2026-12-04): when this wallet first and last
@@ -193,7 +155,11 @@ async function build(params: URLSearchParams, account: `0x${string}`, stage: Sta
       side,
       account,
       plan,
+      // quote's amountInUsd and amountOutUsd are KyberSwap's own estimates; for the price, use `prices` (Afterbook's,
+      // one unit: USD per share of the real stock).
       quote: swap.quote,
+      // Display only: any failure here leaves prices null, never the built trade.
+      prices: await pricesFor(req, poolState, swap.quote.amountOut, swap.minAmountOut).catch(() => null),
       minAmountOut: swap.minAmountOut,
       slippageBps,
       // The swap's onchain deadline: mined after it, the swap reverts. Call again (with a new payment) rather than send.

@@ -139,28 +139,31 @@ export function quoteCostBp(swap: Pick<SwapTx, 'quote'>, stock: CbStock, state: 
  *  with its live fee, lib/market/swapSim.ts): the cost check run before KyberSwap is asked. KyberSwap may route better
  *  through other venues, rarely by much; Infinity when the pool can't fill it within its read window. */
 export function poolSimCostBp(req: SwapRequest, state: PoolState, dist: LiquidityDistribution): number {
+  return poolSimFill(req, state, dist).costBp;
+}
+
+/** poolSimCostBp with the simulated amount out (raw units of what comes out), null when the pool can't fill it. */
+export function poolSimFill(req: SwapRequest, state: PoolState, dist: LiquidityDistribution): { amountOut: bigint | null; costBp: number } {
   const mult = Number(state.multiplier) / MULTIPLIER_ONE;
   const stock = req.stock;
   let out: number;
   if (req.side === 'buy') {
     const r = simulateBuy(state, dist, stock, Number(req.amountIn) / 10 ** USDC.decimals);
-    if (r.exhaustedWindow) return Infinity;
+    if (r.exhaustedWindow) return { amountOut: null, costBp: Infinity };
     out = (r.sharesOut / mult) * 10 ** stock.decimals;
   } else {
     const r = simulateSell(state, dist, stock, (Number(req.amountIn) / 10 ** stock.decimals) * mult);
-    if (r.exhaustedWindow) return Infinity;
+    if (r.exhaustedWindow) return { amountOut: null, costBp: Infinity };
     out = r.usdcOut * 10 ** USDC.decimals;
   }
-  return quoteCostBp({ quote: { side: req.side, amountIn: req.amountIn.toString(), amountOut: String(Math.floor(out)) } as SwapTx['quote'] }, stock, state);
+  if (!Number.isFinite(out)) return { amountOut: null, costBp: Infinity };
+  const amountOut = BigInt(Math.max(0, Math.floor(out)));
+  return { amountOut, costBp: quoteCostBp({ quote: { side: req.side, amountIn: req.amountIn.toString(), amountOut: amountOut.toString() } as SwapTx['quote'] }, stock, state) };
 }
 
-/** Builds the trade for `account`. Refuses (SwapError, 400 or more, not charged) when the wallet holds too little (a buy
- *  keeps the x402 fee too), a sell is over 10% of the pool, the quote is over 1% worse than the stock's own pool would
- *  pay or costs more than `maxCostBp`, or the dry run on Base says the calls would revert. A dry run the node can't do
- *  doesn't block, as on the site. */
-export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, opts: AgentTradeOptions): Promise<{ swap: SwapTx; transactions: AgentTx[]; check: TradeCheck; deadline: number }> {
-  const client = getClient();
-  // The wallet first (two reads), so a trade it can't pay for never asks KyberSwap for a route.
+/** The wallet's checks (balance with the x402 fee kept, the fee's USDC on a sell, ETH for gas on a plain wallet), with
+ *  no KyberSwap call. Throws a SwapError (422) when the wallet can't pay; returns the router allowance it read. */
+export async function agentWalletChecks(req: SwapRequest, account: `0x${string}`, opts: Pick<AgentTradeOptions, 'keepUsdcRaw' | 'undeployedSmartWallet'>, client = getClient()): Promise<{ allowance: bigint; ethWei: bigint; code: Hex | undefined; gasPrice: bigint }> {
   const token = tokensFor(req).tokenIn;
   const usdc = getAddress(USDC.address);
   const [balance, allowance, usdcBalance] = await Promise.all([
@@ -188,7 +191,13 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
   if (!code && !opts.undeployedSmartWallet && ethWei < needWei) {
     throw new SwapError(`the paying wallet ${account} has too little ETH on Base for gas (about ${(Number(needWei) / 1e18).toFixed(6)} ETH needed)`, 422);
   }
+  return { allowance, ethWei, code, gasPrice };
+}
 
+/** The pool's checks, read strictly, with no KyberSwap call: the $1 minimum and the $25k cap at the pool's price, the
+ *  stock's own pool's simulated fill within maxCostBp (+COST_BUFFER_BP), and a sell's 10%-of-depth cap. Throws a
+ *  SwapError (422, or 503 when the pool can't be read); returns the pool read and the simulated fill. */
+export async function agentPoolChecks(req: SwapRequest, maxCostBp: number, client = getClient()): Promise<{ state: PoolState; dist: LiquidityDistribution; sim: { amountOut: bigint | null; costBp: number } }> {
   // The pool, read strictly before KyberSwap is asked: the sell cap needs it, and the fill check after the build.
   const pool = await readPoolState(req.stock, client)
     .then(async (state) => ({ state, dist: await getLiquidityDistribution(req.stock, state, client, true) }))
@@ -203,11 +212,11 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
   if (!(valueUsd >= PLAN_LIMITS.agentTradeMinUsd)) throw new SwapError(`a trade must be worth at least $${PLAN_LIMITS.agentTradeMinUsd} at the pool's price`, 422);
   // The build's own $25k cap, here too, so an oversized sell is refused before KyberSwap is asked (third review of #267).
   if (valueUsd > MAX_SWAP_USD) throw new SwapError(`swaps are limited to $${MAX_SWAP_USD.toLocaleString('en-US')} each`, 422);
-  const sim = poolSimCostBp(req, pool.state, pool.dist);
-  if (!(sim <= opts.maxCostBp + COST_BUFFER_BP)) {
+  const sim = poolSimFill(req, pool.state, pool.dist);
+  if (!(sim.costBp <= maxCostBp + COST_BUFFER_BP)) {
     throw new SwapError(
-      Number.isFinite(sim)
-        ? `refused: ${req.stock.symbol}'s pool would fill this ${req.side} at about ${sim.toFixed(1)} bp against its price, over your ${opts.maxCostBp} bp limit; try a smaller amount or a higher maxCostBp`
+      Number.isFinite(sim.costBp)
+        ? `refused: ${req.stock.symbol}'s pool would fill this ${req.side} at about ${sim.costBp.toFixed(1)} bp against its price, over your ${maxCostBp} bp limit; try a smaller amount or a higher maxCostBp`
         : `refused: that is more than ${req.stock.symbol}'s pool can fill within 25% of its price; try a smaller amount`,
       422,
     );
@@ -224,6 +233,19 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
       );
     }
   }
+  return { ...pool, sim };
+}
+
+/** Builds the trade for `account`. Refuses (SwapError, 400 or more, not charged) when the wallet holds too little (a buy
+ *  keeps the x402 fee too), a sell is over 10% of the pool, the quote is over 1% worse than the stock's own pool would
+ *  pay or costs more than `maxCostBp`, or the dry run on Base says the calls would revert. A dry run the node can't do
+ *  doesn't block, as on the site. */
+export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, opts: AgentTradeOptions): Promise<{ swap: SwapTx; transactions: AgentTx[]; check: TradeCheck; deadline: number; poolState: PoolState }> {
+  const client = getClient();
+  // The wallet first (two reads), so a trade it can't pay for never asks KyberSwap for a route; then the pool.
+  const token = tokensFor(req).tokenIn;
+  const { allowance, ethWei, code, gasPrice } = await agentWalletChecks(req, account, opts, client);
+  const pool = await agentPoolChecks(req, opts.maxCostBp, client);
 
   await opts.beforeKyber();
   const deadline = Math.floor(Date.now() / 1000) + opts.validForS;
@@ -294,7 +316,7 @@ export async function buildAgentTrade(req: SwapRequest, account: `0x${string}`, 
     }
   }
   if (verdict !== 'ok') logBuild(null);
-  return { swap, transactions, check: tradeCheck(transactions, costBp), deadline };
+  return { swap, transactions, check: tradeCheck(transactions, costBp), deadline, poolState: pool.state };
 }
 
 /** The summary, decoded back from the returned transactions themselves (not from what was meant to be built). */

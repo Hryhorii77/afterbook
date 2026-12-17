@@ -41,7 +41,7 @@ This is the entry point for AI agents and the models behind them: what Afterbook
 - For prices, gaps and depth, use get_tape (MCP), the free-key /api/v1/tape, or the x402 tape. Do not scrape the pages.
 - Use the c-suffixed onchain symbols (NVDAc) and the addresses in the table below. Do not guess token addresses: many tokens share the 0xb200… prefix.
 - To help someone buy, make a plan (make_plan, make_basket, or the x402 plan and basket routes) or an execute link, and give the person the link. They review it on Afterbook and sign.
-- To trade from your own wallet, call the x402 trade route with notUsPerson=true (you declare the wallet's owner is not a US person and not in a sanctioned region or anywhere tokenized stocks are prohibited; you are responsible for that; Afterbook keeps a record of each wallet's declaration, with no IP, for 400 days after its last trade). Pay from the wallet that will trade, send the transactions it returns in order from that wallet, then report the swap's hash to /api/swap/log.
+- To trade from your own wallet, call the x402 trade route with notUsPerson=true (you declare the wallet's owner is not a US person and not in a sanctioned region or anywhere tokenized stocks are prohibited; you are responsible for that; Afterbook keeps a record of each wallet's declaration, with no IP, for 400 days after its last trade). Check it first for free with check_trade (MCP) or GET https://afterbook.app/api/v1/trade-check (the same parameters, without notUsPerson, plus account): it runs every check the paid route runs before it builds, so pay only when it passes. Pay from the wallet that will trade, send the transactions it returns in order from that wallet, then report the swap's hash to /api/swap/log.
 - For a stock loan over a weekend or holiday, use check_loan_health; for an Aave loan near its limit, make_rescue_link.
 - New listings (ANTc) are left out of automatic picks. Naming one still works, under the same caps.
 - Never present a plan, a gap or a basket as a recommendation or a forecast.
@@ -58,6 +58,7 @@ This is the entry point for AI agents and the models behind them: what Afterbook
 | --- | --- |
 | make_plan | A checked buy, wait or skip per stock, sized within your cost limit, $25k and 10% of the pool, plus planUrl: a link a person opens to sign. |
 | make_basket | A 2–4 stock basket from a theme or sectors, the deepest steady pools that pass, plus buyUrl to sign it. |
+| check_trade | Free: the checks the paid trade route runs before it asks KyberSwap for a route (plan, caps, the pool’s simulated fill, your wallet), pass or the exact refusal, with prices in one unit. Pay only for a trade that passes. |
 | check_loan_health | A wallet’s Aave and Morpho stock loans: health now and if the next open matches Base’s price (weekends, holidays). |
 | make_rescue_link | For an Aave loan, a link that opens Afterbook’s rescue planner set to repay or add collateral. No amount, no wallet in the link. |
 | get_tape | Every tracked stock: the token’s onchain price on Aero against the real stock, the gap in bp, and real pool depth. |
@@ -100,6 +101,20 @@ Example: `{"name":"make_plan","arguments":{"symbols":["NVDAc","AAPLc"],"budgetUs
 
 Example: `{"name":"make_basket","arguments":{"theme":"Any","budgetUsd":300,"minStocks":3}}`
 
+#### check_trade
+
+- `symbol` (required): a symbol from the table below
+- `side` (required): one of "buy", "sell". buy: USDC for the stock token; sell: the stock token for USDC.
+- `usdcIn` (optional): number, 1 to 25,000. A buy: USDC to spend, $1 to $25,000 (the plan may size it down).
+- `tokensIn` (optional): a string matching ^[0-9]{1,12}(\.[0-9]{1,8})?$. A sell: how many stock tokens, e.g. "0.5" (at most 8 decimals).
+- `slippageBps` (optional): integer, 10 to 100. The most the fill may come in under the quote, in bp (default 50).
+- `maxPremiumBp` (optional): number, 0 to 500. A buy: most the token may trade above the cash price, in bp, 0 to 500 (default 50).
+- `maxCostBp` (optional): number, 1 to 200. Most a fill may cost, price impact plus pool fee, in bp, 1 to 200 (default 30).
+- `earningsDays` (optional): integer, 0 to 14. A buy: wait if earnings are within this many days, 0 to 14 (default 2).
+- `account` (optional): a string matching ^0x[0-9a-fA-F]{40}$. The wallet that would pay for and send the trade: adds the balance (with the paid call's fee kept) and gas checks.
+
+Example: `{"name":"check_trade","arguments":{"symbol":"NVDAc","side":"buy","usdcIn":100}}`
+
 #### check_loan_health
 
 - `wallet` (required): a string matching ^0x[0-9a-fA-F]{40}$. The borrower address.
@@ -140,6 +155,7 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 | --- | --- | --- |
 | MCP make_plan, make_basket | 10 a minute per caller, one plan call per request; at most 300 saved plan links a day site-wide (shared with the Telegram bot) | HTTP 429 with JSON-RPC error -32000 and a Retry-After header in seconds; two plan calls in one batch get 400. Past the daily link cap the plan still answers, with planUrl or buyUrl null. |
 | MCP check_loan_health, make_rescue_link | 10 a minute per IP, one loan call per request | HTTP 429 with JSON-RPC error -32000 and Retry-After. |
+| MCP check_trade and GET /api/v1/trade-check | 10 a minute per IP, shared, one check_trade call per request | HTTP 429 (MCP: JSON-RPC error -32000) with Retry-After. |
 | MCP get_tape, get_quote, get_basis_stats | No per-caller limit from Afterbook | - |
 | GET /api/v1/tape | 1 a second per key | HTTP 429 with Retry-After. |
 | POST /api/v1/keys | 5 a day per IP | HTTP 429, no Retry-After: try the next day. |
@@ -155,6 +171,8 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 
 - POST https://afterbook.app/api/v1/keys, then GET https://afterbook.app/api/v1/tape with Authorization: Bearer <key>. Free, no sign-up: the key is shown once (only its hash is stored) and lasts a year. Limits: 1 request a second per key, and 5 new keys a day per IP.
 - The free-key tape (and get_tape) returns, per stock: symbol, cashUsd, midUsd, basisBp, depthUsd and thinPool (see the x402 tape below), plus the market session. It does not include the close or which kind of price cashUsd is.
+- GET https://afterbook.app/api/v1/trade-check: the free trade check, also the MCP tool check_trade. It takes the x402 trade route's parameters (symbol, side, usdcIn or tokensIn, slippageBps, maxPremiumBp, maxCostBp, earningsDays; not notUsPerson, since nothing here can be signed) plus an optional account, the wallet that would pay and send. It runs the checks the paid route runs before it asks KyberSwap for a route (not its rate limits, so a pass can still meet a 429 or 503 there, not charged): on a buy the plan (which may size it down), the $1 minimum and $25,000 cap, the stock's own pool's simulated fill within maxCostBp, a sell's 10%-of-pool cap and, with account, the balance (keeping the $0.02 fee) and ETH for gas. The answer: pass; refusedBecause (the paid route's own words) and tradeStatus (the status it would answer; a refusal here is HTTP 200 with pass false, a bad call 400, a failed read 502 or 503); plan; amountIn and usdcIn (what a buy would spend after sizing); estimate (the pool's simulated amountOut, costBp and prices, below); walletChecked; notChecked. A pass is not a promise: the paid build still checks the real KyberSwap route, dry-runs it on Base, and prices move; notChecked lists what a pass leaves out (with account, a smart wallet not deployed yet may be refused for gas here though the paid route skips that check). It builds, signs and sends nothing.
+- prices (the trade answer and trade-check's estimate), Afterbook's own numbers in one unit, USD per share of the real stock (a token is sharesPerToken shares): referencePriceUsd and referenceType (the real stock's price the gap is measured against: regular, pre-market or after-hours; null if it could not be read; referenceStale), poolMidPriceUsd, executionPriceUsd (the expected fill per share), worstPriceUsd (at minAmountOut, on a built trade), premiumBp (the fill against the real stock) and priceImpactBp (the fill against the pool's mid, the cost maxCostBp limits; equal to check.costBp). Both are signed by what they cost you: positive is worse for you (a buy above, a sell below), negative better. Use these, not quote.amountInUsd and quote.amountOutUsd: those are KyberSwap's own USD estimates from its own token prices, and comparing them with the amounts or the cash price can make a 2 bp trade look like 1.5%.
 - The site's own read routes (limits under Rate limits) are for the site's pages; agents should prefer MCP or /api/v1.
 
 ### Pay per call over x402 (USDC on Base, no key)

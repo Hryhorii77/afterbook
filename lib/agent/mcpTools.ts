@@ -42,6 +42,17 @@ export const MCP_INPUTS = {
     maxCostBp: cost.describe(`Most a fill may cost, price impact plus pool fee, in bp, 1 to ${PLAN_LIMITS.maxCostBp} (default ${PLAN_DEFAULTS.maxCostBp}).`),
     earningsDays: earnings.describe(`Wait if earnings are within this many days, 0 to ${PLAN_LIMITS.maxEarningsDays} (default ${PLAN_DEFAULTS.earningsDays}).`),
   }),
+  check_trade: z.object({
+    symbol: z.enum(SYMBOLS),
+    side: z.enum(['buy', 'sell']).describe('buy: USDC for the stock token; sell: the stock token for USDC.'),
+    usdcIn: z.number().min(PLAN_LIMITS.agentTradeMinUsd).max(25_000).optional().describe(`A buy: USDC to spend, ${usd(PLAN_LIMITS.agentTradeMinUsd)} to $25,000 (the plan may size it down).`),
+    tokensIn: z.string().regex(/^[0-9]{1,12}(\.[0-9]{1,8})?$/).optional().describe('A sell: how many stock tokens, e.g. "0.5" (at most 8 decimals).'),
+    slippageBps: z.number().int().min(10).max(100).optional().describe('The most the fill may come in under the quote, in bp (default 50).'),
+    maxPremiumBp: premium.describe(`A buy: most the token may trade above the cash price, in bp, 0 to ${PLAN_LIMITS.maxPremiumBp} (default ${PLAN_DEFAULTS.maxPremiumBp}).`),
+    maxCostBp: cost.describe(`Most a fill may cost, price impact plus pool fee, in bp, 1 to ${PLAN_LIMITS.maxCostBp} (default ${PLAN_DEFAULTS.maxCostBp}).`),
+    earningsDays: earnings.describe(`A buy: wait if earnings are within this many days, 0 to ${PLAN_LIMITS.maxEarningsDays} (default ${PLAN_DEFAULTS.earningsDays}).`),
+    account: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional().describe("The wallet that would pay for and send the trade: adds the balance (with the paid call's fee kept) and gas checks."),
+  }),
   check_loan_health: z.object({
     wallet,
     threshold: threshold.describe(`Health to flag loans under (default ${DEFAULT_ALERT_HEALTH}).`),
@@ -64,6 +75,7 @@ export const MCP_EXAMPLES: Record<McpToolName, Record<string, unknown>> = {
   get_basis_stats: { symbol: 'NVDAc' },
   make_plan: { symbols: ['NVDAc', 'AAPLc'], budgetUsd: 200 },
   make_basket: { theme: 'Any', budgetUsd: 300, minStocks: 3 },
+  check_trade: { symbol: 'NVDAc', side: 'buy', usdcIn: 100 },
   check_loan_health: { wallet: EXAMPLE_WALLET },
   make_rescue_link: { wallet: EXAMPLE_WALLET, action: 'repay' },
 };
