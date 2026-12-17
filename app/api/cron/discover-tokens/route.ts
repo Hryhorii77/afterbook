@@ -9,6 +9,7 @@ import { fetchCoinbaseStockList } from '@/lib/stocks/coinbaseStockList';
 import { checkCoinbaseList, recordGuardAlerts } from '@/lib/stocks/coinbaseListGuard';
 import { computeLiquidBar } from '@/lib/market/liquidityBar';
 import { refreshOpenLeaderboard } from '@/lib/market/openLeaderboard';
+import { refreshOpenGaps } from '@/lib/market/openGapsStore';
 import { iconAlert as iconAlertFor, iconLoadProblem, iconsFromList, probeSample } from '@/lib/stocks/coinbaseIcons';
 
 export const revalidate = 0;
@@ -68,6 +69,8 @@ export async function GET(request: NextRequest) {
   const [bar] = await Promise.all([
     computeLiquidBar({ save: !dry }).catch(() => null),
     refreshOpenLeaderboard({ save: !dry }).catch((err) => console.error('[discover-tokens] open leaderboard', err instanceof Error ? err.message : err)),
+    // The paid open-gaps route's data (lib/market/openGapsStore.ts, 2026-12-18): every stock's opens, same reasoning.
+    refreshOpenGaps({ save: !dry }).catch((err) => console.error('[discover-tokens] open gaps', err instanceof Error ? err.message : err)),
   ]);
   if (dry && request.nextUrl.searchParams.get('bar') === '1') return NextResponse.json({ ok: true, dry: true, bar });
 

@@ -36,6 +36,7 @@ const PAID_ROUTES: { key: PaidCall['route']; label: string }[] = [
   { key: 'liquidation-capacity', label: 'Liquidation capacity' },
   { key: 'lp-range', label: 'LP range' },
   { key: 'history', label: 'Gap history' },
+  { key: 'open-gaps', label: 'Gaps at the open' },
   { key: 'quote', label: 'Quote' },
   { key: 'tape', label: 'Tape' },
   { key: 'execute-link', label: 'Trade link' },
