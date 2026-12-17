@@ -5,8 +5,8 @@
 // logSwap, the same check a reported hash gets (the mined call must be exactly one Afterbook built, from that wallet,
 // with the router's own Swapped event). Nothing is counted that logSwap wouldn't count; a swap already reported is a
 // duplicate there. Bookkeeping only: never part of building, checking or sending a trade.
-// Cost: one Redis ZADD per paid build; per cron run one ZRANGE (and a ZREM per entry handled), plus, per entry due, two
-// block reads and one log query over the window (about 900 blocks at Base's 200 ms).
+// Cost: one Redis ZADD per paid build; per cron run one ZRANGE (and a ZREM per entry handled), plus two block reads per run
+// (the block time), and per entry due one ZREM and one log query over the window (about 900 blocks at Base's 200 ms).
 import { getAddress, parseAbiItem, type Hex } from 'viem';
 import { redis } from '../server/redis';
 import { getClient } from '../market/quote';
@@ -15,6 +15,12 @@ import { logSwap } from './swapLog';
 const KEY = 'agenttrade:pending';
 /** Entries handled per cron run (a paid build is rare; this only bounds a backlog). */
 const MAX_PER_RUN = 20;
+/** Transactions handed to logSwap per entry: a real trade is the swap plus, on a buy, the x402 fee's transfer. A wallet
+ *  that moves the token many times in the window gets only its first few looked at (review of 2026-12-17: a few hundred
+ *  transfers must not stretch a run past the cron's 60 s). */
+const MAX_TXS_PER_ENTRY = 5;
+/** Stop starting new entries after this long, so the alerts beside it keep their time. */
+const RUN_BUDGET_MS = 20_000;
 /** Give up on an entry this long after its deadline (logSwap needs the build, which is remembered 2 hours). */
 const GIVE_UP_MS = 90 * 60_000;
 /** Look this much before the build and after the deadline, in time (the block estimate below can drift a little). */
@@ -43,20 +49,33 @@ export async function notePendingAgentSwap(p: PendingAgentSwap): Promise<void> {
   }
 }
 
-/** Transactions in which `tokenIn` left `account` between the build and the deadline (block numbers estimated from the
- *  head's time and the block time measured over the last MEASURE_BLOCKS, widened by MARGIN_MS each side). The x402 fee's own transfer shows up on a buy too; logSwap refuses it. */
-export async function findCandidateTxs(p: PendingAgentSwap, client = getClient()): Promise<Hex[]> {
+export interface ChainClock {
+  headNumber: bigint;
+  headMs: number;
+  msPerBlock: number;
+}
+
+/** The head and the block time measured over the last MEASURE_BLOCKS: read once per run. */
+export async function readChainClock(client = getClient()): Promise<ChainClock> {
   const head = await client.getBlock();
   const back = await client.getBlock({ blockNumber: head.number - MEASURE_BLOCKS });
-  const headMs = Number(head.timestamp) * 1000;
   const msPerBlock = ((Number(head.timestamp) - Number(back.timestamp)) * 1000) / Number(MEASURE_BLOCKS);
   if (!(msPerBlock > 0)) throw new Error('could not measure the block time');
-  const blockAt = (ms: number) => head.number - BigInt(Math.max(0, Math.round((headMs - ms) / msPerBlock)));
+  return { headNumber: head.number, headMs: Number(head.timestamp) * 1000, msPerBlock };
+}
+
+/** Transactions in which `tokenIn` left `account` between the build and the deadline (block numbers estimated from the
+ *  clock, widened by MARGIN_MS each side), at most MAX_TXS_PER_ENTRY, in chain order. The x402 fee's own transfer shows
+ *  up on a buy too; logSwap refuses it without writing anything. */
+export async function findCandidateTxs(p: PendingAgentSwap, clock: ChainClock, client = getClient()): Promise<Hex[]> {
+  const blockAt = (ms: number) => clock.headNumber - BigInt(Math.max(0, Math.round((clock.headMs - ms) / clock.msPerBlock)));
   const fromBlock = blockAt(p.builtAtMs - MARGIN_MS);
-  const toBlock = [blockAt(p.deadlineMs + MARGIN_MS), head.number].reduce((a, b) => (a < b ? a : b));
+  const toBlock = [blockAt(p.deadlineMs + MARGIN_MS), clock.headNumber].reduce((a, b) => (a < b ? a : b));
   if (toBlock < fromBlock) return [];
   const logs = await client.getLogs({ address: getAddress(p.tokenIn), event: TRANSFER, args: { from: getAddress(p.account) }, fromBlock, toBlock });
-  return [...new Set(logs.map((l) => l.transactionHash))];
+  const all = [...new Set(logs.map((l) => l.transactionHash))];
+  if (all.length > MAX_TXS_PER_ENTRY) console.warn('[agentSwapIndex] busy window', all.length, 'transfers; looking at', MAX_TXS_PER_ENTRY);
+  return all.slice(0, MAX_TXS_PER_ENTRY);
 }
 
 export interface IndexRunResult {
@@ -65,38 +84,47 @@ export interface IndexRunResult {
   failed: number;
 }
 
-/** The cron's step: each entry whose window has closed is looked up once and removed (a failed chain read keeps it for
- *  the next run until GIVE_UP_MS). Never throws. */
-export async function indexAgentSwaps(now = Date.now(), deps: { find?: typeof findCandidateTxs; log?: typeof logSwap } = {}): Promise<IndexRunResult> {
+/** The cron's step. Each due entry is removed before it is looked up, so a run cut short can never leave one that blocks
+ *  later runs; a caught read error puts it back until GIVE_UP_MS. Entries past that are dropped in one command per run.
+ *  Never throws. */
+export async function indexAgentSwaps(
+  now = Date.now(),
+  deps: { find?: typeof findCandidateTxs; log?: typeof logSwap; clock?: () => Promise<ChainClock>; elapsed?: () => number } = {},
+): Promise<IndexRunResult> {
   const find = deps.find ?? findCandidateTxs;
   const log = deps.log ?? logSwap;
+  const started = Date.now();
+  const elapsed = deps.elapsed ?? (() => Date.now() - started);
   const out: IndexRunResult = { checked: 0, counted: 0, failed: 0 };
   if (!redis) return out;
+  await redis.zremrangebyscore(KEY, 0, now - GIVE_UP_MS).catch(() => {});
   // Due: the deadline passed at least a minute ago, so the swap (if any) is mined and our node has it.
   const due = await redis.zrange<string[]>(KEY, 0, now - 60_000, { byScore: true, offset: 0, count: MAX_PER_RUN }).catch(() => null);
   if (!due?.length) return out;
+  let clock: ChainClock | null = null;
   for (const member of due) {
+    if (elapsed() > RUN_BUDGET_MS) break;
+    const raw = typeof member === 'string' ? member : JSON.stringify(member);
     let p: PendingAgentSwap | null = null;
     try {
-      p = (typeof member === 'string' ? JSON.parse(member) : member) as PendingAgentSwap;
+      p = JSON.parse(raw) as PendingAgentSwap;
     } catch {
       p = null;
     }
-    if (!p || !/^0x[0-9a-f]{40}$/.test(p.account) || !/^0x[0-9a-f]{40}$/.test(p.tokenIn) || !(p.deadlineMs > 0)) {
-      await redis.zrem(KEY, member).catch(() => {});
-      continue;
-    }
+    // Removed first: whatever happens next, this entry can't come back on its own.
+    if ((await redis.zrem(KEY, raw).catch(() => null)) !== 1) continue; // gone already, or Redis failed: leave it
+    if (!p || !/^0x[0-9a-f]{40}$/.test(p.account) || !/^0x[0-9a-f]{40}$/.test(p.tokenIn) || !(p.deadlineMs > 0)) continue;
     out.checked++;
     try {
-      for (const hash of await find(p)) {
+      clock ??= await (deps.clock ?? (() => readChainClock()))();
+      for (const hash of await find(p, clock)) {
         const r = await log(hash).catch(() => null);
         if (r?.ok && !r.duplicate) out.counted += r.records.length;
       }
-      await redis.zrem(KEY, member).catch(() => {});
     } catch (err) {
       out.failed++;
       console.error('[agentSwapIndex] lookup', err instanceof Error ? err.message : err);
-      if (now - p.deadlineMs > GIVE_UP_MS) await redis.zrem(KEY, member).catch(() => {});
+      if (now - p.deadlineMs < GIVE_UP_MS) await redis.zadd(KEY, { score: p.deadlineMs, member: raw }).catch(() => {});
     }
   }
   return out;

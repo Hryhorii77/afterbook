@@ -146,8 +146,8 @@ export default async function TractionPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {t.agentSwaps.map((s) => (
-                      <tr key={s.tx + s.at}>
+                    {t.agentSwaps.map((s, i) => (
+                      <tr key={`${s.tx}-${i}`}>
                         <th scope="row">
                           {s.side === 'buy' ? 'Bought' : 'Sold'} {s.symbol}
                           <span className="traction-when">{date(s.at)}</span>

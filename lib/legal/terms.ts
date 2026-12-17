@@ -4,7 +4,7 @@ export const TERMS_PATH = '/terms';
 /** Published on /terms for legal, privacy and abuse requests: Afterbook's own mailbox (owner, 2026-12-11; it replaced
  *  the owner's personal address, which stays in git history and older deploys). */
 export const CONTACT_EMAIL = 'afterbook77@gmail.com';
-export const TERMS_UPDATED = '2026-12-11';
+export const TERMS_UPDATED = '2026-12-18';
 export const TERMS_VERSIONS: { date: string; what: string }[] = [
   { date: '2026-12-09', what: 'First version.' },
   { date: '2026-12-09', what: 'Every trade, borrow and lend box says the same sentence, covering each condition in “Who may use it”, and links here.' },

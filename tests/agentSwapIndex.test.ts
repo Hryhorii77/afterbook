@@ -12,12 +12,17 @@ vi.mock('../lib/server/redis', () => ({
       if (fx.zrangeFails) throw new Error('redis down');
       return [...fx.z.entries()].filter(([, sc]) => sc <= max).sort((a, b) => a[1] - b[1]).slice(0, o.count).map(([m]) => m);
     },
-    zrem: async (_k: string, m: string) => void (fx.removed.push(m), fx.z.delete(m)),
+    zrem: async (_k: string, m: string) => (fx.removed.push(m), fx.z.delete(m) ? 1 : 0),
+    zremrangebyscore: async (_k: string, _min: number, max: number) => {
+      for (const [m, sc] of [...fx.z.entries()]) if (sc <= max) fx.z.delete(m);
+    },
   },
 }));
 vi.mock('../lib/swap/swapLog', () => ({ logSwap: async () => ({ ok: false, reason: 'stub' }) }));
 
-import { indexAgentSwaps, notePendingAgentSwap, findCandidateTxs, type PendingAgentSwap } from '../lib/swap/agentSwapIndex';
+import { indexAgentSwaps, notePendingAgentSwap, findCandidateTxs, readChainClock, type PendingAgentSwap } from '../lib/swap/agentSwapIndex';
+
+const clock = async () => ({ headNumber: BigInt(1), headMs: NOW, msPerBlock: 200 });
 
 const A = '0x00000000000000000000000000000000000000A1' as const;
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as const;
@@ -49,42 +54,58 @@ describe('indexAgentSwaps', () => {
     await notePendingAgentSwap(entry(NOW - 5 * 60_000));
     await notePendingAgentSwap(entry(NOW - 10_000)); // too fresh: left for the next run
     const find = vi.fn(async () => [FEE, SWAP]);
-    expect(await indexAgentSwaps(NOW, { find, log })).toEqual({ checked: 1, counted: 1, failed: 0 });
+    expect(await indexAgentSwaps(NOW, { find, log, clock })).toEqual({ checked: 1, counted: 1, failed: 0 });
     expect(log.mock.calls.map((c) => c[0])).toEqual([FEE, SWAP]);
     expect(fx.z.size).toBe(1);
   });
   it('a swap the agent already reported is a duplicate in logSwap and is not counted twice', async () => {
     await notePendingAgentSwap(entry(NOW - 5 * 60_000));
     const dup = vi.fn(async () => ({ ok: true as const, records: [{}] as never[], duplicate: true }));
-    expect(await indexAgentSwaps(NOW, { find: async () => [SWAP], log: dup })).toMatchObject({ checked: 1, counted: 0 });
+    expect(await indexAgentSwaps(NOW, { find: async () => [SWAP], log: dup, clock })).toMatchObject({ checked: 1, counted: 0 });
   });
   it('a failed chain read keeps the entry for the next run, and gives up after 90 minutes', async () => {
     await notePendingAgentSwap(entry(NOW - 5 * 60_000));
     const broken = async () => { throw new Error('rpc down'); };
-    expect(await indexAgentSwaps(NOW, { find: broken, log })).toMatchObject({ checked: 1, failed: 1 });
+    expect(await indexAgentSwaps(NOW, { find: broken, log, clock })).toMatchObject({ checked: 1, failed: 1 });
     expect(fx.z.size).toBe(1);
-    expect(await indexAgentSwaps(NOW + 90 * 60_000, { find: broken, log })).toMatchObject({ failed: 1 });
-    expect(fx.z.size).toBe(0);
+    expect(await indexAgentSwaps(NOW + 90 * 60_000, { find: broken, log, clock })).toMatchObject({ checked: 0 });
+    expect(fx.z.size).toBe(0); // past 90 minutes: dropped by the run's one ZREMRANGEBYSCORE, never looked up
+  });
+  it('an entry is removed before its lookup, so a run cut short (no catch) never leaves it blocking later runs', async () => {
+    await notePendingAgentSwap(entry(NOW - 5 * 60_000));
+    let sizeDuringLookup = -1;
+    await indexAgentSwaps(NOW, { find: async () => ((sizeDuringLookup = fx.z.size), []), log, clock });
+    expect(sizeDuringLookup).toBe(0);
+  });
+  it('stops starting new entries after its 20 s budget', async () => {
+    for (let i = 0; i < 3; i++) await notePendingAgentSwap(entry(NOW - (5 + i) * 60_000));
+    let t = 0;
+    const r = await indexAgentSwaps(NOW, { find: async () => ((t += 15_000), []), log, clock, elapsed: () => t });
+    expect(r.checked).toBe(2);
+    expect(fx.z.size).toBe(1);
   });
   it('a malformed entry is dropped; Redis down is a quiet empty run', async () => {
     fx.z.set('{"account":"nope"}', NOW - 5 * 60_000);
-    expect(await indexAgentSwaps(NOW, { find: async () => [SWAP], log })).toEqual({ checked: 0, counted: 0, failed: 0 });
+    expect(await indexAgentSwaps(NOW, { find: async () => [SWAP], log, clock })).toEqual({ checked: 0, counted: 0, failed: 0 });
     expect(fx.z.size).toBe(0);
     fx.zrangeFails = true;
-    expect(await indexAgentSwaps(NOW, { find: async () => [SWAP], log })).toEqual({ checked: 0, counted: 0, failed: 0 });
+    expect(await indexAgentSwaps(NOW, { find: async () => [SWAP], log, clock })).toEqual({ checked: 0, counted: 0, failed: 0 });
   });
 });
 
 describe('findCandidateTxs', () => {
-  it('looks for the token leaving the wallet from 30 s before the build to 30 s after the deadline, at the measured block time', async () => {
+  it('measures the block time once; looks from 30 s before the build to 30 s after the deadline; at most 5 transactions', async () => {
     const headMs = NOW;
     let asked: { address: string; args: { from: string }; fromBlock: bigint; toBlock: bigint } | null = null;
+    const hashes = Array.from({ length: 8 }, (_, i) => (`0x${String(i).repeat(64)}`) as `0x${string}`);
     const client = {
       getBlock: async (o?: { blockNumber: bigint }) => (o ? { number: o.blockNumber, timestamp: BigInt((headMs - 2_000_000) / 1000) } : { number: BigInt(10_000_000), timestamp: BigInt(headMs / 1000) }),
-      getLogs: async (q: typeof asked) => ((asked = q), [{ transactionHash: SWAP }, { transactionHash: SWAP }, { transactionHash: FEE }]),
+      getLogs: async (q: typeof asked) => ((asked = q), [SWAP, SWAP, FEE, ...hashes].map((transactionHash) => ({ transactionHash }))),
     };
-    const e = entry(headMs - 60_000); // built 3 minutes ago, deadline 1 minute ago; 200 ms blocks
-    expect(await findCandidateTxs(e, client as never)).toEqual([SWAP, FEE]);
+    const c = await readChainClock(client as never);
+    expect(c.msPerBlock).toBe(200);
+    const e = entry(headMs - 60_000); // built 3 minutes ago, deadline 1 minute ago
+    expect(await findCandidateTxs(e, c, client as never)).toEqual([SWAP, FEE, ...hashes.slice(0, 3)]);
     expect(asked!.address).toBe(USDC);
     expect(asked!.args.from.toLowerCase()).toBe(A.toLowerCase());
     expect(asked!.fromBlock).toBe(BigInt(10_000_000 - (180_000 + 30_000) / 200));
