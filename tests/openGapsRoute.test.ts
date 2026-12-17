@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const fx = vi.hoisted(() => ({ saved: null as unknown, tape: null as unknown }));
+const fx = vi.hoisted(() => ({ saved: null as unknown, tape: null as unknown, tapeHangs: false }));
 vi.mock('@x402/next', () => ({ withX402: (h: unknown) => h }));
 vi.mock('../lib/server/x402', () => ({
   x402Configured: true,
@@ -13,9 +13,9 @@ vi.mock('../lib/server/x402', () => ({
   X402_PRICE_PREMIUM: '$0.05',
 }));
 vi.mock('../lib/market/openGapsStore', () => ({ getOpenGaps: async () => fx.saved }));
-vi.mock('../lib/market/tape', () => ({ getTape: async () => fx.tape }));
+vi.mock('../lib/market/tape', () => ({ getTape: () => (fx.tapeHangs ? new Promise(() => {}) : Promise.resolve(fx.tape)) }));
 
-import { GET } from '../app/api/v1/x402/open-gaps/route';
+import { GET, liveRows } from '../app/api/v1/x402/open-gaps/route';
 
 let ip = 0;
 const call = (q: string) => GET(new NextRequest(`https://afterbook.app/api/v1/x402/open-gaps${q}`, { headers: { 'x-forwarded-for': `198.18.0.${++ip}` } }));
@@ -25,6 +25,7 @@ const open = { date: '2026-12-16', after: 'overnight', call: { ts: 1, gapBp: 90,
 
 beforeEach(() => {
   fx.saved = { at: 5, since: 1, pooled: summary, stocks: { NVDAc: { opens: [open], summary } } };
+  fx.tapeHangs = false;
   fx.tape = { rows: [{ symbol: 'NVDAc', basisBp: 142.34, cashPriceType: 'after-hours', cashStale: false, thinPool: false }] };
 });
 
@@ -35,6 +36,7 @@ describe('/api/v1/x402/open-gaps', () => {
     const b = await res.json();
     expect(b).toMatchObject({ symbol: 'NVDAc', since: 1, computedAt: 5, now: { gapBp: 142.3, against: 'after-hours', stale: false, thinPool: false }, summary, opens: [open] });
     expect(b.note).toMatch(/not a forecast/);
+    expect(res.headers.get('cache-control')).toBe('no-store');
   });
   it('no symbol: every stock’s summary and the pooled one, no opens list', async () => {
     const b = await (await call('')).json();
@@ -52,5 +54,19 @@ describe('/api/v1/x402/open-gaps', () => {
     expect((await call('?symbol=NVDAc&days=7')).status).toBe(400);
     fx.saved = null;
     expect((await call('?symbol=NVDAc')).status).toBe(503);
+  });
+  it('the live part gives up on a tape that hangs, and leaves no timer behind when it answers', async () => {
+    vi.useFakeTimers();
+    try {
+      fx.tapeHangs = true;
+      const late = liveRows(3000);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await late).toBeNull();
+      fx.tapeHangs = false;
+      expect(await liveRows(3000)).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

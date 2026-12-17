@@ -117,7 +117,11 @@ export function openGaps(gaps: HistorySample[], prices: PriceSample[], now = Dat
     let call: Joined | null = null;
     for (const s of joined) {
       if (s.ts >= open) break;
-      if (open - s.ts <= CALL_LOOKBACK_MS && sessionStateAt(new Date(s.ts)).startsWith('closed')) call = s;
+      const state = sessionStateAt(new Date(s.ts));
+      // A regular-hours sample ends the previous break: a call must come from the break right before this open, never
+      // an older one when this night has no closed sample (review of #305).
+      if (state === 'open') call = null;
+      else if (open - s.ts <= CALL_LOOKBACK_MS && state.startsWith('closed')) call = s;
     }
     if (!call) continue;
     const s30 = nearest(joined, open + 30 * 60_000);

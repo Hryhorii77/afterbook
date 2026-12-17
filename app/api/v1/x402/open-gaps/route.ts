@@ -19,10 +19,16 @@ export const revalidate = 0;
 /** How long the live part may wait for the tape (cached in-process for 20 s; a cold build reads every pool). */
 const TAPE_WAIT_MS = 3000;
 
-async function liveRows() {
-  const tape = await Promise.race([getTape().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), TAPE_WAIT_MS))]);
+/** The tape's rows, or null after TAPE_WAIT_MS (the timer is cleared either way). */
+export async function liveRows(waitMs = TAPE_WAIT_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), waitMs)));
+  const tape = await Promise.race([getTape().catch(() => null), late]).finally(() => clearTimeout(timer));
   return tape?.rows ?? null;
 }
+
+/** Paid answers are per call: never held by a shared cache. */
+const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 
 async function handler(request: NextRequest) {
   const limited = limitRead(request, 'agent-open-gaps', 'lots');
@@ -47,13 +53,13 @@ async function handler(request: NextRequest) {
 
   if (stock) {
     const s = saved.stocks[stock.symbol];
-    return NextResponse.json({ ...base, symbol: stock.symbol, now: live(stock.symbol), summary: s?.summary ?? null, opens: s?.opens ?? [] });
+    return NextResponse.json({ ...base, symbol: stock.symbol, now: live(stock.symbol), summary: s?.summary ?? null, opens: s?.opens ?? [] }, NO_STORE);
   }
   return NextResponse.json({
     ...base,
     pooled: saved.pooled,
     stocks: Object.entries(saved.stocks).map(([symbol, s]) => ({ symbol, now: live(symbol), summary: s.summary })),
-  });
+  }, NO_STORE);
 }
 
 export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured

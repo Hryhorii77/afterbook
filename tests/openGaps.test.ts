@@ -68,3 +68,15 @@ describe('summaries', () => {
     expect(s.holiday).toMatchObject({ opens: 0, calls: 0, sameDirectionPct: null });
   });
 });
+
+describe('the call comes from the break right before the open (review of #305)', () => {
+  it('a night with no closed sample has no call, even with an older closed sample within 4 days', () => {
+    const mon = day({ callBp: 300, move30Bp: 10, date: '2026-12-14' });
+    // Tuesday's open: the samples between Monday's session and Tuesday 9:30 are all missing.
+    const tue = day({ callBp: 50, move30Bp: 40, date: '2026-12-15' });
+    const gaps = [...mon.gaps, ...tue.gaps.slice(1)];
+    const prices = [...mon.prices, ...tue.prices.slice(1)];
+    const opens = openGaps(gaps, prices, NOW);
+    expect(opens.map((o) => o.date)).toEqual(['2026-12-14']);
+  });
+});

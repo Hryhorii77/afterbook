@@ -55,10 +55,10 @@ export async function refreshOpenGaps({ save = true, now = Date.now() }: { save?
   return n;
 }
 
-function isSaved(v: unknown): v is SavedOpenGaps {
+export function isSaved(v: unknown): v is SavedOpenGaps {
   if (!v || typeof v !== 'object') return false;
   const { at, since, stocks, pooled } = v as Partial<SavedOpenGaps>;
-  return typeof at === 'number' && typeof since === 'number' && !!stocks && typeof stocks === 'object' && !!pooled && typeof pooled === 'object';
+  return typeof at === 'number' && typeof since === 'number' && !!stocks && typeof stocks === 'object' && !Array.isArray(stocks) && !!pooled && typeof pooled === 'object' && !Array.isArray(pooled);
 }
 
 async function readOpenGaps(): Promise<SavedOpenGaps | null> {
@@ -67,6 +67,20 @@ async function readOpenGaps(): Promise<SavedOpenGaps | null> {
   return isSaved(v) ? v : null;
 }
 
-/** The saved opens through the data cache (an hour), or null when there are none yet. */
-export const getOpenGaps = unstable_cache(readOpenGaps, ['opengaps-v1'], { revalidate: 3600 });
+/** Throws when there is nothing to cache, so the data cache never holds a miss: Next doesn't cache a thrown error
+ *  (review of #305: a call before the first cron run, or one Redis blip, would otherwise answer 503 for an hour). */
+const cachedOpenGaps = unstable_cache(
+  async () => {
+    const v = await readOpenGaps();
+    if (!v) throw new Error('open gaps not saved yet');
+    return v;
+  },
+  ['opengaps-v1'],
+  { revalidate: 3600 },
+);
+
+/** The saved opens through the data cache (an hour), or null when there are none yet (a miss is never cached). */
+export async function getOpenGaps(): Promise<SavedOpenGaps | null> {
+  return cachedOpenGaps().catch(() => null);
+}
 
