@@ -23,6 +23,7 @@ export const PAID: { route: string; price: string; does: string }[] = [
   { route: '/api/v1/x402/basket', price: X402_PRICE_PREMIUM, does: 'make_basket, explained, plus buyUrl' },
   { route: '/api/v1/x402/loan-health', price: X402_PRICE, does: 'check_loan_health, for agents that already pay over x402' },
   { route: '/api/v1/x402/history', price: X402_PRICE_PREMIUM, does: '30 days of gap history plus the pool’s liquidity' },
+  { route: '/api/v1/x402/open-gaps', price: X402_PRICE_PREMIUM, does: 'While the US market is shut, the Base pool already prices the stock: what it said before each open over 30 days, how far the real stock then moved, by night, weekend or holiday, plus the gap now' },
   { route: '/api/v1/x402/lp-range', price: X402_PRICE_PREMIUM, does: 'A liquidity range sized from realized volatility' },
   { route: '/api/v1/x402/liquidation-capacity', price: X402_PRICE_PREMIUM, does: 'A stock’s borrow markets, the onchain-vs-oracle gap and the largest liquidation its pool can absorb' },
   { route: '/api/v1/x402/tape', price: X402_PRICE, does: 'get_tape, without an API key' },

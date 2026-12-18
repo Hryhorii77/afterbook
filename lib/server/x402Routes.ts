@@ -137,6 +137,25 @@ export const X402_DISCOVERY = {
       tickDistribution: { currentTick: 50210, currentPriceUsd: 153.4, buckets: [] },
     },
   },
+  'open-gaps': {
+    tags: ['market-data', 'history', 'gaps', 'weekend'],
+    input: { symbol: 'NVDAc' },
+    properties: { symbol: { ...SYMBOL, description: `${SYMBOL.description}. Leave out for every stock's summary` } },
+    required: [],
+    output: {
+      since: 1795000000000,
+      computedAt: 1797598800000,
+      session: { state: 'closed-weekend', nextOpen: '2026-12-21T14:30:00.000Z' },
+      note: 'Past behaviour over the last 30 days …',
+      symbol: 'NVDAc',
+      now: { gapBp: 142.3, against: 'after-hours', stale: false, thinPool: false },
+      summary: {
+        all: { opens: 21, calls: 20, sameDirectionPct: 75, medianFollowedPct30: 170.4, medianAbsCallBp: 162.4, medianAbsGapAt30Bp: 5.7 },
+        weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 },
+      },
+      opens: [{ date: '2026-12-16', after: 'overnight', call: { ts: 1797411347850, gapBp: 183.1, thinPool: false }, stockMove30Bp: 177.8, stockMove90Bp: 24.2, followedPct30: 97.1, gapAt30Bp: 4.8, gapAt90Bp: 11 }],
+    },
+  },
   'lp-range': {
     tags: ['liquidity', 'lp', 'volatility'],
     input: { symbol: 'NVDAc', holdingDays: 7 },

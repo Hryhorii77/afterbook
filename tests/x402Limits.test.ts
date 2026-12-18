@@ -27,8 +27,9 @@ const ROUTES: Record<string, () => Promise<{ GET: Get }>> = {
   history: () => import('../app/api/v1/x402/history/route'),
   'lp-range': () => import('../app/api/v1/x402/lp-range/route'),
   'liquidation-capacity': () => import('../app/api/v1/x402/liquidation-capacity/route'),
+  'open-gaps': () => import('../app/api/v1/x402/open-gaps/route'),
 };
-const LIMIT: Record<string, number> = { tape: 60, quote: 60, 'execute-link': 60, history: 10, 'lp-range': 10, 'liquidation-capacity': 10 };
+const LIMIT: Record<string, number> = { tape: 60, quote: 60, 'execute-link': 60, history: 10, 'lp-range': 10, 'liquidation-capacity': 10, 'open-gaps': 10 };
 
 describe('per-caller limits on the paid data routes', () => {
   for (const [route, load] of Object.entries(ROUTES)) {
