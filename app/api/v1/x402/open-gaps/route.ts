@@ -4,9 +4,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
 import { getStock } from '@/lib/stocks/tokens';
-import { getTape } from '@/lib/market/tape';
 import { getSessionInfo } from '@/lib/market/marketClock';
-import { getOpenGaps } from '@/lib/market/openGapsStore';
+import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
 import { OPEN_GAPS_NOTE } from '@/lib/market/openGaps';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
@@ -15,17 +14,6 @@ import { unknownParam } from '@/lib/server/x402Routes';
 import { limitRead } from '@/lib/server/readGuard';
 
 export const revalidate = 0;
-
-/** How long the live part may wait for the tape (cached in-process for 20 s; a cold build reads every pool). */
-const TAPE_WAIT_MS = 3000;
-
-/** The tape's rows, or null after TAPE_WAIT_MS (the timer is cleared either way). */
-export async function liveRows(waitMs = TAPE_WAIT_MS) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), waitMs)));
-  const tape = await Promise.race([getTape().catch(() => null), late]).finally(() => clearTimeout(timer));
-  return tape?.rows ?? null;
-}
 
 /** Paid answers are per call: never held by a shared cache. */
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };

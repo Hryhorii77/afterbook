@@ -7,6 +7,7 @@ import { redis } from '../server/redis';
 import { STOCKS } from '../stocks/tokens';
 import { getHistory, STATS_LOOKBACK_MS } from './history';
 import { getPriceHistory } from './volatility';
+import { getTape } from './tape';
 import { openGapSummaries, openGaps, type BreakSummaries, type OpenGap } from './openGaps';
 
 const KEY = 'opengaps:latest';
@@ -84,3 +85,14 @@ export async function getOpenGaps(): Promise<SavedOpenGaps | null> {
   return cachedOpenGaps().catch(() => null);
 }
 
+// The route's live part (the gap now), kept here rather than in the route file: Next only expects handlers there.
+/** How long the live part may wait for the tape (cached in-process for 20 s; a cold build reads every pool). */
+const TAPE_WAIT_MS = 3000;
+
+/** The tape's rows, or null after TAPE_WAIT_MS (the timer is cleared either way). */
+export async function liveRows(waitMs = TAPE_WAIT_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), waitMs)));
+  const tape = await Promise.race([getTape().catch(() => null), late]).finally(() => clearTimeout(timer));
+  return tape?.rows ?? null;
+}

@@ -12,10 +12,11 @@ vi.mock('../lib/server/x402', () => ({
   X402_NETWORK: 'eip155:8453',
   X402_PRICE_PREMIUM: '$0.05',
 }));
-vi.mock('../lib/market/openGapsStore', () => ({ getOpenGaps: async () => fx.saved }));
+vi.mock('../lib/market/openGapsStore', async (orig) => ({ ...(await orig<object>()), getOpenGaps: async () => fx.saved }));
 vi.mock('../lib/market/tape', () => ({ getTape: () => (fx.tapeHangs ? new Promise(() => {}) : Promise.resolve(fx.tape)) }));
 
-import { GET, liveRows } from '../app/api/v1/x402/open-gaps/route';
+import { GET } from '../app/api/v1/x402/open-gaps/route';
+import { liveRows } from '../lib/market/openGapsStore';
 
 let ip = 0;
 const call = (q: string) => GET(new NextRequest(`https://afterbook.app/api/v1/x402/open-gaps${q}`, { headers: { 'x-forwarded-for': `198.18.0.${++ip}` } }));
