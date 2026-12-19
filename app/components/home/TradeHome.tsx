@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import type { GeoInfo } from '@/lib/server/geo';
-import { STOCKS, getStock, poolVenue } from '@/lib/stocks/tokens';
+import { STOCKS, getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { bpClass, bpPct, formatNextOpen, usd } from '@/lib/format';
 import { heroGapBp } from '@/lib/share/shareText';
@@ -261,7 +261,9 @@ export default function TradeHome({
 
               <dl className="action-prices">
                 <div>
-                  <dt>On {poolVenue(stock)}</dt>
+                  {/* "On Base", like the table beside it (owner, 2026-12-20: "On Aero"/"On Aerodrome" per pool read as two
+                      names for one price here; stock pages, Lot Lab and share cards still name the pool's venue). */}
+                  <dt>On Base</dt>
                   <dd>{usd(row.onchainMidUsd)}</dd>
                 </div>
                 <div>
