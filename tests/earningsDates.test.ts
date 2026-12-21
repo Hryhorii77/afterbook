@@ -50,28 +50,26 @@ describe('nextEarnings', () => {
 
 describe('earningsChecksDue', () => {
   const due = (day: string, o: Partial<EarningsEntry> = {}) => earningsChecksDue(at(day), entry(o), ['X']);
-  it('reminds at 12 days, then every other day', () => {
-    expect(due('2027-01-12')).toEqual({ due: [], remind: false });
-    const reminded = Array.from({ length: 20 }, (_, i) => `2027-01-${13 + i}`).filter((d) => d <= '2027-01-31' && due(d).remind);
-    expect(reminded).toEqual(['2027-01-13', '2027-01-15', '2027-01-17', '2027-01-19', '2027-01-21', '2027-01-23', '2027-01-25', '2027-01-27', '2027-01-29', '2027-01-31']);
-    expect(due('2027-01-14').due).toEqual(['X']);
+  it('is due from 12 days on, every day until checked, so a failed reminder is retried the next day', () => {
+    expect(due('2027-01-12')).toEqual([]);
+    for (const d of ['2027-01-13', '2027-01-14', '2027-01-15', '2027-01-31']) expect(due(d), d).toEqual(['X']);
   });
   it('asks for a known date the day after the report, and flags a stock with no entry', () => {
-    expect(due('2027-02-18', { next: '2027-02-18', checked: '2027-02-10' }).due).toEqual([]);
-    expect(due('2027-02-19', { next: '2027-02-18', checked: '2027-02-10' })).toEqual({ due: ['X'], remind: true });
-    expect(earningsChecksDue(at('2027-01-02'), {}, ['X'])).toEqual({ due: ['X'], remind: true });
+    expect(due('2027-02-18', { next: '2027-02-18', checked: '2027-02-10' })).toEqual([]);
+    expect(due('2027-02-19', { next: '2027-02-18', checked: '2027-02-10' })).toEqual(['X']);
+    expect(earningsChecksDue(at('2027-01-02'), {}, ['X'])).toEqual(['X']);
   });
 });
 
 describe('earningsChecksDue before a known report (companies move dates)', () => {
   const due = (day: string, next: string) => earningsChecksDue(at(day), entry({ next }), ['X']);
   it('asks again when the check is over 30 days old, or over 14 with the report within 14 days', () => {
-    expect(due('2027-01-31', '2027-03-20').due).toEqual([]);
-    expect(due('2027-02-01', '2027-03-20')).toEqual({ due: ['X'], remind: true });
-    expect(due('2027-01-15', '2027-01-20').due).toEqual([]);
-    expect(due('2027-01-16', '2027-01-20')).toEqual({ due: ['X'], remind: true });
-    expect(due('2027-01-20', '2027-02-04').due).toEqual([]);
-    expect(due('2027-01-21', '2027-02-04')).toEqual({ due: ['X'], remind: true });
+    expect(due('2027-01-31', '2027-03-20')).toEqual([]);
+    expect(due('2027-02-01', '2027-03-20')).toEqual(['X']);
+    expect(due('2027-01-15', '2027-01-20')).toEqual([]);
+    expect(due('2027-01-16', '2027-01-20')).toEqual(['X']);
+    expect(due('2027-01-20', '2027-02-04')).toEqual([]);
+    expect(due('2027-01-21', '2027-02-04')).toEqual(['X']);
   });
 });
 

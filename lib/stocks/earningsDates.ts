@@ -102,19 +102,11 @@ function daysLate(e: EarningsEntry, today: string): number {
   return Math.max(age - 31, Math.min(14 - toGo, age - 15));
 }
 
-/** Stocks to check again, and whether to say so today: on the day one comes due, then every other day until it is done. */
-export function earningsChecksDue(now = Date.now(), dates = EARNINGS_DATES, symbols = STOCKS.map((s) => s.symbol)): { due: string[]; remind: boolean } {
+/** Stocks to check again. The daily cron reminds for as long as there are any, so one failed send costs a day, not the
+ *  whole margin between EARNINGS_REMIND_DAYS and EARNINGS_CHECK_DAYS. */
+export function earningsChecksDue(now = Date.now(), dates = EARNINGS_DATES, symbols = STOCKS.map((s) => s.symbol)): string[] {
   const today = nyDate(now);
-  const due: string[] = [];
-  let remind = false;
-  for (const sym of symbols) {
-    const e = dates[sym];
-    const late = e ? daysLate(e, today) : 0;
-    if (late < 0) continue;
-    due.push(sym);
-    if (late % 2 === 0) remind = true;
-  }
-  return { due, remind };
+  return symbols.filter((sym) => !dates[sym] || daysLate(dates[sym], today) >= 0);
 }
 
 /** Past reports to add to the history: old enough for the reaction day's close to have settled. Only `last`, never a

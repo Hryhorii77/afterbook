@@ -14,10 +14,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
-  const { due, remind } = earningsChecksDue();
+  const due = earningsChecksDue();
   const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
   let reminded = false;
-  if (remind) {
+  if (due.length) {
     reminded = adminChatId
       ? await sendTelegramMessageOk(
           adminChatId,
@@ -32,6 +32,6 @@ export async function GET(request: NextRequest) {
     return 0;
   });
 
-  const ok = !remind || reminded;
+  const ok = !due.length || reminded;
   return NextResponse.json({ ok, due, reminded, historyRecorded }, { status: ok ? 200 : 500 });
 }

@@ -90,7 +90,15 @@ describe('screen', () => {
     expect(later.verdict).toBe('buy');
     expect(later.reasons.join(' ')).toMatch(/NVDA reports earnings on 2026-11-19, 10 days away \(checked 2026-11-08\)\./);
     // A known date whose check is overdue still blocks inside the wait; outside it, it isn't stated as fact.
-    expect(say({ nextEarningsDate: '2026-11-10', earningsCheckedOn: null }).verdict).toBe('wait');
+    const overdue = say({ nextEarningsDate: '2026-11-10', earningsCheckedOn: null });
+    expect(overdue.verdict).toBe('wait');
+    expect(overdue.decidedBy).toMatch(/^NVDA’s earnings were announced for tomorrow \(2026-11-10; we couldn’t confirm it/);
+    expect(say({ nextEarningsDate: '2026-11-10', earningsCheckedOn: '2026-11-08' }).decidedBy).toMatch(/^NVDA reports earnings tomorrow \(2026-11-10\); you asked/);
+    // Rows from just before New York's midnight: yesterday's date is never "-1 days away".
+    const passed = say({ nextEarningsDate: '2026-11-08', earningsCheckedOn: '2026-11-07' });
+    expect(passed.reasons.join(' ')).not.toMatch(/-1 days|days away/);
+    expect(caveatIn(passed)).toMatch(/^Couldn’t confirm NVDA’s earnings date: the last one we had \(2026-11-08\) has passed/);
+    expect(caveatLine([passed], ['NVDAc'])).toMatch(/the last one we had, 2026-11-08, has passed/);
     const unsure = say({ nextEarningsDate: '2026-11-19', earningsCheckedOn: null });
     expect(unsure.verdict).toBe('buy');
     expect(caveatIn(unsure)).toMatch(/^Couldn’t confirm NVDA’s earnings date: it was announced for 2026-11-19, 10 days away, but our last check is too old/);
@@ -176,7 +184,7 @@ describe('sizeLegs', () => {
     expect(legs[0].decidedBy).toMatch(/^Your \$10 split over 2 stocks/);
   });
   it('keeps the first blocking reason when a wait also has earnings inside the window', () => {
-    const t = { rows: [row({ basisBp: 80, nextEarningsDate: '2026-11-10' })], session: session('open') };
+    const t = { rows: [row({ basisBp: 80, nextEarningsDate: '2026-11-10', earningsCheckedOn: '2026-11-08' })], session: session('open') };
     const [leg] = screen(input({ symbols: ['NVDAc'] }), t);
     expect(leg.verdict).toBe('wait');
     expect(leg.decidedBy).toMatch(/more than the 0\.50%/);

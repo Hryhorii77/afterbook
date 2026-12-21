@@ -162,7 +162,9 @@ export function screen(
     if (input.earningsDays > 0) {
       const days = row.nextEarningsDate ? daysUntil(tape.session.dateKey, row.nextEarningsDate) : null;
       if (days != null && days >= 0 && days <= input.earningsDays) {
-        const why = `${row.cashTicker} reports earnings ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`} (${row.nextEarningsDate}); you asked to wait within ${input.earningsDays} days.`;
+        const when = `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`} (${row.nextEarningsDate}`;
+        // An overdue check still makes the buy wait, but the date isn't stated as fact.
+        const why = `${row.earningsCheckedOn ? `${row.cashTicker} reports earnings ${when})` : `${row.cashTicker}’s earnings were announced for ${when}; we couldn’t confirm it, as our last check is too old)`}; you asked to wait within ${input.earningsDays} days.`;
         if (leg.verdict === 'buy') block(leg, 'wait', why);
         else leg.reasons.push(why);
       } else {

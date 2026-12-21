@@ -238,7 +238,8 @@ export function LotLab({ tape, symbol, setSymbolAndUrl, activeRow, activeStock, 
               {activeRow?.nextEarningsDate != null && daysUntil(activeRow.nextEarningsDate) <= EARNINGS_CAVEAT_WINDOW_DAYS && daysUntil(activeRow.nextEarningsDate) >= 0 && (
                 <p className="geo-note">
                   {activeStock.cashTicker} reports earnings in {daysUntil(activeRow.nextEarningsDate)} day
-                  {daysUntil(activeRow.nextEarningsDate) === 1 ? '' : 's'} — expect wider spreads and more volatility
+                  {daysUntil(activeRow.nextEarningsDate) === 1 ? '' : 's'}
+                  {activeRow.earningsCheckedOn ? '' : ' (announced earlier; our last check is too old to confirm it)'} — expect wider spreads and more volatility
                   than this estimate reflects.
                 </p>
               )}

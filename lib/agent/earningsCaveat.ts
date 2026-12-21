@@ -15,6 +15,8 @@ export function earningsCaveat(row: Pick<TapeRow, 'cashTicker' | 'nextEarningsDa
       ? `${UNKNOWN}${row.cashTicker}’s next earnings report (checked ${checked}; one may have been announced since).`
       : `${UNSURE}${row.cashTicker}’s earnings date: our last check is too old. Check it before buying.`;
   }
+  // Rows built before New York's midnight, read after it: the date has just passed, so it says nothing about the next one.
+  if (days != null && days < 0) return `${UNSURE}${row.cashTicker}’s earnings date: the last one we had (${row.nextEarningsDate}) has passed. Check it before buying.`;
   return checked ? null : `${UNSURE}${row.cashTicker}’s earnings date: it was announced for ${row.nextEarningsDate}, ${days} days away, but our last check is too old and companies move dates. Check it before buying.`;
 }
 
@@ -32,7 +34,8 @@ export function caveatLine(legs: { symbol: string; reasons: string[] }[], symbol
     if (!c) continue;
     const checked = c.match(/\(checked (\d{4}-\d\d-\d\d)/)?.[1];
     const announced = c.match(/announced for (\d{4}-\d\d-\d\d)/)?.[1];
-    const key = checked ? `none|${checked}` : `unsure|${announced ?? ''}`;
+    const passed = c.match(/the last one we had \((\d{4}-\d\d-\d\d)\)/)?.[1];
+    const key = passed ? `passed|${passed}` : checked ? `none|${checked}` : `unsure|${announced ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), sym]);
   }
   if (!groups.size) return null;
@@ -40,6 +43,7 @@ export function caveatLine(legs: { symbol: string; reasons: string[] }[], symbol
     const [kind, day] = key.split('|');
     const names = syms.join(', ');
     if (kind === 'none') return `No announced earnings date found for ${names} (checked ${day}).`;
+    if (kind === 'passed') return `Couldn’t confirm the next earnings date for ${names} (the last one we had, ${day}, has passed).`;
     return `Couldn’t confirm the earnings date for ${names} (${day ? `announced for ${day}, but ` : ''}our last check is too old).`;
   });
   return `${parts.join(' ')} A report may be close: check before buying.`;
