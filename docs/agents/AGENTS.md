@@ -179,13 +179,13 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 
 | Route | Price | What it returns |
 | --- | --- | --- |
+| /api/v1/x402/open-gaps | $0.05 | While the US market is shut, the Base pool already prices the stock: what it said before each open over 30 days, how far the real stock then moved, by night, weekend or holiday, plus the gap now |
+| /api/v1/x402/lp-range | $0.05 | A liquidity range sized from realized volatility, widened for an announced earnings date, with a plain note when no date is known |
+| /api/v1/x402/liquidation-capacity | $0.05 | A stock’s borrow markets, the onchain-vs-oracle gap and the largest liquidation its pool can absorb |
 | /api/v1/x402/plan | $0.05 | make_plan with Claude’s plain explanation of the checked plan, plus planUrl |
 | /api/v1/x402/basket | $0.05 | make_basket, explained, plus buyUrl |
 | /api/v1/x402/loan-health | $0.02 | check_loan_health, for agents that already pay over x402 |
 | /api/v1/x402/history | $0.05 | 30 days of gap history plus the pool’s liquidity |
-| /api/v1/x402/open-gaps | $0.05 | While the US market is shut, the Base pool already prices the stock: what it said before each open over 30 days, how far the real stock then moved, by night, weekend or holiday, plus the gap now |
-| /api/v1/x402/lp-range | $0.05 | A liquidity range sized from realized volatility |
-| /api/v1/x402/liquidation-capacity | $0.05 | A stock’s borrow markets, the onchain-vs-oracle gap and the largest liquidation its pool can absorb |
 | /api/v1/x402/tape | $0.02 | get_tape, without an API key |
 | /api/v1/x402/quote | $0.02 | get_quote, without an API key: a buy quote (for a sell, execute-link with direction=sell) |
 | /api/v1/x402/execute-link | $0.02 | A buy or sell estimate, priced live, and a link to the stock’s own page on Afterbook (a buy’s amount filled in); the person signs |
@@ -215,7 +215,30 @@ Example: `{"name":"get_basis_stats","arguments":{"symbol":"NVDAc"}}`
 - history labels each sample with session: open, pre-market, after-hours, closed-overnight, closed-weekend or closed-holiday. While the US market is shut, the gap is measured against the last after-hours, pre-market or closing price, so gaps of several hundred bp are the token moving before the stock can, not bad data. Samples whose real-stock price was stale are never recorded. A wide gap while the market is open usually means a thin pool that has not traded (its depthUsd on the tape is small), so its price is stale; the trade plan waits on any gap over 300 bp. Samples since 2026-12-02 also carry depthUsd and thinPool (the pool held under $250,000 then); older ones have thinPool null. Pass session=open for regular-hours samples only (the gaps measured against a live price), extended to add pre-market and after-hours, or closed for the rest; the answer's sessionFilter says which. sessionSummary gives, per group (open, extendedHours, closed) over the samples returned, the count, the median and 90th-percentile absolute gap in bp, and how many were taken on a thin pool.
 - basket with no basket (picks and basket null, shortfall says why) is free: HTTP 422 with the whole answer and charged: false, explained in fixed words; the payment is not settled. Nothing is bought and there is no buyUrl. Legs that passed their checks come back as skip with no usd, shares or costBp and no sizing reasons (nothing was sized), and decidedBy says there is no basket. A stock that was sized and then dropped (under 1% of the basket, or its share under the swap minimum) is cleared the same way and keeps only the reason it was dropped. Treat the 422 as an answer, not a failure: its body is the whole result. When suggestion is set, calling again with its minStocks gives a basket; a theme with few deep pools (Memory & storage, for one) often needs minStocks 2.
 - open-gaps: while the US market is shut the token keeps trading, so the Base pool already prices the stock. For each open over 30 days, call.gapBp is the gap at the last sample while the market was fully shut (before pre-market), against the stock's last after-hours or closing price; stockMove30Bp and stockMove90Bp are how far the real stock then moved from that same price by 30 and 90 minutes after 9:30 ET; followedPct30 is that move as a percent of the call (100 = as far as the pool said, over 100 further, negative the other way); gapAt30Bp is the gap left then. after says what the market was shut for: overnight, weekend or holiday. summary (per break kind) counts only calls of at least 10 bp made while the pool held at least $250,000: sameDirectionPct is how often the stock moved the way the pool said. now is the live gap (against: regular, pre-market or after-hours). Without symbol: every stock's summary and pooled, over all of them. Computed once a day before the open (computedAt), so the latest open is the previous trading day's. Past behaviour, not a forecast: a gap is a bet, not arbitrage. HTTP 503 (not charged) until the first day's data exists.
-- lp-range: annualizedVol is realized volatility from the pool's 5-minute prices over 30 days. A stock split is left out, so it never reads as a crash: a step between two samples within 1% of a whole-number ratio (2 or more, or its inverse) after which the price holds the new level for the next hour.
+- lp-range: annualizedVol is realized volatility from the pool's 5-minute prices over 30 days. A stock split is left out, so it never reads as a crash: a step between two samples within 1% of a whole-number ratio (2 or more, or its inverse) after which the price holds the new level for the next hour. The range is widened only when a known earnings date falls inside holdingDays (earningsAdjustmentApplied). earningsStatus says how sure that is: announced (nextEarningsDate, checked on earningsCheckedOn), none-found (the company had announced no date on earningsCheckedOn; a report may still fall inside the window) or unconfirmed (the last check is too old; a date we had is still used). nextEarningsDate null never means no report is due. earningsNote says it in a sentence.
+
+#### GET /api/v1/x402/open-gaps
+
+- `symbol` (optional): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all). Leave out for every stock's summary
+
+Example: `GET https://afterbook.app/api/v1/x402/open-gaps?symbol=NVDAc`
+
+#### GET /api/v1/x402/lp-range
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `holdingDays` (optional): number, more than 0, up to 365. How long the position is held (default 7)
+- `targetProbabilityPct` (optional): number, more than 0, under 100. Chance the price stays in range, in percent (default 70)
+
+Example: `GET https://afterbook.app/api/v1/x402/lp-range?symbol=NVDAc&holdingDays=7`
+
+#### GET /api/v1/x402/liquidation-capacity
+
+- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
+- `collateralShares` (optional): number, more than 0. A position to check: shares held as collateral (pass with borrowUsd, or neither)
+- `borrowUsd` (optional): number, more than 0. The position’s USDC debt (pass with collateralShares, or neither)
+- `marketId` (optional): string. One market from the answer’s markets list, e.g. aave:3 (default: every market for the stock)
+
+Example: `GET https://afterbook.app/api/v1/x402/liquidation-capacity?symbol=NVDAc`
 
 #### GET /api/v1/x402/plan
 
@@ -254,29 +277,6 @@ Example: `GET https://afterbook.app/api/v1/x402/loan-health?wallet=0xa4d5947Eb72
 - `session` (optional): one of "all", "open", "extended", "closed". Which samples: all (default), open (regular US hours only, when the gap is against a live price), extended (open plus pre-market and after-hours) or closed (nights, weekends and holidays, against the last price)
 
 Example: `GET https://afterbook.app/api/v1/x402/history?symbol=NVDAc`
-
-#### GET /api/v1/x402/open-gaps
-
-- `symbol` (optional): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all). Leave out for every stock's summary
-
-Example: `GET https://afterbook.app/api/v1/x402/open-gaps?symbol=NVDAc`
-
-#### GET /api/v1/x402/lp-range
-
-- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
-- `holdingDays` (optional): number, more than 0, up to 365. How long the position is held (default 7)
-- `targetProbabilityPct` (optional): number, more than 0, under 100. Chance the price stays in range, in percent (default 70)
-
-Example: `GET https://afterbook.app/api/v1/x402/lp-range?symbol=NVDAc&holdingDays=7`
-
-#### GET /api/v1/x402/liquidation-capacity
-
-- `symbol` (required): string. A tracked stock’s onchain symbol, ending in c: NVDAc, AAPLc (the table of tracked stocks lists them all)
-- `collateralShares` (optional): number, more than 0. A position to check: shares held as collateral (pass with borrowUsd, or neither)
-- `borrowUsd` (optional): number, more than 0. The position’s USDC debt (pass with collateralShares, or neither)
-- `marketId` (optional): string. One market from the answer’s markets list, e.g. aave:3 (default: every market for the stock)
-
-Example: `GET https://afterbook.app/api/v1/x402/liquidation-capacity?symbol=NVDAc`
 
 #### GET /api/v1/x402/tape
 

@@ -5,6 +5,7 @@ import { getCachedPoolState, midPriceUsd, tickForPriceUsd } from '@/lib/market/q
 import { getPriceHistory, computeInRangeBounds } from '@/lib/market/volatility';
 import { nextEarnings } from '@/lib/stocks/earningsDates';
 import { computeDivergenceLossAtBoundary } from '@/lib/lp/lpRange';
+import { rangeEarnings } from '@/lib/lp/rangeEarnings';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
 import { withPrecheck } from '@/lib/server/x402Precheck';
@@ -52,15 +53,13 @@ async function handler(request: NextRequest) {
   }
 
   try {
-    const nextEarningsIso = nextEarnings(stock.symbol).date;
+    const earnings = rangeEarnings(stock.cashTicker, nextEarnings(stock.symbol), holdingDays);
     const [state, priceHistory] = await Promise.all([
       getCachedPoolState(stock),
       getPriceHistory(stock.symbol, Date.now() - PRICE_HISTORY_LOOKBACK_MS),
     ]);
 
     const currentPriceUsd = midPriceUsd(state, stock);
-    const daysUntilEarnings = nextEarningsIso ? (new Date(`${nextEarningsIso}T23:59:59Z`).getTime() - Date.now()) / 86_400_000 : null;
-    const earningsInWindow = daysUntilEarnings != null && daysUntilEarnings >= 0 && daysUntilEarnings <= holdingDays;
 
     const bounds = computeInRangeBounds(priceHistory, currentPriceUsd, holdingDays, targetProbabilityPct);
     if (!bounds) {
@@ -70,7 +69,7 @@ async function handler(request: NextRequest) {
     // Widen symmetrically in log-price space around the current price,
     // same shape computeInRangeBounds already produces — a flat multiplier
     // on distance-from-current, not a re-run of the sigma model.
-    const widen = earningsInWindow ? EARNINGS_VOL_WIDENING_FACTOR : 1;
+    const widen = earnings.earningsAdjustmentApplied ? EARNINGS_VOL_WIDENING_FACTOR : 1;
     const lowUsd = currentPriceUsd * (bounds.lowUsd / currentPriceUsd) ** widen;
     const highUsd = currentPriceUsd * (bounds.highUsd / currentPriceUsd) ** widen;
 
@@ -84,8 +83,7 @@ async function handler(request: NextRequest) {
       holdingDays,
       targetProbabilityPct,
       annualizedVol: bounds.sigma,
-      nextEarningsDate: nextEarningsIso,
-      earningsAdjustmentApplied: earningsInWindow,
+      ...earnings,
       recommendedRange: {
         lowUsd,
         highUsd,
@@ -119,7 +117,7 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
           network: X402_NETWORK,
           payTo: X402_PAYOUT_ADDRESS!,
         },
-        description: 'Recommended concentrated-liquidity tick range for one of Afterbook\'s tracked stock pools, sized from realized volatility and a target holding period, plus the divergence-loss benchmark at each edge of that range.',
+        description: 'Recommended concentrated-liquidity tick range for one of Afterbook\'s tracked stock pools, sized from realized volatility and a target holding period, plus the divergence-loss benchmark at each edge of that range. Widened when an announced earnings date falls inside the period; says so when no date is known.',
       }),
       getX402Server(),
     ))

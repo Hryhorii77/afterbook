@@ -18,14 +18,16 @@ export const TOOLS: { name: string; does: string }[] = [
   { name: 'get_basis_stats', does: 'How wide the gap usually gets while the cash market is shut, over 30 days.' },
 ];
 
+// The numbers no free tool gives come first (owner, 2026-12-21, from an x402 caller's feedback: the plan and tape overlap
+// the free MCP tools). lib/server/x402Routes.ts keeps the same order, which /openapi.json and AGENTS.md follow.
 export const PAID: { route: string; price: string; does: string }[] = [
+  { route: '/api/v1/x402/open-gaps', price: X402_PRICE_PREMIUM, does: 'While the US market is shut, the Base pool already prices the stock: what it said before each open over 30 days, how far the real stock then moved, by night, weekend or holiday, plus the gap now' },
+  { route: '/api/v1/x402/lp-range', price: X402_PRICE_PREMIUM, does: 'A liquidity range sized from realized volatility, widened for an announced earnings date, with a plain note when no date is known' },
+  { route: '/api/v1/x402/liquidation-capacity', price: X402_PRICE_PREMIUM, does: 'A stock’s borrow markets, the onchain-vs-oracle gap and the largest liquidation its pool can absorb' },
   { route: '/api/v1/x402/plan', price: X402_PRICE_PREMIUM, does: 'make_plan with Claude’s plain explanation of the checked plan, plus planUrl' },
   { route: '/api/v1/x402/basket', price: X402_PRICE_PREMIUM, does: 'make_basket, explained, plus buyUrl' },
   { route: '/api/v1/x402/loan-health', price: X402_PRICE, does: 'check_loan_health, for agents that already pay over x402' },
   { route: '/api/v1/x402/history', price: X402_PRICE_PREMIUM, does: '30 days of gap history plus the pool’s liquidity' },
-  { route: '/api/v1/x402/open-gaps', price: X402_PRICE_PREMIUM, does: 'While the US market is shut, the Base pool already prices the stock: what it said before each open over 30 days, how far the real stock then moved, by night, weekend or holiday, plus the gap now' },
-  { route: '/api/v1/x402/lp-range', price: X402_PRICE_PREMIUM, does: 'A liquidity range sized from realized volatility' },
-  { route: '/api/v1/x402/liquidation-capacity', price: X402_PRICE_PREMIUM, does: 'A stock’s borrow markets, the onchain-vs-oracle gap and the largest liquidation its pool can absorb' },
   { route: '/api/v1/x402/tape', price: X402_PRICE, does: 'get_tape, without an API key' },
   { route: '/api/v1/x402/quote', price: X402_PRICE, does: 'get_quote, without an API key: a buy quote (for a sell, execute-link with direction=sell)' },
   { route: '/api/v1/x402/execute-link', price: X402_PRICE, does: 'A buy or sell estimate, priced live, and a link to the stock’s own page on Afterbook (a buy’s amount filled in); the person signs' },

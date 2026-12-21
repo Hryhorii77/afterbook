@@ -75,8 +75,51 @@ const LIMITS: Record<string, ParamSchema> = {
   earningsDays: { type: 'integer', minimum: 0, maximum: PLAN_LIMITS.maxEarningsDays, description: `Wait if the company reports within this many days (default ${PLAN_DEFAULTS.earningsDays}; 0 ignores earnings)` },
 };
 
-/** Each paid route's parameters, example and answer, keyed by its path under /api/v1/x402/. */
+/** Each paid route's parameters, example and answer, keyed by its path under /api/v1/x402/, in PAID's order
+ *  (lib/agent/agentDirectory.ts). */
 export const X402_DISCOVERY = {
+  'open-gaps': {
+    tags: ['market-data', 'history', 'gaps', 'weekend'],
+    input: { symbol: 'NVDAc' },
+    properties: { symbol: { ...SYMBOL, description: `${SYMBOL.description}. Leave out for every stock's summary` } },
+    required: [],
+    output: {
+      since: 1795000000000,
+      computedAt: 1797598800000,
+      session: { state: 'closed-weekend', nextOpen: '2026-12-21T14:30:00.000Z' },
+      note: 'Past behaviour over the last 30 days …',
+      symbol: 'NVDAc',
+      now: { gapBp: 142.3, against: 'after-hours', stale: false, thinPool: false },
+      summary: {
+        all: { opens: 21, calls: 20, sameDirectionPct: 75, medianFollowedPct30: 170.4, medianAbsCallBp: 162.4, medianAbsGapAt30Bp: 5.7 },
+        weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 },
+      },
+      opens: [{ date: '2026-12-16', after: 'overnight', call: { ts: 1797411347850, gapBp: 183.1, thinPool: false }, stockMove30Bp: 177.8, stockMove90Bp: 24.2, followedPct30: 97.1, gapAt30Bp: 4.8, gapAt90Bp: 11 }],
+    },
+  },
+  'lp-range': {
+    tags: ['liquidity', 'lp', 'volatility'],
+    input: { symbol: 'NVDAc', holdingDays: 7 },
+    properties: {
+      symbol: SYMBOL,
+      holdingDays: { type: 'number', exclusiveMinimum: 0, maximum: 365, description: 'How long the position is held (default 7)' },
+      targetProbabilityPct: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 100, description: 'Chance the price stays in range, in percent (default 70)' },
+    },
+    required: ['symbol'],
+    output: { symbol: 'NVDAc', currentPriceUsd: 153.4, holdingDays: 7, targetProbabilityPct: 70, earningsStatus: 'none-found', earningsCheckedOn: '2026-12-21', earningsAdjustmentApplied: false, earningsNote: 'No announced date found for NVDA\'s next earnings report …', recommendedRange: { lowUsd: 141.2, highUsd: 166.1, tickLower: -1000, tickUpper: 1000 } },
+  },
+  'liquidation-capacity': {
+    tags: ['lending', 'liquidation', 'risk'],
+    input: { symbol: 'NVDAc' },
+    properties: {
+      symbol: SYMBOL,
+      collateralShares: { type: 'number', exclusiveMinimum: 0, description: 'A position to check: shares held as collateral (pass with borrowUsd, or neither)' },
+      borrowUsd: { type: 'number', exclusiveMinimum: 0, description: 'The position’s USDC debt (pass with collateralShares, or neither)' },
+      marketId: { type: 'string', description: 'One market from the answer’s markets list, e.g. aave:3 (default: every market for the stock)' },
+    },
+    required: ['symbol'],
+    output: { symbol: 'NVDAc', aeroMidUsd: 153.4, sellCurve: [{ usd: 10000, discountBp: 12 }], markets: [{ venue: 'aave', marketId: 'aave:3' }], position: null },
+  },
   plan: {
     tags: ['trading', 'agents', 'plan'],
     input: { symbols: 'NVDAc,AAPLc', budgetUsd: 100 },
@@ -136,48 +179,6 @@ export const X402_DISCOVERY = {
       basisHistory: [{ ts: 1764000000000, basisBp: 4.4, depthUsd: 1790160, session: 'open' as const, thinPool: false }],
       tickDistribution: { currentTick: 50210, currentPriceUsd: 153.4, buckets: [] },
     },
-  },
-  'open-gaps': {
-    tags: ['market-data', 'history', 'gaps', 'weekend'],
-    input: { symbol: 'NVDAc' },
-    properties: { symbol: { ...SYMBOL, description: `${SYMBOL.description}. Leave out for every stock's summary` } },
-    required: [],
-    output: {
-      since: 1795000000000,
-      computedAt: 1797598800000,
-      session: { state: 'closed-weekend', nextOpen: '2026-12-21T14:30:00.000Z' },
-      note: 'Past behaviour over the last 30 days …',
-      symbol: 'NVDAc',
-      now: { gapBp: 142.3, against: 'after-hours', stale: false, thinPool: false },
-      summary: {
-        all: { opens: 21, calls: 20, sameDirectionPct: 75, medianFollowedPct30: 170.4, medianAbsCallBp: 162.4, medianAbsGapAt30Bp: 5.7 },
-        weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 },
-      },
-      opens: [{ date: '2026-12-16', after: 'overnight', call: { ts: 1797411347850, gapBp: 183.1, thinPool: false }, stockMove30Bp: 177.8, stockMove90Bp: 24.2, followedPct30: 97.1, gapAt30Bp: 4.8, gapAt90Bp: 11 }],
-    },
-  },
-  'lp-range': {
-    tags: ['liquidity', 'lp', 'volatility'],
-    input: { symbol: 'NVDAc', holdingDays: 7 },
-    properties: {
-      symbol: SYMBOL,
-      holdingDays: { type: 'number', exclusiveMinimum: 0, maximum: 365, description: 'How long the position is held (default 7)' },
-      targetProbabilityPct: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 100, description: 'Chance the price stays in range, in percent (default 70)' },
-    },
-    required: ['symbol'],
-    output: { symbol: 'NVDAc', currentPriceUsd: 153.4, holdingDays: 7, targetProbabilityPct: 70, recommendedRange: { lowUsd: 141.2, highUsd: 166.1, tickLower: -1000, tickUpper: 1000 } },
-  },
-  'liquidation-capacity': {
-    tags: ['lending', 'liquidation', 'risk'],
-    input: { symbol: 'NVDAc' },
-    properties: {
-      symbol: SYMBOL,
-      collateralShares: { type: 'number', exclusiveMinimum: 0, description: 'A position to check: shares held as collateral (pass with borrowUsd, or neither)' },
-      borrowUsd: { type: 'number', exclusiveMinimum: 0, description: 'The position’s USDC debt (pass with collateralShares, or neither)' },
-      marketId: { type: 'string', description: 'One market from the answer’s markets list, e.g. aave:3 (default: every market for the stock)' },
-    },
-    required: ['symbol'],
-    output: { symbol: 'NVDAc', aeroMidUsd: 153.4, sellCurve: [{ usd: 10000, discountBp: 12 }], markets: [{ venue: 'aave', marketId: 'aave:3' }], position: null },
   },
   tape: {
     tags: ['market-data', 'prices'],
