@@ -14,7 +14,11 @@ import { iconAlert as iconAlertFor, iconLoadProblem, iconsFromList, probeSample 
 
 export const revalidate = 0;
 // 120 s: after Denim (2026-11-05) each pool over $50k needs ~27 log reads for its three-hour low.
-export const maxDuration = 120;
+// 300 s since 2026-12-21: Coinbase's list grew to 539 tokens (500 untracked), and every run from Dec 17 to Dec 20
+// hit the old 120 s limit after the saves but before the digest, the /stocks pools and the alerts (a local dry
+// run took 129 s: 27 s for the leaderboard, Liquid label and open gaps, 30 s checking the untracked tokens, ~70 s
+// for the three-hour depth checks). discover-memes runs under the same limit.
+export const maxDuration = 300;
 
 // Two Redis sets, so a token is reported when it first has an Aerodrome pool and
 // again when that pool first becomes liquid, but never repeatedly.
