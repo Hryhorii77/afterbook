@@ -222,6 +222,24 @@ const WORDY = [
   /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]*(?:percent|per\s*cent|pct|bps?|dollars?|usdc?|cents?|%)/i,
 ];
 
+const ISO_DATE = /\b\d{4}-\d\d-\d\d\b/g;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** The text without the given dates, written as 2026-12-21, "December 21, 2026", "Dec 21" or "21 December". */
+function withoutDates(text: string, dates: string[]): string {
+  let out = text;
+  for (const iso of new Set(dates)) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const name = MONTHS[m - 1];
+    if (!name) continue;
+    const month = `(?:${name}|${name.slice(0, 3)}\\.?)`;
+    const day = `0?${d}(?:st|nd|rd|th)?`;
+    // Never with a $ before it, or a unit or more digits after it: that is an amount.
+    const end = '(?![\\d%]|[.,]\\d|\\s?(?:%|percent|per\\s*cent|pct|bps?|basis|dollars?|usdc?|cents?)\\b|\\s%)';
+    out = out.replace(new RegExp(`(?<![$\\d.,+−-])(?:${iso}|${month}\\s${day}(?:,?\\s${y})?|${day}\\s${month}(?:,?\\s${y})?)${end}`, 'gi'), ' ');
+  }
+  return out;
+}
+
 /** Every number in the text must be one of the facts' numbers (or a number written inside one of its
  *  sentences), as given or rounded (to whole numbers only from 10 up, to one decimal only from 0.1 up,
  *  so "$1" can't stand for 0.5), with its sign if it has one. Small whole numbers up to 10 are allowed as
@@ -231,13 +249,14 @@ const WORDY = [
  *  altered figure throws the reply away and the fixed words are shown (external reviews of PR #171,
  *  2026-11-13). It can't tell which stock a right number is said about: the page's own figures sit below. */
 export function numbersAllowed(raw: string, facts: unknown): boolean {
-  const text = raw.normalize('NFKC');
+  // A date in the facts may be repeated as a date; its parts are never amounts ("checked 2026-12-21" must not allow "$21").
+  const text = withoutDates(raw.normalize('NFKC'), JSON.stringify(facts).match(ISO_DATE) ?? []);
   if (/[^\P{Nd}0-9]/u.test(text)) return false;
   if (WORDY.some((re) => re.test(text))) return false;
   const allowed: number[] = [];
   const walk = (v: unknown): void => {
     if (typeof v === 'number' && Number.isFinite(v)) allowed.push(v);
-    else if (typeof v === 'string') allowed.push(...numbersIn(v).map((n) => n.value));
+    else if (typeof v === 'string') allowed.push(...numbersIn(v.replace(ISO_DATE, ' ')).map((n) => n.value));
     else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };

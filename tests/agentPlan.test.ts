@@ -96,7 +96,8 @@ describe('screen', () => {
     expect(caveatIn(unsure)).toMatch(/^Couldn’t confirm NVDA’s earnings date: it was announced for 2026-11-19, 10 days away, but our last check is too old/);
     expect(caveatIn(none)).toMatch(/^No announced date found/);
     expect(caveatIn(later)).toBeNull();
-    expect(caveatLine([none, later], ['NVDAc'])).toBe('Next earnings date not known for NVDAc: a report may be close. Check before buying.');
+    expect(caveatLine([none, later], ['NVDAc'])).toMatch(/^No announced earnings date found for NVDAc \(checked \d{4}-\d\d-\d\d\)\. A report may be close: check before buying\.$/);
+    expect(caveatLine([unsure], ['NVDAc'])).toBe('Couldn’t confirm the earnings date for NVDAc (announced for 2026-11-19, but our last check is too old). A report may be close: check before buying.');
     expect(caveatLine([later], ['NVDAc'])).toBeNull();
     expect(say({ earningsCheckedOn: null }, 0).reasons.join(' ')).not.toMatch(/earnings/);
   });

@@ -23,8 +23,24 @@ export function caveatIn(leg: { reasons: string[] } | undefined): string | null 
   return leg?.reasons.find((r) => r.startsWith(UNKNOWN) || (r.startsWith(UNSURE) && r.includes('’s earnings date'))) ?? null;
 }
 
-/** One line naming the stocks with a caveat, for replies too short to give each its sentence; null when none has one. */
+/** One line for replies too short to give each stock its sentence; null when none has a caveat. Each case keeps its own
+ *  words: nothing found (with the day of the check), or a date we have but couldn't confirm. */
 export function caveatLine(legs: { symbol: string; reasons: string[] }[], symbols: string[]): string | null {
-  const names = symbols.filter((s) => caveatIn(legs.find((l) => l.symbol === s)));
-  return names.length ? `Next earnings date not known for ${names.join(', ')}: a report may be close. Check before buying.` : null;
+  const groups = new Map<string, string[]>();
+  for (const sym of symbols) {
+    const c = caveatIn(legs.find((l) => l.symbol === sym));
+    if (!c) continue;
+    const checked = c.match(/\(checked (\d{4}-\d\d-\d\d)/)?.[1];
+    const announced = c.match(/announced for (\d{4}-\d\d-\d\d)/)?.[1];
+    const key = checked ? `none|${checked}` : `unsure|${announced ?? ''}`;
+    groups.set(key, [...(groups.get(key) ?? []), sym]);
+  }
+  if (!groups.size) return null;
+  const parts = [...groups].map(([key, syms]) => {
+    const [kind, day] = key.split('|');
+    const names = syms.join(', ');
+    if (kind === 'none') return `No announced earnings date found for ${names} (checked ${day}).`;
+    return `Couldn’t confirm the earnings date for ${names} (${day ? `announced for ${day}, but ` : ''}our last check is too old).`;
+  });
+  return `${parts.join(' ')} A report may be close: check before buying.`;
 }

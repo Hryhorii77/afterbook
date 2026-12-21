@@ -19,6 +19,10 @@ export interface EarningsVolAnalysis {
   daysToEarnings: number | null;
 }
 
+/** The pool's implied horizon is compared with the next report only this close to it: against a report two months away
+ *  almost any pool reads as "thinner than the report could warrant". */
+const COMPARE_EARNINGS_DAYS = 15;
+
 interface Props {
   quote: QuoteResponse;
   symbol: string;
@@ -191,7 +195,8 @@ export function LotLabLp({ quote, symbol, activeStock, depth, selectedRange, set
               </div>
               {earningsVolAnalysis.impliedHorizonDays != null &&
                 earningsVolAnalysis.daysToEarnings != null &&
-                earningsVolAnalysis.daysToEarnings >= 0 && (
+                earningsVolAnalysis.daysToEarnings >= 0 &&
+                earningsVolAnalysis.daysToEarnings <= COMPARE_EARNINGS_DAYS && (
                   <p className="geo-note">
                     {earningsVolAnalysis.impliedHorizonDays < earningsVolAnalysis.daysToEarnings * 0.7
                       ? `Pool liquidity is concentrated as tightly as ~${earningsVolAnalysis.impliedHorizonDays.toFixed(0)}d of typical moves would justify — shorter than the ${earningsVolAnalysis.daysToEarnings}d until earnings, so the pool may be thinner than what the upcoming report could`
