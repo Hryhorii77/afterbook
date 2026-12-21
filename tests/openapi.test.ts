@@ -47,3 +47,12 @@ describe('/openapi.json', () => {
     });
   });
 });
+
+describe('/openapi.json answer schemas', () => {
+  it('say they are sketched from an example and never claim to be strict', () => {
+    const doc = JSON.stringify(buildOpenApi());
+    expect(doc).not.toContain('additionalProperties');
+    expect(doc).not.toMatch(/"required":\["/);
+    for (const p of Object.values(buildOpenApi().paths)) expect(p.get.responses['200'].description).toContain('not a strict contract');
+  });
+});
