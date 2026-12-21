@@ -179,7 +179,8 @@ export async function GET(request: NextRequest) {
     if (p?.kind === 'thinUsdc') {
       const note = `only ${usd(p.usdcUsd)} of USDC in a pool reading ${usdCompact(p.totalUsd)}, priced at ${sharePrice(p.poolUsd)} a share${p.stockUsd != null ? ` against ${sharePrice(p.stockUsd)}` : ''}: depth not real`;
       mispriced.set(c.t.symbol, note);
-      console.error(`[discover-tokens] ${c.t.symbol}: ${note}; depth ${c.r!.depthUsd} not used`);
+      // A finding, not a failure: a warning, so a run that worked doesn't show in Vercel's error view (2026-12-21).
+      console.warn(`[discover-tokens] ${c.t.symbol}: ${note}; depth ${c.r!.depthUsd} not used`);
       c.r!.depthUsd = null;
     } else if (p?.kind === 'mismatch') {
       priceOff.set(c.t.symbol, `pool prices it at ${sharePrice(p.poolUsd)} a share against ${sharePrice(p.stockUsd)} for ${c.r!.stock!.cashTicker} on Yahoo: check the pool's price and that the ticker is this company; no snippet`);

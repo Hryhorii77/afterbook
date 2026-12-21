@@ -3,6 +3,8 @@
 // services to pay (the method, GET, is filled in by the server extension). Listing metadata only: it changes no price, payee, check or answer. A route is catalogued once a
 // payment for it is settled through the facilitator.
 import { declareDiscoveryExtension } from '@x402/extensions/bazaar';
+import { BUILDER_CODE as BUILDER_CODE_EXTENSION, declareBuilderCodeExtension } from '@x402/extensions/builder-code';
+import { BUILDER_CODE } from '../wallet/builderCode';
 import { X402_DISCOVERY, x402Path, type RouteDiscovery, type X402Route } from './x402Routes';
 
 // The parameters, examples and answers live in x402Routes.ts (plain data, also printed in /AGENTS.md).
@@ -15,7 +17,13 @@ function discoverable(d: RouteDiscovery) {
   return {
     ...SERVICE,
     tags: [...BASE_TAGS, ...d.tags],
-    extensions: declareDiscoveryExtension({ input: d.input, inputSchema: { properties: d.properties, required: d.required }, output: { example: d.output } }),
+    extensions: {
+      ...declareDiscoveryExtension({ input: d.input, inputSchema: { properties: d.properties, required: d.required }, output: { example: d.output } }),
+      // Afterbook's Builder Code as the app code (2026-12-21): the payer's x402 client copies it into its payment, and
+      // the facilitator appends it to the settlement transaction's calldata (ERC-8021 schema 2, next to its own code)
+      // so the payment is attributed to Afterbook onchain. Metadata only: no price, payee or check changes.
+      [BUILDER_CODE_EXTENSION]: declareBuilderCodeExtension(BUILDER_CODE),
+    },
   };
 }
 

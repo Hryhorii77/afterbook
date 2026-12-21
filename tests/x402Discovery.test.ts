@@ -35,7 +35,7 @@ describe('x402 Bazaar listings', () => {
       expect(listing.iconUrl).toBe('https://afterbook.app/icon1.png');
       expect(listing.tags).toContain('tokenized-stocks');
       // As the server sends it: the registered bazaar extension adds the HTTP method from the request.
-      const declared = Object.values(listing.extensions)[0];
+      const declared = (listing.extensions as Record<string, unknown>).bazaar as never;
       const ext = bazaarResourceServerExtension.enrichDeclaration!(declared, { method: 'GET', adapter: { getMethod: () => 'GET', getPath: () => `/api/v1/x402/${route}` } });
       const result = validateDiscoveryExtension(ext as Parameters<typeof validateDiscoveryExtension>[0]);
       expect(result.valid, JSON.stringify(result)).toBe(true);
