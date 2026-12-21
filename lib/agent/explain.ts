@@ -85,13 +85,17 @@ export function marketNow(state: string): string {
   if (state === 'open') return 'The US market is open for regular trading.';
   if (state === 'pre-market') return 'The US market is not open yet: it is pre-market. The gaps can change at the open.';
   if (state === 'after-hours') return 'Regular US trading has ended for the day: it is after-hours, not open. The gaps can change at the next open.';
-  return 'The US market is closed. The gaps are measured against the last price from before it shut and can change at the next open.';
+  return 'The US market is closed. The gaps are measured against the last regular close and can change at the next open.';
 }
 
-/** A reply that states the market is open while it isn't. "When the market is open again" and the like are fine. */
+const CLAIMS_OPEN = /\bmarkets?(?:\s(?:is|are|remains?|stays?)(?:\s(?:now|currently|still|already))?|[’']s\s(?:now|currently|still|already))\sopen\b/gi;
+const CONDITION = /\b(?:when|whenever|once|until|after|before|if|unless|whether|time)\b/i;
+/** A reply that states the market is open while it isn't. A condition earlier in the same clause makes it fine ("when the
+ *  US market is open again"), and so does the possessive ("at the market's open"). "While" doesn't: it states a fact. */
 export function saysOpenWrongly(text: string, state: string): boolean {
   if (state === 'open') return false;
-  return /(?<!\b(?:when|whenever|once|until|after|if|before|while)\s(?:the\s)?(?:US\s|U\.S\.\s)?(?:stock\s|cash\s)?)\b(?:the\s)?(?:US\s|U\.S\.\s)?(?:stock\s|cash\s)?\bmarket(?:\sis|’s|'s)\s(?:now\s|currently\s|still\s)?open\b/i.test(text);
+  const t = text.replace(/U\.S\./g, 'US');
+  return [...t.matchAll(CLAIMS_OPEN)].some((m) => !CONDITION.test(t.slice(0, m.index).split(/[.,;:!?()]/).at(-1)!));
 }
 const refusedOpen = (): Explained => {
   console.error('[agent] explanation not used: it says the market is open');

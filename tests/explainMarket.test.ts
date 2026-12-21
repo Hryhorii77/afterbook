@@ -18,6 +18,8 @@ describe('the facts', () => {
   it('say the state in words: only the regular session is open', () => {
     expect(marketNow('open')).toMatch(/is open for regular trading/);
     for (const s of ['pre-market', 'after-hours', 'closed-overnight', 'closed-weekend', 'closed-holiday']) expect(marketNow(s), s).toMatch(/not open|closed/);
+    // Closed: the page's gap is against the regular close (todayReference), never the after-hours price.
+    expect(marketNow('closed-overnight')).toMatch(/last regular close/);
     const plan = { legs: [], plannedUsd: 0, session: { state: 'after-hours', label: 'After-hours' } } as unknown as Plan;
     expect(planFacts(plan, {} as PlanInput).marketNow).toMatch(/after-hours, not open/);
   });
@@ -34,11 +36,11 @@ describe('the facts', () => {
 
 describe('saysOpenWrongly', () => {
   it('catches the claim outside regular hours only', () => {
-    for (const t of ['The US market is open, so these gaps are live.', 'The market is currently open.', 'Since the US stock market’s open, gaps are live.']) {
+    for (const t of ['The US market is open, so these gaps are live.', 'The market is currently open.', 'While the US market is open, gaps are live.', 'US markets are open.', 'The market remains open.', 'The U.S. market’s still open.', 'If you buy now, the market is open.']) {
       expect(saysOpenWrongly(t, 'after-hours'), t).toBe(true);
       expect(saysOpenWrongly(t, 'open'), t).toBe(false);
     }
-    for (const t of ['The US market is not open yet.', 'Gaps can change when the US market is open again.', 'Wait until the market is open.', 'It is after-hours, so gaps can change at the next open.', 'The market is closed.'])
+    for (const t of ['The US market is not open yet.', 'Gaps can change when the US market is open again.', 'Wait until the market is open.', 'It is after-hours, so gaps can change at the next open.', 'The market is closed.', 'The gaps can change at the US market’s open.', "They can change by the market's open.", 'The next time the US market is open, gaps can change.', 'Gaps can change when the regular US market is open.', 'Check whether the U.S. market is open.', 'Prices move once US markets are open.'])
       expect(saysOpenWrongly(t, 'after-hours'), t).toBe(false);
   });
 });
