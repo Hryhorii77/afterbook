@@ -1,0 +1,69 @@
+// Off-hours gap alerts for agents (2026-12-22; lib/market/gapAlerts.ts): what passed a gap level while the US market was
+// shut, since the caller's last check. Read-only: the alerts come from one key the 5-minute cron writes. Nothing new is a
+// 422 with the whole answer, so it isn't charged (only a status under 400 settles, as with a basket that has no basket).
+import { NextRequest, NextResponse } from 'next/server';
+import { withX402 } from '@x402/next';
+import { getStock } from '@/lib/stocks/tokens';
+import { getSessionInfo } from '@/lib/market/marketClock';
+import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
+import { getGapAlerts } from '@/lib/market/gapAlertsStore';
+import { gapAlertsBehind, GAP_ALERTS_NOTE, parseGapAlerts, selectGapAlerts } from '@/lib/market/gapAlerts';
+import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
+import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
+import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
+import { withPrecheck } from '@/lib/server/x402Precheck';
+import { unknownParam } from '@/lib/server/x402Routes';
+import { limitRead } from '@/lib/server/readGuard';
+
+export const revalidate = 0;
+
+const NO_STORE = { 'Cache-Control': 'no-store' };
+
+async function handler(request: NextRequest) {
+  const limited = limitRead(request, 'agent-gap-alerts', 'lots');
+  if (limited) return limited;
+  const { searchParams } = new URL(request.url);
+  const bad = unknownParam('gap-alerts', searchParams);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+  const q = parseGapAlerts(searchParams, (s) => getStock(s)?.symbol ?? null);
+  if (typeof q === 'string') return NextResponse.json({ error: q }, { status: 400 });
+
+  const saved = await getGapAlerts();
+  // Never "nothing new" when the job hasn't run: that would read as a quiet night.
+  if (!saved || gapAlertsBehind(saved, Date.now())) {
+    return NextResponse.json({ error: 'gap alerts are not up to date; try again later', charged: false }, { status: 503, headers: NO_STORE });
+  }
+  const alerts = selectGapAlerts(saved, q, (s) => !!AUTO_PICK_HOLD[s]);
+  const session = getSessionInfo();
+  const base = {
+    session: { state: session.state, nextOpen: session.nextOpenIso },
+    minBp: q.minBp,
+    since: q.since,
+    // Every alert up to `at` is in this answer, so the next call starts there; never earlier than the caller's own time.
+    nextSince: Math.max(saved.at, q.since),
+    note: GAP_ALERTS_NOTE,
+  };
+  if (!alerts.length) return NextResponse.json({ ...base, alerts: [], stocks: {}, charged: false }, { status: 422, headers: NO_STORE });
+
+  const [rows, opens] = await Promise.all([liveRows(), getOpenGaps()]);
+  const stocks = Object.fromEntries(
+    [...new Set(alerts.map((a) => a.symbol))].map((symbol) => {
+      const r = rows?.find((x) => x.symbol === symbol);
+      const now = r?.basisBp == null ? null : { gapBp: Math.round(r.basisBp * 10) / 10, against: r.cashPriceType, stale: r.cashStale, thinPool: r.thinPool ?? null };
+      return [symbol, { now, past: opens?.stocks[symbol]?.summary ?? null }];
+    }),
+  );
+  return NextResponse.json({ ...base, alerts, stocks }, { headers: NO_STORE });
+}
+
+export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configured
+  ? withPrecheck('gap-alerts', withX402<unknown>(
+      handler,
+      x402Route('gap-alerts', {
+        ...bazaarListing('gap-alerts'),
+        accepts: { scheme: 'exact', price: X402_PRICE, network: X402_NETWORK, payTo: X402_PAYOUT_ADDRESS! },
+        description: 'Which tokenized stocks’ Base prices moved far from the real stock while the US market was shut, since your last check: each alert with its gap, time and pool depth, the gap now, and how the stock behaved at past opens. Not charged when nothing is new.',
+      }),
+      getX402Server(),
+    ))
+  : async () => NextResponse.json({ error: 'x402 tier not configured' }, { status: 503 });

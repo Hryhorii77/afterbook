@@ -26,7 +26,7 @@ X402_DISCOVERY.quote.output satisfies DeepPartial<LotEstimate & { symbol: string
 describe('x402 Bazaar listings', () => {
   const routes = Object.keys(X402_DISCOVERY) as X402Route[];
   it('covers all ten paid routes', () => {
-    expect(routes.sort()).toEqual(['basket', 'execute-link', 'history', 'liquidation-capacity', 'loan-health', 'lp-range', 'open-gaps', 'plan', 'quote', 'tape', 'trade']);
+    expect(routes.sort()).toEqual(['basket', 'execute-link', 'gap-alerts', 'history', 'liquidation-capacity', 'loan-health', 'lp-range', 'open-gaps', 'plan', 'quote', 'tape', 'trade']);
   });
   for (const route of routes) {
     it(`${route}: a valid discovery extension with Afterbook's service metadata`, () => {

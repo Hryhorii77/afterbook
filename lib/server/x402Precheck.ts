@@ -5,6 +5,7 @@
 // before, and the handler keeps its own checks. It decides nothing about payment: it can only refuse.
 import { NextResponse, type NextRequest } from 'next/server';
 import { getStock } from '../stocks/tokens';
+import { parseGapAlerts } from '../market/gapAlerts';
 import { planFromQuery, basketFromQuery } from '../agent/x402Input';
 import { X402_DISCOVERY, unknownParam, type ParamSchema, type X402Route } from './x402Routes';
 
@@ -40,6 +41,10 @@ export function precheck(route: X402Route, params: URLSearchParams): string | nu
   }
   const bad = unknownParam(route, params);
   if (bad) return bad;
+  if (route === 'gap-alerts') {
+    const q = parseGapAlerts(params, (s) => getStock(s)?.symbol ?? null);
+    return typeof q === 'string' ? q : null;
+  }
   const d = X402_DISCOVERY[route];
   const props = d.properties as Record<string, ParamSchema>;
   for (const r of d.required) if (params.get(r) == null) return `missing parameter: ${r}`;
