@@ -3,6 +3,7 @@ import { HTTPFacilitatorClient } from '@x402/core/server';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { createFacilitatorConfig } from '@coinbase/x402';
 import { bazaarResourceServerExtension } from '@x402/extensions/bazaar';
+import { builderCodeResourceServerExtension } from '@x402/extensions/builder-code';
 import { recordSettlement } from './x402Ledger';
 import { sharedSupported } from './x402Supported';
 
@@ -46,6 +47,8 @@ export function getX402Server(): x402ResourceServer {
     new x402ResourceServer(facilitatorClient)
       .register(BASE_MAINNET_CAIP2, new ExactEvmScheme())
       .registerExtension(bazaarResourceServerExtension)
+      // The builder-code extension each route declares (lib/server/x402Discovery.ts): Afterbook's code on settlements.
+      .registerExtension(builderCodeResourceServerExtension)
       // Every settled payment, once, for /traction's paid-call count (lib/server/x402Ledger.ts). Never throws:
       // an error here must not fail a call that was already paid.
       .onAfterSettle(recordSettlement)
