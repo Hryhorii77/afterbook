@@ -1,5 +1,5 @@
 // The agents' off-hours gap alerts (2026-12-22): the rules, the cron's one key, and the paid route.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const fx = vi.hoisted(() => ({ saved: null as unknown, fail: false, sets: 0, gets: 0, rows: null as unknown, opens: null as unknown }));
@@ -21,7 +21,8 @@ vi.mock('../lib/server/redis', () => ({
 }));
 vi.mock('../lib/market/openGapsStore', () => ({ getOpenGaps: async () => fx.opens, liveRows: async () => fx.rows }));
 
-import { gapAlertsBehind, nextGapAlerts, parseGapAlerts, selectGapAlerts, type SavedGapAlerts } from '../lib/market/gapAlerts';
+import { catchRefs, gapAlertsBehind, nextGapAlerts, notChecked, parseGapAlerts, selectGapAlerts, type SavedGapAlerts } from '../lib/market/gapAlerts';
+import { getNextOpen } from '../lib/market/marketClock';
 import { recordGapAlerts } from '../lib/market/gapAlertsStore';
 import { precheck } from '../lib/server/x402Precheck';
 import { GET } from '../app/api/v1/x402/gap-alerts/route';
@@ -29,52 +30,99 @@ import { GET } from '../app/api/v1/x402/gap-alerts/route';
 const MIN = 60_000;
 // Saturday 2026-12-19, noon in New York.
 const SAT = Date.parse('2026-12-19T17:00:00Z');
-const row = (basisBp: number | null, o: object = {}) => ({ symbol: 'NVDAc', basisBp, cashStale: false, depthUsd: 4_000_000, usdcDepthUsd: 2_000_000, stockDepthUsd: 2_000_000, ...o });
-/** Runs the job over a list of gaps, 5 minutes apart. */
-const walk = (gaps: (number | null | object)[], start = SAT, prev: SavedGapAlerts | null = null) =>
-  gaps.reduce<SavedGapAlerts | null>((s, g, i) => nextGapAlerts(s, [(typeof g === 'object' && g ? g : row(g as number)) as never], start + i * 5 * MIN), prev)!;
+const REF = 100;
+/** A row whose token trades `bp` from the caught price; the tape's own basisBp is against another price on purpose. */
+const row = (bp: number | null, o: object = {}) => ({ symbol: 'NVDAc', onchainMidUsd: bp == null ? null : REF * (1 + bp / 10_000), basisBp: 9999, cashLastUsd: 50, cashPriceType: 'regular', cashStale: false, multiplierRead: true, depthUsd: 4_000_000, usdcDepthUsd: 2_000_000, stockDepthUsd: 2_000_000, ...o });
+const refsAt = (now: number) => ({ open: getNextOpen(new Date(now)).toISOString(), prices: { NVDAc: { usd: REF, kind: 'after-hours' as const } } });
+const start0 = (now: number, o: object = {}): SavedGapAlerts => ({ at: 0, open: '', state: {}, seen: {}, events: [], refs: refsAt(now), ...o });
+/** Runs the job over a list of gaps, 5 minutes apart; a run that saves nothing keeps the value before it. */
+const walk = (gaps: (number | null | object)[], start = SAT, prev: SavedGapAlerts = start0(start)) =>
+  gaps.reduce<SavedGapAlerts>((s, g, i) => nextGapAlerts(s, [(typeof g === 'object' && g ? g : row(g as number)) as never], start + i * 5 * MIN) ?? s, prev);
 const at = (s: SavedGapAlerts, level: number) => s.events.filter((e) => e.levelBp === level);
 
 describe('nextGapAlerts', () => {
-  it('alerts once per level passed, with what the market is shut for', () => {
+  it('alerts once per level passed, against the price caught before the break, never the tape’s own gap', () => {
     const s = walk([50, 162.44, 170, 320]);
     expect(at(s, 100)).toHaveLength(1);
-    expect(at(s, 150)).toEqual([{ ts: SAT + 5 * MIN, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, depthUsd: 4_000_000, after: 'weekend' }]);
+    expect(at(s, 150)).toEqual([{ ts: SAT + 5 * MIN, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, refUsd: REF, against: 'after-hours', depthUsd: 4_000_000, after: 'weekend' }]);
     expect(at(s, 300)[0].ts).toBe(SAT + 15 * MIN);
     expect(at(s, 500)).toHaveLength(0);
   });
   it('alerts again only after falling to 80% of the level, or on the other side', () => {
     expect(at(walk([160, 125, 160]), 150)).toHaveLength(1);
-    expect(at(walk([160, 120, 160]), 150)).toHaveLength(2);
+    expect(at(walk([160, 119, 160]), 150)).toHaveLength(2);
     expect(at(walk([160, -160]), 150).map((e) => e.gapBp)).toEqual([160, -160]);
   });
   it('a reading that can’t be trusted neither alerts nor re-arms', () => {
-    for (const bad of [row(null), row(5, { cashStale: true }), row(5, { depthUsd: null }), row(5, { depthUsd: 200_000 }), row(5, { usdcDepthUsd: 10 })]) {
+    for (const bad of [row(null), row(5, { depthUsd: null }), row(5, { depthUsd: 200_000 }), row(5, { usdcDepthUsd: 10 }), row(5, { multiplierRead: false })]) {
       expect(at(walk([160, bad, 160]), 150)).toHaveLength(1);
     }
-    expect(at(walk([row(900, { depthUsd: 200_000 })]), 150)).toHaveLength(0);
-    expect(at(walk([row(900, { usdcDepthUsd: 10 })]), 150)).toHaveLength(0);
+    for (const bad of [row(900, { depthUsd: 200_000 }), row(900, { usdcDepthUsd: 10 }), row(900, { multiplierRead: false }), row(70_000)]) expect(walk([bad]).events).toHaveLength(0);
   });
-  it('a new break starts afresh, and alerts are dropped after 7 days', () => {
+  it('a new break starts afresh with its own prices, and alerts are dropped after 7 days', () => {
     const s = walk([160]);
     const monday = Date.parse('2026-12-22T02:00:00Z');
-    const next = walk([160], monday, s);
+    expect(nextGapAlerts(s, [row(160)] as never, monday)).toBeNull(); // the weekend's price is not this night's
+    const next = walk([160], monday, { ...s, refs: refsAt(monday) });
     expect(at(next, 150).map((e) => e.after)).toEqual(['weekend', 'overnight']);
-    expect(at(walk([50], SAT + 7 * 86_400_000 + MIN, s), 150)).toHaveLength(0);
+    const later = SAT + 7 * 86_400_000 + MIN;
+    expect(at(walk([50], later, { ...s, refs: refsAt(later) }), 150)).toHaveLength(0);
+  });
+  it('saves nothing when under half the stocks could be read, so the job reads as behind', () => {
+    const rows = (n: number) => [row(160), ...Array.from({ length: n }, (_, i) => row(null, { symbol: `X${i}` }))] as never;
+    expect(nextGapAlerts(start0(SAT), rows(2), SAT)).toBeNull();
+    expect(nextGapAlerts(start0(SAT), rows(1), SAT)?.at).toBe(SAT);
+  });
+  it('lists the stocks it could not check', () => {
+    const s = walk([160, 160]);
+    expect(notChecked(s, ['NVDAc', 'NIOc'])).toEqual(['NIOc']);
+    expect(notChecked({ ...s, at: s.at + 30 * MIN }, ['NVDAc'])).toEqual(['NVDAc']);
+  });
+});
+
+describe('catchRefs (after-hours)', () => {
+  const T = Date.parse('2026-12-22T00:00:00Z'); // Monday 7 pm in New York
+  const caught = (prev: SavedGapAlerts | null, o: object) => catchRefs(prev, [row(0, o)] as never, T).refs.prices.NVDAc;
+  it('takes the after-hours price, else the close; a failed read never replaces it', () => {
+    expect(caught(null, { cashLastUsd: 288, cashPriceType: 'after-hours' })).toEqual({ usd: 288, kind: 'after-hours' });
+    expect(caught(null, { cashLastUsd: 325 })).toEqual({ usd: 325, kind: 'close' });
+    const s = catchRefs(null, [row(0, { cashLastUsd: 288, cashPriceType: 'after-hours' })] as never, T);
+    expect(caught(s, { cashLastUsd: 325 })).toEqual({ usd: 288, kind: 'after-hours' });
+    expect(caught(s, { cashLastUsd: null })).toEqual({ usd: 288, kind: 'after-hours' });
+    expect(caught(s, { cashLastUsd: 300, cashStale: true })).toEqual({ usd: 288, kind: 'after-hours' });
+    expect(caught(s, { cashLastUsd: 290, cashPriceType: 'after-hours' })).toEqual({ usd: 290, kind: 'after-hours' });
+  });
+  it('the review’s case: a stock that fell after hours, with its token beside it, is no alert', () => {
+    const s = catchRefs(null, [row(0, { cashLastUsd: 288, cashPriceType: 'after-hours' })] as never, T);
+    const night = nextGapAlerts(s, [row(0, { onchainMidUsd: 288.2, cashLastUsd: 325, basisBp: -1132 })] as never, Date.parse('2026-12-22T01:05:00Z'))!;
+    expect(night.at).toBeGreaterThan(0);
+    expect(night.events).toEqual([]);
   });
 });
 
 describe('recordGapAlerts (the cron)', () => {
-  beforeEach(() => Object.assign(fx, { saved: null, fail: false, sets: 0, gets: 0 }));
+  beforeEach(() => Object.assign(fx, { saved: start0(SAT), fail: false, sets: 0, gets: 0 }));
   const tape = { rows: [row(160)] } as never;
-  it('writes only while the market is fully shut, and not from a carried-over tape', async () => {
+  it('works only while the market is fully shut or in the 2 hours before, and not from a carried-over tape', async () => {
     expect(await recordGapAlerts(tape, Date.parse('2026-12-21T16:00:00Z'))).toBeNull(); // open
-    expect(await recordGapAlerts(tape, Date.parse('2026-12-21T22:00:00Z'))).toBeNull(); // after-hours
+    expect(await recordGapAlerts(tape, Date.parse('2026-12-21T22:00:00Z'))).toBeNull(); // 5 pm, after-hours
     expect(await recordGapAlerts({ rows: [row(160)], error: 'old' } as never, SAT)).toBeNull();
     expect(fx.gets + fx.sets).toBe(0);
     expect(await recordGapAlerts(tape, SAT)).toBe(2);
     expect(await recordGapAlerts(tape, SAT + 5 * MIN)).toBe(0);
     expect([fx.gets, fx.sets]).toEqual([2, 2]);
+  });
+  it('catches the prices from 6 pm, then checks the night against them; without them nothing is saved', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fx.saved = null;
+    const night = Date.parse('2026-12-22T01:05:00Z');
+    expect(await recordGapAlerts(tape, night)).toBeNull();
+    expect(fx.sets).toBe(0);
+    const evening = { rows: [row(0, { cashLastUsd: REF, cashPriceType: 'after-hours' })] } as never;
+    expect(await recordGapAlerts(evening, Date.parse('2026-12-21T23:30:00Z'))).toBe('prices');
+    expect((fx.saved as SavedGapAlerts).at).toBe(0);
+    expect(await recordGapAlerts(tape, night)).toBe(2);
+    err.mockRestore();
   });
   it('a failed read never overwrites the saved alerts', async () => {
     fx.fail = true;
@@ -103,25 +151,38 @@ describe('parseGapAlerts', () => {
 });
 
 describe('gapAlertsBehind', () => {
-  it('only once the market has been shut for 20 minutes with no run', () => {
+  const utc = (t: string) => Date.parse(t);
+  it('while shut: no good run in the last 20 minutes', () => {
     expect(gapAlertsBehind({ at: SAT - 5 * MIN }, SAT)).toBe(false);
     expect(gapAlertsBehind({ at: SAT - 30 * MIN }, SAT)).toBe(true);
-    const mon8pm = Date.parse('2026-12-22T01:00:00Z');
-    expect(gapAlertsBehind({ at: SAT }, mon8pm + 10 * MIN)).toBe(false);
-    expect(gapAlertsBehind({ at: SAT }, mon8pm - 60 * MIN)).toBe(false); // after-hours: no runs expected
+    expect(gapAlertsBehind({ at: 0 }, SAT)).toBe(true);
+  });
+  it('by day: the end of last night must have been checked', () => {
+    // Monday 4 am in New York is 09:00 UTC.
+    for (const now of ['2026-12-21T09:05:00Z', '2026-12-21T15:00:00Z', '2026-12-22T00:55:00Z']) {
+      expect(gapAlertsBehind({ at: utc('2026-12-21T08:55:00Z') }, utc(now)), now).toBe(false);
+      expect(gapAlertsBehind({ at: utc('2026-12-21T02:00:00Z') }, utc(now)), now).toBe(true);
+    }
+  });
+  it('the first 20 minutes of a new break wait for its first run', () => {
+    const lastNight = { at: utc('2026-12-21T08:55:00Z') };
+    expect(gapAlertsBehind(lastNight, utc('2026-12-22T01:10:00Z'))).toBe(false);
+    expect(gapAlertsBehind(lastNight, utc('2026-12-22T01:45:00Z'))).toBe(true);
   });
 });
 
 describe('/api/v1/x402/gap-alerts', () => {
   let ip = 0;
   const call = (q = '') => GET(new NextRequest(`https://afterbook.app/api/v1/x402/gap-alerts${q}`, { headers: { 'x-forwarded-for': `198.18.2.${++ip}` } }));
-  const event = (o: object = {}) => ({ ts: Date.now() - 60 * MIN, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, depthUsd: 4_000_000, after: 'weekend', ...o });
+  const event = (o: object = {}) => ({ ts: Date.now() - 60 * MIN, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, refUsd: REF, against: 'after-hours', depthUsd: 4_000_000, after: 'weekend', ...o });
   beforeEach(() => {
     fx.fail = false;
-    fx.rows = [{ symbol: 'NVDAc', basisBp: 90.04, cashPriceType: 'regular', cashStale: false, thinPool: false }];
+    vi.useFakeTimers({ now: SAT, toFake: ['Date'] });
+    fx.rows = [{ symbol: 'NVDAc', basisBp: 90.04, onchainMidUsd: 101, cashPriceType: 'regular', cashStale: false, thinPool: false }];
     fx.opens = { stocks: { NVDAc: { summary: { all: { opens: 21 } } } } };
-    fx.saved = { at: Date.now(), open: 'x', state: {}, events: [event({ levelBp: 100 }), event(), event({ symbol: 'ANTc' }), event({ ts: Date.now() - 48 * 60 * MIN })] };
+    fx.saved = { at: Date.now(), open: 'x', state: {}, seen: { NVDAc: Date.now() }, refs: refsAt(Date.now()), events: [event({ levelBp: 100 }), event(), event({ symbol: 'ANTc' }), event({ ts: Date.now() - 48 * 60 * MIN })] };
   });
+  afterAll(() => vi.useRealTimers());
   it('gives the new alerts at this level, the gap now, the past opens, and where to start next time', async () => {
     const res = await call();
     expect(res.status).toBe(200);
@@ -129,13 +190,20 @@ describe('/api/v1/x402/gap-alerts', () => {
     const b = await res.json();
     expect(b.alerts).toHaveLength(1);
     expect(b.alerts[0]).toMatchObject({ symbol: 'NVDAc', levelBp: 150 });
-    expect(b.stocks).toEqual({ NVDAc: { now: { gapBp: 90, against: 'regular', stale: false, thinPool: false }, past: { all: { opens: 21 } } } });
+    expect(b.stocks).toEqual({ NVDAc: { now: { gapBp: 100, against: 'after-hours', stale: false, thinPool: false }, past: { all: { opens: 21 } } } });
     expect(b.nextSince).toBe((fx.saved as { at: number }).at);
     expect(b.note).toMatch(/not a forecast/);
+    expect(b.notChecked).toContain('NIOc');
+    expect(b.notChecked).not.toContain('NVDAc');
     // Passing nextSince back: nothing new, not charged.
     const again = await call(`?since=${b.nextSince}`);
     expect(again.status).toBe(422);
     expect(await again.json()).toMatchObject({ alerts: [], charged: false, nextSince: b.nextSince });
+  });
+  it('while the market is open, now is the live gap', async () => {
+    vi.setSystemTime(Date.parse('2026-12-21T16:00:00Z'));
+    fx.saved = { ...(fx.saved as object), at: Date.parse('2026-12-21T08:55:00Z') };
+    expect((await (await call(`?since=${SAT - 2 * 3_600_000}`)).json()).stocks.NVDAc.now).toEqual({ gapBp: 90, against: 'regular', stale: false, thinPool: false });
   });
   it('a held new listing only when named', async () => {
     expect((await (await call('?symbols=ANTc')).json()).alerts.map((a: { symbol: string }) => a.symbol)).toEqual(['ANTc']);

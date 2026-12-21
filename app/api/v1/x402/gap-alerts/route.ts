@@ -3,11 +3,11 @@
 // 422 with the whole answer, so it isn't charged (only a status under 400 settles, as with a basket that has no basket).
 import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
-import { getStock } from '@/lib/stocks/tokens';
+import { getStock, STOCKS } from '@/lib/stocks/tokens';
 import { getSessionInfo } from '@/lib/market/marketClock';
 import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
 import { getGapAlerts } from '@/lib/market/gapAlertsStore';
-import { gapAlertsBehind, GAP_ALERTS_NOTE, parseGapAlerts, selectGapAlerts } from '@/lib/market/gapAlerts';
+import { gapAlertsBehind, gapFromRef, GAP_ALERTS_NOTE, notChecked, parseGapAlerts, selectGapAlerts } from '@/lib/market/gapAlerts';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
@@ -35,12 +35,14 @@ async function handler(request: NextRequest) {
   }
   const alerts = selectGapAlerts(saved, q, (s) => !!AUTO_PICK_HOLD[s]);
   const session = getSessionInfo();
+  const shut = session.state.startsWith('closed');
   const base = {
     session: { state: session.state, nextOpen: session.nextOpenIso },
     minBp: q.minBp,
     since: q.since,
     // Every alert up to `at` is in this answer, so the next call starts there; never earlier than the caller's own time.
     nextSince: Math.max(saved.at, q.since),
+    notChecked: notChecked(saved, q.symbols.length ? q.symbols : STOCKS.map((s) => s.symbol)),
     note: GAP_ALERTS_NOTE,
   };
   if (!alerts.length) return NextResponse.json({ ...base, alerts: [], stocks: {}, charged: false }, { status: 422, headers: NO_STORE });
@@ -49,7 +51,10 @@ async function handler(request: NextRequest) {
   const stocks = Object.fromEntries(
     [...new Set(alerts.map((a) => a.symbol))].map((symbol) => {
       const r = rows?.find((x) => x.symbol === symbol);
-      const now = r?.basisBp == null ? null : { gapBp: Math.round(r.basisBp * 10) / 10, against: r.cashPriceType, stale: r.cashStale, thinPool: r.thinPool ?? null };
+      // Shut: against the same price as the alerts (the tape's own gap is against the 4 pm close then).
+      const gap = !r ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : r.basisBp;
+      const against = shut ? saved.refs.prices[symbol]?.kind : r?.cashPriceType;
+      const now = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut ? false : r.cashStale, thinPool: r.thinPool ?? null };
       return [symbol, { now, past: opens?.stocks[symbol]?.summary ?? null }];
     }),
   );

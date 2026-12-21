@@ -108,6 +108,9 @@ export interface PoolState {
   /** B20 multiplier, fixed-point 1e18 = 1.0x. Falls back to 1e18 (no-op) if
    *  the token doesn't implement multiplier() at all. */
   multiplier: bigint;
+  /** False when the multiplier call failed and `multiplier` is the 1.0x fallback, so a split stock's price would be off by
+   *  the split. */
+  multiplierRead?: boolean;
   /** Real reserves — token.balanceOf(pool), raw units. These are the actual
    *  deployed tokens, distinct from (and much smaller than) the virtual
    *  reserves used for impact math above, which describe in-range liquidity
@@ -161,6 +164,7 @@ export async function readPoolState(stock: CbStock, publicClient: PublicClient =
     tick,
     liquidity: liquidity.result as bigint,
     multiplier,
+    multiplierRead: multiplierResult.status === 'success',
     usdcReserveRaw: usdcReserve.status === 'success' ? (usdcReserve.result as bigint) : 0n,
     stockReserveRaw: stockReserve.status === 'success' ? (stockReserve.result as bigint) : 0n,
     reservesRead: { usdc: usdcReserve.status === 'success', stock: stockReserve.status === 'success' },
