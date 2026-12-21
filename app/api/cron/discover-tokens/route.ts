@@ -216,7 +216,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: true, dry: true, digest, snippetFor: snippets.map((c) => c.t.symbol), skipped: newSkipped });
   }
 
-  await sendTelegramMessage(adminChatId!, digest);
+  // Send first, then mark the tokens reported only if Telegram accepted the digest, as the guard alerts above do:
+  // a failed send leaves them unmarked, so the next run reports them again rather than never.
+  const delivered = await sendTelegramMessageOk(adminChatId!, digest);
+  if (!delivered) {
+    console.error('[discover-tokens] digest not delivered; its tokens stay unreported for the next run');
+    return NextResponse.json({ ok: false, reason: 'digest not delivered', untracked: untracked.length, withPool: withPool.length, noPool, reported: 0 });
+  }
   for (const c of snippets) {
     await sendTelegramMessage(adminChatId!, `Ready-to-paste STOCKS entry for ${c.t.symbol} (${usdCompact(c.r!.depthUsd)} depth, the lowest over ${steadyWindow}, at the ${hhmm(steadyEnd)} price):\n\n${c.r!.snippet}`);
   }
