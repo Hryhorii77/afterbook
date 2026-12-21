@@ -65,7 +65,7 @@ const SPLIT_RATIO = 1.4;
 /** A trade older than this isn't the stock's price now. */
 const REF_MAX_AGE_MS = 10 * 60_000;
 
-/** In the last 20 minutes of after-hours (gapAlertsStore.ts): the real stocks' latest trades, the prices the coming break is
+/** Run in the last 20 minutes of after-hours, and again just after (gapAlertsStore.ts): the real stocks' latest trades, the prices the coming break is
  *  measured against. The tape's own gap while the market is shut is against the 4 pm close, so a stock that moved after
  *  hours would read as a gap all night. Only an after-hours trade at most 10 minutes old counts, never the close or an
  *  older price: the stock may have moved since (code reviews of #315). Every stock with a pool of $250k or more traded to
@@ -79,7 +79,11 @@ export function catchRefs(prev: SavedGapAlerts | null, rows: Row[], now: number)
     if (r.cashPriceType !== 'after-hours' || r.cashStale || !(r.cashLastUsd != null && r.cashLastUsd > 0)) continue;
     if (r.cashAsOfMs == null || now - r.cashAsOfMs > REF_MAX_AGE_MS || r.multiplier == null || r.multiplierRead === false) continue;
     const ratio = (r.onchainMidUsd ?? 0) / r.cashLastUsd;
-    if (ratio >= SPLIT_RATIO || ratio <= 1 / SPLIT_RATIO) continue;
+    // The price before it goes too: the stock has traded since, so measuring the night against that one would be wrong.
+    if (ratio >= SPLIT_RATIO || ratio <= 1 / SPLIT_RATIO) {
+      delete prices[r.symbol];
+      continue;
+    }
     prices[r.symbol] = { usd: r.cashLastUsd, at: r.cashAsOfMs, multiplier: r.multiplier };
   }
   return { ...base, refs: { open, prices } };
@@ -166,6 +170,14 @@ function unread(last: number, to: number, shut: Stretch[]): Stretch[] {
   return shut.map((s) => ({ from: Math.max(s.from, last), to: Math.min(s.to, to) })).filter((s) => s.to - s.from > LATE_MS);
 }
 
+/** When the market shut for the night now under way, or null if that is over 4 hours ago (or it isn't shut). */
+export function shutSince(now: number): number | null {
+  let t = Math.floor(now / STEP_MS) * STEP_MS;
+  if (!isShut(t)) return null;
+  for (let i = 0; i < 48; i++, t -= STEP_MS) if (!isShut(t - STEP_MS)) return t;
+  return null;
+}
+
 /** The job is behind: no good run in the last 20 minutes of the time the market was last fully shut, up to now. During
  *  the day that is the end of last night, so a night the job missed is never "nothing new" in the morning either. In
  *  the first 20 minutes of a new break, the break before it still decides. */
@@ -177,12 +189,12 @@ export function gapAlertsBehind(saved: Pick<SavedGapAlerts, 'at'>, now: number):
 }
 
 /** Per stock, the stretches after `since` when it couldn't be checked (a pool under $250k, a price that couldn't be read, a
- *  split, or the whole job missing), the one still going on at the last run included: no alert then means nothing. */
-export function notChecked(saved: SavedGapAlerts, symbols: string[], since: number): Record<string, Stretch[]> {
-  const shut = shutTimes(saved.at);
+ *  split, or the whole job missing), the one still going on now included: no alert then means nothing. */
+export function notChecked(saved: SavedGapAlerts, symbols: string[], since: number, now: number): Record<string, Stretch[]> {
+  const shut = shutTimes(now);
   const out: Record<string, Stretch[]> = {};
   for (const s of symbols) {
-    const list = [...(saved.missed[s] ?? []), ...unread(saved.seen[s] ?? 0, saved.at, shut)].filter((m) => m.to > since);
+    const list = [...(saved.missed[s] ?? []), ...unread(saved.seen[s] ?? 0, now, shut)].filter((m) => m.to > since);
     if (list.length) out[s] = list;
   }
   return out;

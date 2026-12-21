@@ -29,21 +29,24 @@ async function handler(request: NextRequest) {
   if (typeof q === 'string') return NextResponse.json({ error: q }, { status: 400 });
 
   const saved = await getGapAlerts();
-  // Never "nothing new" when the job hasn't run: that would read as a quiet night.
-  if (!saved || gapAlertsBehind(saved, Date.now())) {
+  const now = Date.now();
+  const alerts = saved ? selectGapAlerts(saved, q, (s) => !!AUTO_PICK_HOLD[s]) : [];
+  // Never "nothing new" when the job hasn't run: that would read as a quiet night. Alerts it did save before it stopped
+  // are still given, with the time since in notChecked.
+  if (!saved || (!alerts.length && gapAlertsBehind(saved, now))) {
     return NextResponse.json({ error: 'gap alerts are not up to date; try again later', charged: false }, { status: 503, headers: NO_STORE });
   }
-  const alerts = selectGapAlerts(saved, q, (s) => !!AUTO_PICK_HOLD[s]);
   const session = getSessionInfo();
   const shut = session.state.startsWith('closed');
   const base = {
     session: { state: session.state, nextOpen: session.nextOpenIso },
     minBp: q.minBp,
     since: q.since,
-    // Every alert up to `at` is in this answer, so the next call starts there; never earlier than the caller's own time.
-    nextSince: Math.max(saved.at, q.since),
+    // Every alert up to `at` is in this answer and none is later, so the next call starts there. Never the caller's own
+    // time: with a fast clock it is past `at`, and an alert saved in between would never be given.
+    nextSince: saved.at,
     // The stocks this answer is about: a held one only when named, as with the alerts.
-    notChecked: notChecked(saved, q.symbols.length ? q.symbols : STOCKS.map((s) => s.symbol).filter((s) => !AUTO_PICK_HOLD[s]), q.since),
+    notChecked: notChecked(saved, q.symbols.length ? q.symbols : STOCKS.map((s) => s.symbol).filter((s) => !AUTO_PICK_HOLD[s]), q.since, now),
     note: GAP_ALERTS_NOTE,
   };
   if (!alerts.length) return NextResponse.json({ ...base, alerts: [], stocks: {}, charged: false }, { status: 422, headers: NO_STORE });
@@ -55,8 +58,8 @@ async function handler(request: NextRequest) {
       // Shut: against the same price as the alerts (the tape's own gap is against the 4 pm close then).
       const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : r.basisBp;
       const against = shut ? 'after-hours' : r?.cashPriceType;
-      const now = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut ? false : r.cashStale, thinPool: r.thinPool ?? null };
-      return [symbol, { now, past: opens?.stocks[symbol]?.summary ?? null }];
+      const gapNow = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut ? false : r.cashStale, thinPool: r.thinPool ?? null };
+      return [symbol, { now: gapNow, past: opens?.stocks[symbol]?.summary ?? null }];
     }),
   );
   return NextResponse.json({ ...base, alerts, stocks }, { headers: NO_STORE });
