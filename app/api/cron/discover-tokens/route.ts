@@ -169,10 +169,11 @@ export async function GET(request: NextRequest) {
   //   the liquid set, so a real deep pool later is reported again.
   // - Priced more than twice off with a real USDC side: the pool may be fine and Yahoo's ticker another security, so
   //   its depth stays, but it gets no snippet until someone checks, and the line says to check both.
-  // - The stock's price unreadable: no snippet.
+  // - The stock's price or the pool's balances unreadable: no snippet. A failed balance read is not an empty pool,
+  //   so it never counts as thin and never takes a pool off the liquid set.
   const mispriced = new Map<string, string>();
   const priceOff = new Map<string, string>();
-  const unpriced = new Set<string>();
+  const unpriced = new Map<string, string>();
   await inChunks(toCheck, CONCURRENCY, async (c) => {
     const p = await checkPoolPrice(c.r!.stock!).catch(() => null);
     if (p?.kind === 'thinUsdc') {
@@ -183,7 +184,7 @@ export async function GET(request: NextRequest) {
     } else if (p?.kind === 'mismatch') {
       priceOff.set(c.t.symbol, `pool prices it at ${sharePrice(p.poolUsd)} a share against ${sharePrice(p.stockUsd)} for ${c.r!.stock!.cashTicker} on Yahoo: check the pool's price and that the ticker is this company; no snippet`);
     } else if (p == null || p.kind === 'unknown') {
-      unpriced.add(c.t.symbol);
+      unpriced.set(c.t.symbol, p?.kind === 'unknown' && p.reason === 'price' ? "the stock's own price couldn't be read, so no snippet" : "the pool couldn't be read, so no snippet");
     }
   });
   await inChunks(toCheck.filter((c) => !mispriced.has(c.t.symbol)), STEADY_CONCURRENCY, async (c) => {
@@ -213,7 +214,8 @@ export async function GET(request: NextRequest) {
   }
 
   const withPool = checked.filter((c) => c.r?.snippet);
-  const noPool = checked.length - withPool.length;
+  const stockFirst = checked.filter((c) => c.r?.stockFirstOnly).length;
+  const noPool = checked.length - withPool.length - stockFirst;
   const liquid = (c: (typeof checked)[number]) =>
     (c.r?.depthUsd ?? 0) >= SNIPPET_MIN_DEPTH_USD && !unsteady.has(c.t.symbol) && !unpriced.has(c.t.symbol) && !mispriced.has(c.t.symbol) && !priceOff.has(c.t.symbol);
 
@@ -238,12 +240,12 @@ export async function GET(request: NextRequest) {
     });
     for (const c of [...reportable].sort((a, b) => (b.r?.depthUsd ?? -1) - (a.r?.depthUsd ?? -1))) {
       pieces.push({
-        text: `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}${mispriced.has(c.t.symbol) ? ` (${mispriced.get(c.t.symbol)})` : ''}${priceOff.has(c.t.symbol) ? ` (${priceOff.get(c.t.symbol)})` : ''}${unpriced.has(c.t.symbol) ? " (the stock's own price couldn't be read, so no snippet)" : ''}`,
+        text: `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}${mispriced.has(c.t.symbol) ? ` (${mispriced.get(c.t.symbol)})` : ''}${priceOff.has(c.t.symbol) ? ` (${priceOff.get(c.t.symbol)})` : ''}${unpriced.has(c.t.symbol) ? ` (${unpriced.get(c.t.symbol)})` : ''}`,
         keys: [`pool:${c.t.symbol}`],
       });
     }
     pieces.push({
-      text: `\n${noPool} others have no pool yet (checked again daily). Depth over ${usdCompact(STEADY_CHECK_FROM_USD)} is the lowest it has been over ${steadyWindow}, valued at the ${hhmm(steadyEnd)} price; a later check covers a later window. Liquid ones get a snippet below; follow the add-tokenized-stock steps before adding.`,
+      text: `\n${noPool} others have no pool yet (checked again daily)${stockFirst > 0 ? `; ${stockFirst} ${stockFirst === 1 ? 'has a pool' : 'have pools'} listing the stock before USDC, which this check can't read yet` : ''}. Depth over ${usdCompact(STEADY_CHECK_FROM_USD)} is the lowest it has been over ${steadyWindow}, valued at the ${hhmm(steadyEnd)} price; a later check covers a later window. Liquid ones get a snippet below; follow the add-tokenized-stock steps before adding.`,
     });
   }
   if (newSkipped.length > 0) {
