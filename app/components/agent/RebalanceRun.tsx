@@ -5,6 +5,7 @@
 // (toward each stock's target share of the basket after this run, in proportion to how far below it is), and the normal basket buy to review and sign it,
 // behind the same region and eligibility checks. Buy-only: nothing is sold. The drift view also links to
 // /build for anyone who wants to rebalance by hand.
+import { caveatIn } from '@/lib/agent/earningsCaveat';
 import Link from 'next/link';
 import type { Hex } from 'viem';
 import type { GeoInfo } from '@/lib/server/geo';
@@ -112,6 +113,7 @@ export function RebalanceRun({
               <li key={p.symbol}>
                 {ticker(p.symbol)} {usd(p.usd, 2)} ({p.weightPct}% of this run), cost to trade about {costFigure(p.costBp)}
                 {p.sizedDownBy ? `, cut by ${p.sizedDownBy === 'cost limit' ? 'your cost limit' : 'the swap caps'}` : ''}
+                {caveatIn(plan.legs.find((l) => l.symbol === p.symbol)) && <span className="plan-hint"> {caveatIn(plan.legs.find((l) => l.symbol === p.symbol))}</span>}
               </li>
             ))}
           </ul>

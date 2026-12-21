@@ -33,6 +33,14 @@ describe('nextEarnings', () => {
     expect(nextEarnings('X', Date.parse('2027-01-22T03:00:00Z'), d).date).toBe('2027-01-21');
     expect(nextEarnings('X', at('2027-01-22'), d)).toEqual({ date: null, checkedOn: null });
   });
+  it('stops vouching for a known date two days after its re-check is due, but still gives it', () => {
+    const d = entry({ next: '2027-02-18' });
+    expect(nextEarnings('X', at('2027-02-03'), d)).toEqual({ date: '2027-02-18', checkedOn: '2027-01-01' });
+    expect(nextEarnings('X', at('2027-02-04'), d)).toEqual({ date: '2027-02-18', checkedOn: null });
+    const near = entry({ next: '2027-01-20' });
+    expect(nextEarnings('X', at('2027-01-18'), near).checkedOn).toBe('2027-01-01');
+    expect(nextEarnings('X', at('2027-01-19'), near).checkedOn).toBeNull();
+  });
   it('trusts "none found" for 14 days', () => {
     expect(nextEarnings('X', at('2027-01-15'), entry({}))).toEqual({ date: null, checkedOn: '2027-01-01' });
     expect(nextEarnings('X', at('2027-01-16'), entry({}))).toEqual({ date: null, checkedOn: null });

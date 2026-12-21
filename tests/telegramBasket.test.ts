@@ -32,7 +32,7 @@ import { POST } from '../app/api/telegram/webhook/route';
 const session = { state: 'open', label: 'Cash market open', nextOpenIso: '' };
 const pick = (symbol: string, weightPct: number, usd: number, extra: object = {}) => ({ symbol, name: symbol, weightPct, usd, costBp: 6, gapBp: 5, gapAgainst: 'price', depthUsd: 2e6, depthAsOfMs: 0, depthSinceMs: 0, sizedDownBy: null, ...extra });
 const basket = (picks: ReturnType<typeof pick>[], cashUsd = 0): Brief =>
-  ({
+  ({ legs: [],
     input: { budgetUsd: 100 },
     picks,
     basket: picks.map((p) => ({ symbol: p.symbol, weightPct: p.weightPct })),

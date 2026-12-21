@@ -34,6 +34,14 @@ describe('syncEarningsMoves', () => {
     r.stored = [{ score: 20261001, member: '2026-10-01:1.0' }];
     expect(await run()).toBe(1);
   });
+  it('starts nothing after its time budget', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let t = 0;
+    const many = ['NVDAc', 'AAPLc', 'METAc', 'GOOGLc', 'AMZNc', 'MSFTc'].map((symbol) => ({ symbol, date: '2027-01-02' }));
+    // The clock passes the budget after the four workers have each started one.
+    expect(await syncEarningsMoves(many, 60_000, () => (t++ < 5 ? 0 : 60_000))).toBe(4);
+    vi.restoreAllMocks();
+  });
   it('stores nothing when Redis cannot say what is there', async () => {
     r.fail = true;
     expect(await run()).toBe(0);

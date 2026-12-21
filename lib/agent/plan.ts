@@ -4,6 +4,7 @@
 // through the normal swap panel and its checks (lib/swap/swap.ts) and is signed in the person's wallet.
 //
 // Pure: the route (app/api/agent/plan/route.ts) passes in the tape and the fill-cost estimates.
+import { earningsCaveat } from './earningsCaveat';
 import type { TapeResult, TapeRow } from '../market/tape';
 import { todayReference } from '../market/todaySnapshot';
 import { TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
@@ -158,22 +159,17 @@ export function screen(
     } else {
       leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }
-    if (input.earningsDays > 0 && !row.nextEarningsDate) {
-      // No date is never "no report soon": say what we looked for and when, or that the check is too old.
-      leg.reasons.push(
-        row.earningsCheckedOn
-          ? `No announced date found for ${row.cashTicker}’s next earnings report (checked ${row.earningsCheckedOn}; one may have been announced since).`
-          : `Couldn’t confirm ${row.cashTicker}’s earnings date: our last check is too old. Check it before buying.`,
-      );
-    }
-    if (input.earningsDays > 0 && row.nextEarningsDate) {
-      const days = daysUntil(tape.session.dateKey, row.nextEarningsDate);
-      if (days >= 0 && days <= input.earningsDays) {
+    if (input.earningsDays > 0) {
+      const days = row.nextEarningsDate ? daysUntil(tape.session.dateKey, row.nextEarningsDate) : null;
+      if (days != null && days >= 0 && days <= input.earningsDays) {
         const why = `${row.cashTicker} reports earnings ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`} (${row.nextEarningsDate}); you asked to wait within ${input.earningsDays} days.`;
         if (leg.verdict === 'buy') block(leg, 'wait', why);
         else leg.reasons.push(why);
-      } else if (days > input.earningsDays) {
-        leg.reasons.push(`${row.cashTicker} reports earnings on ${row.nextEarningsDate}, ${days} days away${row.earningsCheckedOn ? ` (checked ${row.earningsCheckedOn})` : ''}.`);
+      } else {
+        // No date is never "no report soon": say what we looked for and when, or that the check is too old.
+        const caveat = earningsCaveat(row, days);
+        if (caveat) leg.reasons.push(caveat);
+        else leg.reasons.push(`${row.cashTicker} reports earnings on ${row.nextEarningsDate}, ${days} days away (checked ${row.earningsCheckedOn}).`);
       }
     }
     return leg;

@@ -2,6 +2,7 @@
 // person's optional note as quoted text, and returns plain words. It cannot change a verdict or a
 // number: the page shows the plan's own figures, and this text sits above them. Without
 // ANTHROPIC_API_KEY, or if the call fails, the route uses fallbackExplanation (lib/agent/plan.ts).
+import { caveatIn } from './earningsCaveat';
 import 'server-only';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Plan, PlanInput } from './plan';
@@ -146,6 +147,7 @@ export function briefFacts(brief: Brief) {
       usd: p.usd,
       fillCostPct: Math.round(p.costBp) / 100,
       gapPct: p.gapBp == null ? null : Math.round(p.gapBp) / 100,
+      earnings: caveatIn(brief.legs.find((l) => l.symbol === p.symbol)),
     })),
     investedUsd: brief.investedUsd,
     cashUsd: brief.cashUsd,

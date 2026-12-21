@@ -127,16 +127,25 @@ export async function computeHistoricalMove(cashTicker: string, earningsDateStr:
 }
 
 /** Adds the % move of each recent report on our list (lib/stocks/earningsDates.ts) that isn't stored yet. Run daily by
- *  app/api/cron/earnings-sync, a few days after each report so Yahoo's closing prices have settled. */
-export async function syncEarningsMoves(reports = recentReports()): Promise<number> {
+ *  app/api/cron/earnings-sync, a few days after each report so Yahoo's closing prices have settled. Four at a time, and
+ *  none started after `budgetMs`: a slow Yahoo (up to 16 s a stock) must not run the job past its 120 s. What is left is
+ *  picked up by the next run. */
+export async function syncEarningsMoves(reports = recentReports(), budgetMs = 60_000, clock: () => number = Date.now): Promise<number> {
+  const started = clock();
+  const queue = [...reports];
   let recorded = 0;
-  for (const { symbol, date } of reports) {
-    const ticker = getStock(symbol)?.cashTicker;
-    if (!ticker || (await hasEarningsMove(symbol, date))) continue;
-    const move = await computeHistoricalMove(ticker, date);
-    if (move == null) continue;
-    await recordEarningsMove(symbol, date, move);
-    recorded += 1;
-  }
+  const worker = async () => {
+    while (queue.length && clock() - started < budgetMs) {
+      const { symbol, date } = queue.shift()!;
+      const ticker = getStock(symbol)?.cashTicker;
+      if (!ticker || (await hasEarningsMove(symbol, date))) continue;
+      const move = await computeHistoricalMove(ticker, date);
+      if (move == null) continue;
+      await recordEarningsMove(symbol, date, move);
+      recorded += 1;
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
+  if (queue.length) console.warn('[earnings-sync] out of time; reports left for the next run:', queue.length);
   return recorded;
 }

@@ -352,7 +352,7 @@ describe('buildBrief', () => {
     expect(b.steps.map((s) => [s.symbols.length, s.label])).toEqual([
       [7, 'Theme “AI chips”: stocks on Afterbook'],
       [5, 'with a pool over $250,000 in every reading of the last 3 hours'],
-      [5, 'that pass your price and earnings limits'],
+      [5, 'that pass your price limits and any announced earnings date'],
       [4, 'the 4 with the deepest pools (a basket holds at most 4)'],
     ]);
     // A cut by the cost limit is a step of its own too.
@@ -428,7 +428,7 @@ describe('refilling the basket', () => {
     expect(b.steps.map((s) => [s.symbols.length, s.label])).toEqual([
       [7, 'Theme “AI chips”: stocks on Afterbook'],
       [5, 'with a pool over $250,000 in every reading of the last 3 hours'],
-      [5, 'that pass your price and earnings limits'],
+      [5, 'that pass your price limits and any announced earnings date'],
       [4, 'within your cost limit'],
     ]);
   });
@@ -516,7 +516,7 @@ describe('refilling the basket', () => {
     const b = run(input({ minStocks: 2, budgetUsd: 10, cashPct: 50 }), steadyOf(aiChips, 0));
     expect(b.picks).toBeNull();
     expect(b.steps.map((s) => s.symbols.length)).toEqual([7, 5, 5]);
-    expect(b.steps.at(-1)?.label).toBe('that pass your price and earnings limits');
+    expect(b.steps.at(-1)?.label).toBe('that pass your price limits and any announced earnings date');
     expect(b.shortfall).toMatch(/^Your \$5\.00 to invest is too little/);
   });
 

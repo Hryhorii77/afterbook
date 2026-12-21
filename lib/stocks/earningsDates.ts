@@ -78,13 +78,14 @@ export const EARNINGS_REMIND_DAYS = 12;
 const nyDate = (now: number) => new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const daysFrom = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 
-/** The next announced report (null: none known) and, when there is none, the day we last looked: null once that check is
- *  too old, or the known date has passed without a new check, so absence proves nothing. */
+/** The next announced report (null: none known) and the day we last looked. `checkedOn` is null once that check is too old
+ *  to vouch for the answer: 14 days with no known date, two days after a known one is due a re-check (daysLate), or a
+ *  known date that has passed. The date itself is still given, so a buy still waits for it. */
 export function nextEarnings(symbol: string, now = Date.now(), dates = EARNINGS_DATES): { date: string | null; checkedOn: string | null } {
   const e = dates[symbol];
   if (!e) return { date: null, checkedOn: null };
   const today = nyDate(now);
-  if (e.next && e.next >= today) return { date: e.next, checkedOn: e.checked };
+  if (e.next && e.next >= today) return { date: e.next, checkedOn: daysLate(e, today) <= EARNINGS_CHECK_DAYS - EARNINGS_REMIND_DAYS ? e.checked : null };
   const age = daysFrom(e.checked, today);
   // -1: checked on a day New York hasn't reached yet (a check made in the European morning).
   return { date: null, checkedOn: !e.next && age >= -1 && age <= EARNINGS_CHECK_DAYS ? e.checked : null };

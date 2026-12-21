@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { caveatIn, caveatLine } from '../lib/agent/earningsCaveat';
 import { parsePlanInput, screen, sizeLegs, summarize, fallbackExplanation, type CostModel, type PlanInput } from '../lib/agent/plan';
 import type { TapeResult, TapeRow } from '../lib/market/tape';
 
@@ -88,6 +89,15 @@ describe('screen', () => {
     const later = say({ nextEarningsDate: '2026-11-19', earningsCheckedOn: '2026-11-08' });
     expect(later.verdict).toBe('buy');
     expect(later.reasons.join(' ')).toMatch(/NVDA reports earnings on 2026-11-19, 10 days away \(checked 2026-11-08\)\./);
+    // A known date whose check is overdue still blocks inside the wait; outside it, it isn't stated as fact.
+    expect(say({ nextEarningsDate: '2026-11-10', earningsCheckedOn: null }).verdict).toBe('wait');
+    const unsure = say({ nextEarningsDate: '2026-11-19', earningsCheckedOn: null });
+    expect(unsure.verdict).toBe('buy');
+    expect(caveatIn(unsure)).toMatch(/^Couldn’t confirm NVDA’s earnings date: it was announced for 2026-11-19, 10 days away, but our last check is too old/);
+    expect(caveatIn(none)).toMatch(/^No announced date found/);
+    expect(caveatIn(later)).toBeNull();
+    expect(caveatLine([none, later], ['NVDAc'])).toBe('Next earnings date not known for NVDAc: a report may be close. Check before buying.');
+    expect(caveatLine([later], ['NVDAc'])).toBeNull();
     expect(say({ earningsCheckedOn: null }, 0).reasons.join(' ')).not.toMatch(/earnings/);
   });
   it('skips thin pools and stale prices', () => {

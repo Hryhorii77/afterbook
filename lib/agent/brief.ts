@@ -301,7 +301,7 @@ export function buildBrief(
     { label: `${themeLabel}: stocks on Afterbook`, symbols: themed },
     ...(input.exclude.length ? [{ label: 'after the sectors you left out', symbols: kept }] : []),
     { label: `with a pool over ${usd(TAPE_MAIN_DEPTH_USD, 0)} in every reading of the last 3 hours`, symbols: deep },
-    { label: 'that pass your price and earnings limits', symbols: passingSymbols },
+    { label: 'that pass your price limits and any announced earnings date', symbols: passingSymbols },
   ];
   const addStep = (label: string, symbols: string[]) => {
     if (symbols.length !== steps[steps.length - 1].symbols.length) steps.push({ label, symbols });
