@@ -122,20 +122,12 @@ export function pickRows(input: PlanInput, tape: Pick<TapeResult, 'rows'>): Tape
     .slice(0, PLAN_LIMITS.anyCount);
 }
 
-/** How old the earnings job's last full scan may be for "no date" to mean "no report in the window":
- *  it runs daily, so 36 hours allows one late run. */
-export const EARNINGS_FRESH_MS = 36 * 3_600_000;
-
 /** Step 1: the checks that don't depend on size. Legs still marked 'buy' go on to sizing.
- *  `earningsSyncedAt` is when the earnings job last scanned its whole window without a failed day
- *  (lib/stocks/earningsCalendar.ts), or null if never or unknown. */
+ *  Earnings come on each row: the announced date, or the day we last looked (lib/stocks/earningsDates.ts). */
 export function screen(
   input: PlanInput,
   tape: Pick<TapeResult, 'rows' | 'session'>,
-  earningsSyncedAt: number | null = null,
-  now = Date.now(),
 ): PlanLeg[] {
-  const calendarFresh = earningsSyncedAt != null && now - earningsSyncedAt >= 0 && now - earningsSyncedAt < EARNINGS_FRESH_MS;
   return pickRows(input, tape).map((row) => {
     const ref = todayReference(row, tape.session);
     const leg: PlanLeg = {
@@ -167,13 +159,11 @@ export function screen(
       leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }
     if (input.earningsDays > 0 && !row.nextEarningsDate) {
-      // The earnings job scans 15 days ahead (EARNINGS_SCAN_DAYS), so after a recent full scan no date
-      // means no report in any wait the form offers. If the last full scan is old or a day failed,
-      // absence proves nothing: say so (from a review, 2026-11-08).
+      // No date is never "no report soon": say what we looked for and when, or that the check is too old.
       leg.reasons.push(
-        calendarFresh
-          ? `${row.cashTicker} has no earnings report on the calendar in the next ${PLAN_LIMITS.maxEarningsDays} days.`
-          : `Couldn’t confirm ${row.cashTicker}’s earnings date: the calendar wasn’t fully checked in the last 36 hours. Check it before buying.`,
+        row.earningsCheckedOn
+          ? `No announced date found for ${row.cashTicker}’s next earnings report (checked ${row.earningsCheckedOn}; one may have been announced since).`
+          : `Couldn’t confirm ${row.cashTicker}’s earnings date: our last check is too old. Check it before buying.`,
       );
     }
     if (input.earningsDays > 0 && row.nextEarningsDate) {
@@ -182,6 +172,8 @@ export function screen(
         const why = `${row.cashTicker} reports earnings ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`} (${row.nextEarningsDate}); you asked to wait within ${input.earningsDays} days.`;
         if (leg.verdict === 'buy') block(leg, 'wait', why);
         else leg.reasons.push(why);
+      } else if (days > input.earningsDays) {
+        leg.reasons.push(`${row.cashTicker} reports earnings on ${row.nextEarningsDate}, ${days} days away${row.earningsCheckedOn ? ` (checked ${row.earningsCheckedOn})` : ''}.`);
       }
     }
     return leg;

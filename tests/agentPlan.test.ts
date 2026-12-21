@@ -76,19 +76,19 @@ describe('screen', () => {
     expect(leg.verdict).toBe('wait');
     expect(leg.reasons[0]).toMatch(/below the cash price, over 3.0% \(300.0 bp\) either way: the pool’s price may be stale/);
   });
-  it('says no earnings report is due only after a full calendar scan in the last 36 hours', () => {
-    const tape = { rows: [row({ nextEarningsDate: null })], session: session('open') };
-    const now = 1_800_000_000_000;
-    const [fresh] = screen(input({ symbols: ['NVDAc'] }), tape, now - 20 * 3_600_000, now);
-    expect(fresh.verdict).toBe('buy');
-    expect(fresh.reasons.join(' ')).toMatch(/NVDA has no earnings report on the calendar in the next 14 days\./);
-    // A stale scan, or none on record (a failed day keeps the time from moving): absence proves nothing.
-    for (const syncedAt of [now - 40 * 3_600_000, null]) {
-      const [leg] = screen(input({ symbols: ['NVDAc'] }), tape, syncedAt, now);
-      expect(leg.reasons.join(' ')).toMatch(/Couldn’t confirm NVDA’s earnings date: the calendar wasn’t fully checked in the last 36 hours\. Check it before buying\./);
-    }
-    const [ignored] = screen(input({ symbols: ['NVDAc'], earningsDays: 0 }), tape, null, now);
-    expect(ignored.reasons.join(' ')).not.toMatch(/earnings/);
+  it('says what it knows about the next report, and never that none is due', () => {
+    const say = (over: Partial<TapeRow>, days = 2) =>
+      screen(input({ symbols: ['NVDAc'], earningsDays: days }), { rows: [row(over)], session: session('open') })[0];
+    const none = say({ earningsCheckedOn: '2026-11-08' });
+    expect(none.verdict).toBe('buy');
+    expect(none.reasons.join(' ')).toMatch(/No announced date found for NVDA’s next earnings report \(checked 2026-11-08; one may have been announced since\)\./);
+    // A check that is too old (or none): absence proves nothing.
+    for (const earningsCheckedOn of [null, undefined])
+      expect(say({ earningsCheckedOn }).reasons.join(' ')).toMatch(/Couldn’t confirm NVDA’s earnings date: our last check is too old\. Check it before buying\./);
+    const later = say({ nextEarningsDate: '2026-11-19', earningsCheckedOn: '2026-11-08' });
+    expect(later.verdict).toBe('buy');
+    expect(later.reasons.join(' ')).toMatch(/NVDA reports earnings on 2026-11-19, 10 days away \(checked 2026-11-08\)\./);
+    expect(say({ earningsCheckedOn: null }, 0).reasons.join(' ')).not.toMatch(/earnings/);
   });
   it('skips thin pools and stale prices', () => {
     const tape = { rows: [row({ depthUsd: 100_000 }), row({ symbol: 'AAPLc', cashStale: true })], session: session('open') };

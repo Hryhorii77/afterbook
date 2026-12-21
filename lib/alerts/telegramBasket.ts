@@ -99,7 +99,7 @@ export function basketReplyText(
     head,
     ...body,
     ...tail,
-    `Picked by code: the deepest steady pools that pass, equal amounts, ${input.minStocks === 4 ? '4' : `${input.minStocks} to 4`} stocks. Limits: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of earnings (the /plan page’s defaults; change them there).`,
+    `Picked by code: the deepest steady pools that pass, equal amounts, ${input.minStocks === 4 ? '4' : `${input.minStocks} to 4`} stocks. Limits: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of an announced earnings date (the /plan page’s defaults; change them there).`,
     'Not available in the US or its territories. Checked by code, not advice.',
   ].join('\n');
 }

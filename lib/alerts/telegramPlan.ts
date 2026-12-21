@@ -50,7 +50,7 @@ export function planReplyText(plan: Plan, input: Pick<PlanInput, 'maxPremiumBp' 
     `Plan for ${usd(plan.budgetUsd)} (${plan.session.label}):`,
     ...lines,
     ...tail,
-    `Limits used: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of earnings (the /plan page’s defaults; change them there).`,
+    `Limits used: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of an announced earnings date (the /plan page’s defaults; change them there).`,
     'Not available in the US or its territories. Checked by code, not advice.',
   ].join('\n');
 }

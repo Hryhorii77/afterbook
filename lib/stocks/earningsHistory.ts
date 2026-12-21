@@ -1,10 +1,9 @@
 import { redis } from '../server/redis';
-import { STOCKS } from './tokens';
-import { fetchNasdaqEarningsForDate } from './earningsCalendar';
+import { getStock } from './tokens';
+import { recentReports } from './earningsDates';
 
 // Historical earnings-day price moves — genuinely separate from
-// lib/stocks/earningsCalendar.ts's nextEarnings key, which only ever holds the
-// single upcoming date (self-expiring, overwritten as time passes). This
+// lib/stocks/earningsDates.ts, which holds the next date and the latest one. This
 // module accumulates a real history instead: each entry is one already-
 // happened report, kept indefinitely (no TTL) so the sample grows quarter
 // over quarter.
@@ -31,14 +30,16 @@ export async function recordEarningsMove(symbol: string, dateStr: string, movePc
   }
 }
 
+/** Whether a report within a week of `dateStr` is stored: older entries came from another calendar, whose date for the same
+ *  report can be a day or two off. True when Redis can't say, so a report is never stored twice. */
 export async function hasEarningsMove(symbol: string, dateStr: string): Promise<boolean> {
-  if (!redis) return false;
+  if (!redis) return true;
   try {
-    const score = Number(dateStr.replaceAll('-', ''));
-    const existing = await redis.zrange<string[]>(entryKey(symbol), score, score, { byScore: true });
+    const score = (days: number) => Number(new Date(Date.parse(`${dateStr}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10).replaceAll('-', ''));
+    const existing = await redis.zrange<string[]>(entryKey(symbol), score(-7), score(7), { byScore: true });
     return existing.length > 0;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -104,9 +105,8 @@ async function fetchYahooCloses(ticker: string, period1Sec: number, period2Sec: 
 /**
  * % price change from the last close *before* earningsDateStr to the
  * first close on or after earningsDateStr + 1 day — spans both the
- * before-market and after-market announcement cases (Nasdaq's own `time`
- * field is inconsistently populated, so this doesn't try to pick a single
- * exact side), at the cost of occasionally including an extra day of
+ * before-market and after-market announcement cases (the list keeps
+ * only the day, so this doesn't try to pick a single exact side), at the cost of occasionally including an extra day of
  * ordinary drift. A documented approximation, not exact attribution.
  */
 export async function computeHistoricalMove(cashTicker: string, earningsDateStr: string): Promise<number | null> {
@@ -126,48 +126,17 @@ export async function computeHistoricalMove(cashTicker: string, earningsDateStr:
   return ((after.close - before.close) / before.close) * 100;
 }
 
-/**
- * Scans one already-passed calendar day for any of our ten tickers
- * reporting, and records the move for any that aren't already stored.
- * Called with a few days' lag (not "yesterday") by the daily cron so
- * Yahoo's closing prices have settled — see app/api/cron/earnings-sync.
- * Also the building block backfillEarningsHistory calls in a loop for
- * the one-time historical seed.
- */
-export async function syncEarningsMovesForDate(dateStr: string): Promise<number> {
-  const reporting = await fetchNasdaqEarningsForDate(dateStr);
-  if (!reporting || reporting.size === 0) return 0;
-
+/** Adds the % move of each recent report on our list (lib/stocks/earningsDates.ts) that isn't stored yet. Run daily by
+ *  app/api/cron/earnings-sync, a few days after each report so Yahoo's closing prices have settled. */
+export async function syncEarningsMoves(reports = recentReports()): Promise<number> {
   let recorded = 0;
-  for (const stock of STOCKS) {
-    if (!reporting.has(stock.cashTicker)) continue;
-    if (await hasEarningsMove(stock.symbol, dateStr)) continue;
-    const move = await computeHistoricalMove(stock.cashTicker, dateStr);
-    if (move != null) {
-      await recordEarningsMove(stock.symbol, dateStr, move);
-      recorded += 1;
-    }
+  for (const { symbol, date } of reports) {
+    const ticker = getStock(symbol)?.cashTicker;
+    if (!ticker || (await hasEarningsMove(symbol, date))) continue;
+    const move = await computeHistoricalMove(ticker, date);
+    if (move == null) continue;
+    await recordEarningsMove(symbol, date, move);
+    recorded += 1;
   }
   return recorded;
-}
-
-/**
- * One-time historical seed — walks backward lookbackDays from today,
- * day by day (Nasdaq's calendar has no range param), recording any
- * report found for our ten tickers. Meant to be run once to bootstrap
- * real history; the daily cron extension keeps it growing afterward.
- * Intentionally not exposed as an HTTP route — a multi-hundred-day
- * backfill doesn't fit any of this app's existing cron duration budgets,
- * so this is invoked directly (a script, not a request).
- */
-export async function backfillEarningsHistory(lookbackDays: number, onProgress?: (dateStr: string, recorded: number) => void): Promise<number> {
-  let total = 0;
-  const now = Date.now();
-  for (let i = 1; i <= lookbackDays; i++) {
-    const dateStr = new Date(now - i * 86_400_000).toISOString().slice(0, 10);
-    const recorded = await syncEarningsMovesForDate(dateStr);
-    total += recorded;
-    onProgress?.(dateStr, recorded);
-  }
-  return total;
 }

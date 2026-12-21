@@ -8,7 +8,6 @@ import { getTape } from '@/lib/market/tape';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
 import { getStock } from '@/lib/stocks/tokens';
 import { swapFee } from '@/lib/swap/swap';
-import { getEarningsSyncedAt } from '@/lib/stocks/earningsCalendar';
 import { limitRead } from '@/lib/server/readGuard';
 import { parsePlanInput, screen, sizeLegs, type CostModel } from '@/lib/agent/plan';
 import { RULE_LIMITS } from '@/lib/agent/rules';
@@ -41,7 +40,7 @@ export async function POST(request: Request) {
 
   try {
     const tape = await getTape();
-    const legs = screen(input, tape, await getEarningsSyncedAt());
+    const legs = screen(input, tape);
     const leg = legs[0];
     if (!leg) return NextResponse.json({ error: 'that stock isn’t on the tape right now' }, { status: 404 });
     const costs = new Map<string, CostModel | null>();

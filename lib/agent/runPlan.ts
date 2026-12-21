@@ -9,7 +9,6 @@ import { getBuyQuoter } from '../market/lotQuote';
 import { getRecentDepthSamples, steadyDepth, type SteadyDepth } from '../market/depthSamples';
 import { getStock } from '../stocks/tokens';
 import { swapFee } from '../swap/swap';
-import { getEarningsSyncedAt } from '../stocks/earningsCalendar';
 import { screen, sizeLegs, summarize, fallbackExplanation, type CostModel, type PlanInput, type PlanLeg } from './plan';
 import { briefShortlist, buildBrief, fallbackBriefExplanation, type BriefInput } from './brief';
 import { explainPlan, explainBrief } from './explain';
@@ -35,7 +34,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  *  its reasons name the amount offered), instead of an equal split of `input.budgetUsd`. */
 export async function checkPlan(input: PlanInput, budgets?: Map<string, number>) {
   const tape = await getTape();
-  const legs = screen(input, tape, await getEarningsSyncedAt());
+  const legs = screen(input, tape);
   const costs = new Map<string, CostModel | null>();
   await Promise.all(
     legs
@@ -91,16 +90,16 @@ export async function runPlan(input: PlanInput, request: Request, { paid = false
 
 export async function runBrief(input: BriefInput, request: Request, { paid = false, explain = true }: RunOptions = {}) {
   const now = Date.now();
-  const [tape, samples, earningsSyncedAt] = await Promise.all([getTape(), getRecentDepthSamples(now), getEarningsSyncedAt()]);
+  const [tape, samples] = await Promise.all([getTape(), getRecentDepthSamples(now)]);
   const steady = new Map<string, SteadyDepth>(tape.rows.map((r) => [r.symbol, steadyDepth(samples, r.symbol, now, r.depthUsd)]));
   const costs = new Map<string, CostModel | null>();
   await Promise.all(
-    briefShortlist(input, tape, steady, earningsSyncedAt, now).map(async (sym) => {
+    briefShortlist(input, tape, steady).map(async (sym) => {
       const stock = getStock(sym);
       costs.set(sym, stock ? await withTimeout(getBuyQuoter(stock), QUOTE_TIMEOUT_MS).catch(() => null) : null);
     }),
   );
-  const brief = buildBrief(input, tape, steady, costs, earningsSyncedAt, swapFee()?.bps ?? 0, now);
+  const brief = buildBrief(input, tape, steady, costs, swapFee()?.bps ?? 0, now);
   // A paid call with no basket is answered free (the route returns a 422, which x402 doesn't settle, owner 2026-12-03):
   // fixed words, never a billed Claude call, and not counted as a paid plan.
   const free = paid && brief.basket == null;

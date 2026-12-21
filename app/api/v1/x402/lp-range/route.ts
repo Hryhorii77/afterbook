@@ -3,7 +3,7 @@ import { withX402 } from '@x402/next';
 import { getStock } from '@/lib/stocks/tokens';
 import { getCachedPoolState, midPriceUsd, tickForPriceUsd } from '@/lib/market/quote';
 import { getPriceHistory, computeInRangeBounds } from '@/lib/market/volatility';
-import { getNextEarnings } from '@/lib/stocks/earningsCalendar';
+import { nextEarnings } from '@/lib/stocks/earningsDates';
 import { computeDivergenceLossAtBoundary } from '@/lib/lp/lpRange';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
@@ -18,7 +18,7 @@ const DEFAULT_TARGET_PROBABILITY_PCT = 70;
 const PRICE_HISTORY_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 
 // No options-implied-vol source exists anywhere in this app (see
-// lib/stocks/earningsCalendar.ts and Bankr's separate "earnings volatility
+// lib/stocks/earningsDates.ts and Bankr's separate "earnings volatility
 // premium" suggestion for that gap) — this is a documented heuristic
 // widening, not a real implied-move estimate, applied only when the
 // earnings date actually falls inside the requested holding window.
@@ -52,10 +52,10 @@ async function handler(request: NextRequest) {
   }
 
   try {
-    const [state, priceHistory, nextEarningsIso] = await Promise.all([
+    const nextEarningsIso = nextEarnings(stock.symbol).date;
+    const [state, priceHistory] = await Promise.all([
       getCachedPoolState(stock),
       getPriceHistory(stock.symbol, Date.now() - PRICE_HISTORY_LOOKBACK_MS),
-      getNextEarnings(stock.symbol),
     ]);
 
     const currentPriceUsd = midPriceUsd(state, stock);
