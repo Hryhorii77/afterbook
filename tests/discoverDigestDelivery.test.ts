@@ -73,7 +73,7 @@ vi.mock('@/lib/stocks/discovery', async (orig) => ({
     depthUsd: H.depth,
     poolAddress: '0x0000000000000000000000000000000000000001',
     snippet: '{ … }',
-    stock: { symbol },
+    stock: { symbol, cashTicker: symbol.replace(/c$/, '') },
   }),
   checkPoolPrice: async () => H.price,
   recentWindowStart: async () => 1n,
@@ -148,16 +148,28 @@ describe('discover-tokens digest delivery', () => {
   });
 
   // HTZc on 2026-12-21: $1.23M of "depth" at $21.3M a share (Hertz at $0.99), about $1 of USDC.
-  it('treats a mispriced pool as unreadable: no snippet, shown as not real, and out of the liquid set', async () => {
+  it('treats a pool with almost no USDC as unreadable: no snippet, shown as not real, and out of the liquid set', async () => {
     H.depth = 1_232_588;
-    H.price = { kind: 'mismatch', poolUsd: 21_327_059, stockUsd: 0.99 };
+    H.price = { kind: 'thinUsdc', poolUsd: 21_327_059, stockUsd: 0.99, usdcUsd: 1, totalUsd: 1_232_588 } as never;
     H.sets.set('discover:liquid', new Set(['HTZc', 'TTWOc']));
     const res = await run();
     expect(res).toMatchObject({ ok: true, reported: 1, snippets: 0 });
     const digest = H.sent.join('\n');
-    expect(digest).toContain('HTZc — Hertz Global Holdings, Inc. — depth unreadable (pool prices it at $21.33M a share against $0.99: depth not real)');
+    expect(digest).toContain('HTZc — Hertz Global Holdings, Inc. — depth unreadable (only $1.00 of USDC in a pool reading $1.23M, priced at $21.33M a share against $0.99: depth not real)');
     expect(digest).not.toContain('Ready-to-paste');
     expect([...H.sets.get('discover:liquid')!]).toEqual(['TTWOc']);
+  });
+
+  it('keeps the depth of a pool priced far from Yahoo but holding real USDC, with no snippet and a note to check the ticker', async () => {
+    H.depth = 1_000_000;
+    H.price = { kind: 'mismatch', poolUsd: 45, stockUsd: 300, usdcUsd: 400_000, totalUsd: 1_000_000 } as never;
+    H.sets.set('discover:liquid', new Set(['HTZc']));
+    const res = await run();
+    expect(res).toMatchObject({ ok: true, reported: 1, snippets: 0 });
+    expect(H.sent.join('\n')).toContain(
+      "HTZc — Hertz Global Holdings, Inc. — $1.00M depth (pool prices it at $45.00 a share against $300.00 for HTZ on Yahoo: check the pool's price and that the ticker is this company; no snippet)",
+    );
+    expect([...H.sets.get('discover:liquid')!]).toEqual(['HTZc']);
   });
 
   it('gives no snippet when the stock\'s own price can\'t be read', async () => {

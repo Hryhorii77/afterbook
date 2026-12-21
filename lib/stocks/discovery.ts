@@ -99,16 +99,25 @@ export function poolPriceMismatch(poolUsd: number, stockUsd: number): boolean {
   return ratio > POOL_PRICE_MAX_RATIO || ratio < 1 / POOL_PRICE_MAX_RATIO;
 }
 
+/** The least USDC a candidate's pool must hold, as a share of its depth, before it counts as liquid: a pool with
+ *  almost no USDC can't take a sell, whatever its depth reads. The real deep pools held 18-48% on 2026-12-21
+ *  (MSTRc lowest); HTZc held $1 of $1.23M. */
+export const MIN_USDC_SHARE = 0.05;
+
 export type PoolPriceCheck =
-  | { kind: 'ok'; poolUsd: number; stockUsd: number }
-  | { kind: 'mismatch'; poolUsd: number; stockUsd: number }
-  | { kind: 'unknown' };
+  | { kind: 'ok'; poolUsd: number; stockUsd: number; usdcUsd: number; totalUsd: number }
+  | { kind: 'mismatch'; poolUsd: number; stockUsd: number; usdcUsd: number; totalUsd: number }
+  | { kind: 'thinUsdc'; poolUsd: number; stockUsd: number | null; usdcUsd: number; totalUsd: number }
+  | { kind: 'unknown'; usdcUsd: number; totalUsd: number };
 
 /**
- * The pool's price against the real stock's last price (Yahoo, as the tape reads it), 2026-12-21. A pool's depth is
- * valued at its own price, so a pool set to a nonsense price with a few tokens left in it reads as deep: HTZc's
- * read $1.23M at $21.3M a share (Hertz traded at $0.99) with about $1 of USDC, and was reported liquid. 'unknown'
- * when the stock's price can't be read (a ticker Yahoo names differently, say): no snippet then.
+ * The pool's price against the real stock's last price (Yahoo, as the tape reads it) and its USDC side, 2026-12-21.
+ * A pool's depth is valued at its own price, so a pool set to a nonsense price with a few tokens left in it reads as
+ * deep: HTZc's read $1.23M at $21.3M a share (Hertz traded at $0.99) with about $1 of USDC, and was reported liquid.
+ * - 'thinUsdc': under MIN_USDC_SHARE of its depth in USDC (checked first: it needs no outside price).
+ * - 'mismatch': more than POOL_PRICE_MAX_RATIO from the stock's price. Either the pool is mispriced or Yahoo's
+ *   ticker is another security (a symbol reused on another exchange): the digest says to check both.
+ * - 'unknown': the stock's price can't be read. None of these gets a snippet.
  */
 export async function checkPoolPrice(
   stock: CbStock,
@@ -116,9 +125,16 @@ export async function checkPoolPrice(
   fetchStockUsd: (ticker: string) => Promise<number | null> = async (t) => (await (await import('../market/tape')).fetchCashPrice(t))?.price ?? null,
 ): Promise<PoolPriceCheck> {
   const [state, stockUsd] = await Promise.all([readPoolState(stock, client), fetchStockUsd(stock.cashTicker).catch(() => null)]);
-  if (stockUsd == null || !(stockUsd > 0)) return { kind: 'unknown' };
-  const poolUsd = midPriceUsd(state, stock);
-  return poolPriceMismatch(poolUsd, stockUsd) ? { kind: 'mismatch', poolUsd, stockUsd } : { kind: 'ok', poolUsd, stockUsd };
+  const { usdcUsd, totalUsd } = poolDepth(state, stock);
+  return classifyPool({ poolUsd: midPriceUsd(state, stock), stockUsd, usdcUsd, totalUsd });
+}
+
+/** checkPoolPrice's decision, from numbers already read. */
+export function classifyPool({ poolUsd, stockUsd, usdcUsd, totalUsd }: { poolUsd: number; stockUsd: number | null; usdcUsd: number; totalUsd: number }): PoolPriceCheck {
+  const price = stockUsd != null && stockUsd > 0 ? stockUsd : null;
+  if (!(totalUsd > 0) || !(usdcUsd >= totalUsd * MIN_USDC_SHARE)) return { kind: 'thinUsdc', poolUsd, stockUsd: price, usdcUsd, totalUsd };
+  if (price == null) return { kind: 'unknown', usdcUsd, totalUsd };
+  return poolPriceMismatch(poolUsd, price) ? { kind: 'mismatch', poolUsd, stockUsd: price, usdcUsd, totalUsd } : { kind: 'ok', poolUsd, stockUsd: price, usdcUsd, totalUsd };
 }
 
 /** Log reads in flight per pool: three hours is about 27 calls of 2,000 blocks after Denim. */
@@ -244,6 +260,10 @@ export async function verifyCandidate(symbol: string, tokenAddress: `0x${string}
         // Aero's fee is dynamic: the configured value is its 0.05% ceiling, the live one is read per quote.
         pool: { address: pool, factory, token0: token0Side, tickSpacing, feePpm: factory === AERO_CL_FACTORY ? 500 : Number(feeResult.result) },
       };
+      // The price maths (priceFromSqrtX96) and the swap checks assume USDC is token0, true of every tracked pool
+      // (tests/discovery.test.ts pins it). A pool listing the stock first would read an inverted price and depth,
+      // so its depth is unknown and it never becomes the snippet's pool (2026-12-21).
+      if (token0Side !== 'USDC') return { stock, depthUsd: null };
       // Depth is context for the digest, not a gate: a failed read just counts as unknown.
       const depthUsd = await readDepthUsd(stock, client).catch(() => null);
       return { stock, depthUsd };
@@ -253,7 +273,11 @@ export async function verifyCandidate(symbol: string, tokenAddress: `0x${string}
   if (usable.length === 0) {
     return { symbol, tokenAddress, depthUsd: null, poolAddress: found[0].pool, snippet: null, stock: null };
   }
-  const best = usable.reduce((a, b) => ((b.depthUsd ?? -1) > (a.depthUsd ?? -1) ? b : a));
+  const usdcFirst = usable.filter((m) => m.stock.pool.token0 === 'USDC');
+  if (usdcFirst.length === 0) {
+    return { symbol, tokenAddress, depthUsd: null, poolAddress: usable[0].stock.pool.address, snippet: null, stock: null };
+  }
+  const best = usdcFirst.reduce((a, b) => ((b.depthUsd ?? -1) > (a.depthUsd ?? -1) ? b : a));
   const { stock, depthUsd } = best;
   const poolAddress = stock.pool.address;
 

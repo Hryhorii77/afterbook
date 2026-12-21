@@ -163,18 +163,26 @@ export async function GET(request: NextRequest) {
   const steadyEnd = new Date();
   const hhmm = (d: Date) => d.toISOString().slice(11, 16);
   const steadyWindow = `${hhmm(new Date(steadyEnd.getTime() - STEADY_HOURS * 3_600_000))}–${hhmm(steadyEnd)} UTC ${steadyEnd.toISOString().slice(0, 10)}`;
-  // First the pool's price against the real stock's (checkPoolPrice, 2026-12-21): a pool more than twice off has
-  // depth that isn't real (HTZc read $1.23M at $21.3M a share with about $1 of USDC), so it shows as unreadable,
-  // gets no snippet, skips the log reads and leaves the liquid set, so a real deep pool later is reported again.
+  // First the pool's USDC side and its price against the real stock's (checkPoolPrice, 2026-12-21): depth is valued
+  // at the pool's own price, so HTZc read $1.23M at $21.3M a share with about $1 of USDC.
+  // - Almost no USDC: the depth isn't real. It shows as unreadable, gets no snippet, skips the log reads and leaves
+  //   the liquid set, so a real deep pool later is reported again.
+  // - Priced more than twice off with a real USDC side: the pool may be fine and Yahoo's ticker another security, so
+  //   its depth stays, but it gets no snippet until someone checks, and the line says to check both.
+  // - The stock's price unreadable: no snippet.
   const mispriced = new Map<string, string>();
+  const priceOff = new Map<string, string>();
   const unpriced = new Set<string>();
   await inChunks(toCheck, CONCURRENCY, async (c) => {
-    const p = await checkPoolPrice(c.r!.stock!).catch(() => ({ kind: 'unknown' as const }));
-    if (p.kind === 'mismatch') {
-      mispriced.set(c.t.symbol, `pool prices it at ${sharePrice(p.poolUsd)} a share against ${sharePrice(p.stockUsd)}: depth not real`);
-      console.error(`[discover-tokens] ${c.t.symbol}: pool price ${p.poolUsd} vs stock ${p.stockUsd}; depth ${c.r!.depthUsd} not used`);
+    const p = await checkPoolPrice(c.r!.stock!).catch(() => null);
+    if (p?.kind === 'thinUsdc') {
+      const note = `only ${usd(p.usdcUsd)} of USDC in a pool reading ${usdCompact(p.totalUsd)}, priced at ${sharePrice(p.poolUsd)} a share${p.stockUsd != null ? ` against ${sharePrice(p.stockUsd)}` : ''}: depth not real`;
+      mispriced.set(c.t.symbol, note);
+      console.error(`[discover-tokens] ${c.t.symbol}: ${note}; depth ${c.r!.depthUsd} not used`);
       c.r!.depthUsd = null;
-    } else if (p.kind === 'unknown') {
+    } else if (p?.kind === 'mismatch') {
+      priceOff.set(c.t.symbol, `pool prices it at ${sharePrice(p.poolUsd)} a share against ${sharePrice(p.stockUsd)} for ${c.r!.stock!.cashTicker} on Yahoo: check the pool's price and that the ticker is this company; no snippet`);
+    } else if (p == null || p.kind === 'unknown') {
       unpriced.add(c.t.symbol);
     }
   });
@@ -207,7 +215,7 @@ export async function GET(request: NextRequest) {
   const withPool = checked.filter((c) => c.r?.snippet);
   const noPool = checked.length - withPool.length;
   const liquid = (c: (typeof checked)[number]) =>
-    (c.r?.depthUsd ?? 0) >= SNIPPET_MIN_DEPTH_USD && !unsteady.has(c.t.symbol) && !unpriced.has(c.t.symbol) && !mispriced.has(c.t.symbol);
+    (c.r?.depthUsd ?? 0) >= SNIPPET_MIN_DEPTH_USD && !unsteady.has(c.t.symbol) && !unpriced.has(c.t.symbol) && !mispriced.has(c.t.symbol) && !priceOff.has(c.t.symbol);
 
   // New this run: first time with a pool, or first time that pool is liquid.
   const newPool = withPool.filter((c) => !poolSeen.has(c.t.symbol));
@@ -230,7 +238,7 @@ export async function GET(request: NextRequest) {
     });
     for (const c of [...reportable].sort((a, b) => (b.r?.depthUsd ?? -1) - (a.r?.depthUsd ?? -1))) {
       pieces.push({
-        text: `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}${mispriced.has(c.t.symbol) ? ` (${mispriced.get(c.t.symbol)})` : ''}${unpriced.has(c.t.symbol) ? " (the stock's own price couldn't be read, so no snippet)" : ''}`,
+        text: `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}${mispriced.has(c.t.symbol) ? ` (${mispriced.get(c.t.symbol)})` : ''}${priceOff.has(c.t.symbol) ? ` (${priceOff.get(c.t.symbol)})` : ''}${unpriced.has(c.t.symbol) ? " (the stock's own price couldn't be read, so no snippet)" : ''}`,
         keys: [`pool:${c.t.symbol}`],
       });
     }
