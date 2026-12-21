@@ -4,6 +4,7 @@
 // through the normal swap panel and its checks (lib/swap/swap.ts) and is signed in the person's wallet.
 //
 // Pure: the route (app/api/agent/plan/route.ts) passes in the tape and the fill-cost estimates.
+import { earningsCaveat } from './earningsCaveat';
 import type { TapeResult, TapeRow } from '../market/tape';
 import { todayReference } from '../market/todaySnapshot';
 import { TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
@@ -122,20 +123,12 @@ export function pickRows(input: PlanInput, tape: Pick<TapeResult, 'rows'>): Tape
     .slice(0, PLAN_LIMITS.anyCount);
 }
 
-/** How old the earnings job's last full scan may be for "no date" to mean "no report in the window":
- *  it runs daily, so 36 hours allows one late run. */
-export const EARNINGS_FRESH_MS = 36 * 3_600_000;
-
 /** Step 1: the checks that don't depend on size. Legs still marked 'buy' go on to sizing.
- *  `earningsSyncedAt` is when the earnings job last scanned its whole window without a failed day
- *  (lib/stocks/earningsCalendar.ts), or null if never or unknown. */
+ *  Earnings come on each row: the announced date, or the day we last looked (lib/stocks/earningsDates.ts). */
 export function screen(
   input: PlanInput,
   tape: Pick<TapeResult, 'rows' | 'session'>,
-  earningsSyncedAt: number | null = null,
-  now = Date.now(),
 ): PlanLeg[] {
-  const calendarFresh = earningsSyncedAt != null && now - earningsSyncedAt >= 0 && now - earningsSyncedAt < EARNINGS_FRESH_MS;
   return pickRows(input, tape).map((row) => {
     const ref = todayReference(row, tape.session);
     const leg: PlanLeg = {
@@ -166,22 +159,19 @@ export function screen(
     } else {
       leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }
-    if (input.earningsDays > 0 && !row.nextEarningsDate) {
-      // The earnings job scans 15 days ahead (EARNINGS_SCAN_DAYS), so after a recent full scan no date
-      // means no report in any wait the form offers. If the last full scan is old or a day failed,
-      // absence proves nothing: say so (from a review, 2026-11-08).
-      leg.reasons.push(
-        calendarFresh
-          ? `${row.cashTicker} has no earnings report on the calendar in the next ${PLAN_LIMITS.maxEarningsDays} days.`
-          : `Couldn’t confirm ${row.cashTicker}’s earnings date: the calendar wasn’t fully checked in the last 36 hours. Check it before buying.`,
-      );
-    }
-    if (input.earningsDays > 0 && row.nextEarningsDate) {
-      const days = daysUntil(tape.session.dateKey, row.nextEarningsDate);
-      if (days >= 0 && days <= input.earningsDays) {
-        const why = `${row.cashTicker} reports earnings ${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`} (${row.nextEarningsDate}); you asked to wait within ${input.earningsDays} days.`;
+    if (input.earningsDays > 0) {
+      const days = row.nextEarningsDate ? daysUntil(tape.session.dateKey, row.nextEarningsDate) : null;
+      if (days != null && days >= 0 && days <= input.earningsDays) {
+        const when = `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`} (${row.nextEarningsDate}`;
+        // An overdue check still makes the buy wait, but the date isn't stated as fact.
+        const why = `${row.earningsCheckedOn ? `${row.cashTicker} reports earnings ${when})` : `${row.cashTicker}’s earnings were announced for ${when}; we couldn’t confirm it, as our last check is too old)`}; you asked to wait within ${input.earningsDays} days.`;
         if (leg.verdict === 'buy') block(leg, 'wait', why);
         else leg.reasons.push(why);
+      } else {
+        // No date is never "no report soon": say what we looked for and when, or that the check is too old.
+        const caveat = earningsCaveat(row, days);
+        if (caveat) leg.reasons.push(caveat);
+        else leg.reasons.push(`${row.cashTicker} reports earnings on ${row.nextEarningsDate}, ${days} days away (checked ${row.earningsCheckedOn}).`);
       }
     }
     return leg;

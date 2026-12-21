@@ -193,7 +193,7 @@ export function TapeRows({
                 <span className="symbol">{row.symbol}</span>
                 <span className="symbol-name" title={row.name}>{row.name}</span>
                 {row.nextEarningsDate != null && daysUntil(row.nextEarningsDate) <= EARNINGS_CAVEAT_WINDOW_DAYS && daysUntil(row.nextEarningsDate) >= 0 && (
-                  <span className="earnings-tag">Earnings in {daysUntil(row.nextEarningsDate)}d</span>
+                  <span className="earnings-tag">Earnings in {daysUntil(row.nextEarningsDate)}d{row.earningsCheckedOn ? '' : ', unconfirmed'}</span>
                 )}
               </div>
             </div>
@@ -271,7 +271,7 @@ export function TapeCards({
               </div>
               <div className="tape-card-name">
                 {row.name}
-                {earningsSoon && <span className="earnings-tag">Earnings in {daysUntil(row.nextEarningsDate!)}d</span>}
+                {earningsSoon && <span className="earnings-tag">Earnings in {daysUntil(row.nextEarningsDate!)}d{row.earningsCheckedOn ? '' : ', unconfirmed'}</span>}
               </div>
               <div className="tape-card-prices">
                 {usd(row.cashLastUsd)} cash{row.cashStale && <span className="stale-tag">STALE</span>} → {usd(row.onchainMidUsd)} onchain

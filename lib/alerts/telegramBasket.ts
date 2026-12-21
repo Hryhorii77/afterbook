@@ -3,6 +3,7 @@
 // (via 'telegram') that opens on afterbook.app, where the person connects their own wallet and signs the basket buy
 // after the checks run again. The theme is one of the fixed themes (or "tech", the Information Technology sector),
 // never free text. The bot itself never asks for a wallet or a signature. Pure parts here; the webhook runs it.
+import { caveatLine } from '../agent/earningsCaveat';
 import type { Brief, BriefInput, BriefTheme } from '../agent/brief';
 import { SECTORS, type Sector } from '../stocks/sectors';
 
@@ -82,6 +83,8 @@ export function basketReplyText(
       const cut = p.sizedDownBy ? ` (less than an equal share: ${p.sizedDownBy})` : '';
       body.push(`• ${p.symbol}: ${p.weightPct}%, ${usd(p.usd)}, cost about ${pct(p.costBp)}${cut}`);
     }
+    const caveat = caveatLine(brief.legs, brief.picks.map((p) => p.symbol));
+    if (caveat) body.push(caveat);
     if (brief.cashUsd > 0.005) body.push(`Kept as cash: ${usd(brief.cashUsd)}.`);
   } else {
     body.push(brief.shortfall ?? 'No basket passed the checks right now.');
@@ -99,7 +102,7 @@ export function basketReplyText(
     head,
     ...body,
     ...tail,
-    `Picked by code: the deepest steady pools that pass, equal amounts, ${input.minStocks === 4 ? '4' : `${input.minStocks} to 4`} stocks. Limits: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of earnings (the /plan page’s defaults; change them there).`,
+    `Picked by code: the deepest steady pools that pass, equal amounts, ${input.minStocks === 4 ? '4' : `${input.minStocks} to 4`} stocks. Limits: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of an announced earnings date (the /plan page’s defaults; change them there).`,
     'Not available in the US or its territories. Checked by code, not advice.',
   ].join('\n');
 }

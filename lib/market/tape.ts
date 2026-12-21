@@ -4,7 +4,7 @@ import { midPriceUsd, poolDepth, readPoolState, MULTIPLIER_ONE } from './quote';
 import { recordSample } from './history';
 import { recordPriceSample } from './volatility';
 import { checkMultiplierChange } from '../stocks/corporateActions';
-import { getNextEarnings } from '../stocks/earningsCalendar';
+import { nextEarnings } from '../stocks/earningsDates';
 import { sendTelegramMessage } from '../alerts/telegram';
 import { isThinPool } from './liquidity';
 
@@ -60,10 +60,11 @@ export interface TapeRow {
    *  own B20 spec has cash dividends reinvested by raising this too, net of
    *  withholding tax and a Coinbase fee. All ten read exactly 1.0 today. */
   multiplier: number | null;
-  /** ISO date (YYYY-MM-DD) of the next known earnings report for this
-   *  symbol's cash ticker, or null if none is on file (expected for a
-   *  thin-history name like SPCX). From lib/stocks/earningsCalendar.ts. */
+  /** ISO date (YYYY-MM-DD) of the next earnings report the company has announced, or null when none is known
+   *  (not "none soon"). From lib/stocks/earningsDates.ts. */
   nextEarningsDate: string | null;
+  /** The day we last looked for that date; null when the check is too old to rely on. */
+  earningsCheckedOn?: string | null;
 }
 
 export interface TapeResult {
@@ -218,7 +219,7 @@ async function buildTape(): Promise<TapeRow[]> {
           );
         });
       }
-      const nextEarningsDate = await getNextEarnings(stock.symbol);
+      const earnings = nextEarnings(stock.symbol);
 
       return {
         symbol: stock.symbol,
@@ -239,7 +240,8 @@ async function buildTape(): Promise<TapeRow[]> {
         thinPool: isThinPool({ depthUsd, usdcDepthUsd, stockDepthUsd }),
         depthShares: depth?.stockShares ?? null,
         multiplier: poolState ? Number(poolState.multiplier) / MULTIPLIER_ONE : null,
-        nextEarningsDate,
+        nextEarningsDate: earnings.date,
+        earningsCheckedOn: earnings.checkedOn,
       };
     }),
   );

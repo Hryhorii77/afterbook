@@ -44,7 +44,7 @@ const T: Target[] = [
   { symbol: 'AAPLc', weightPct: 30 },
 ];
 const input = (o: Partial<RebalanceInput> = {}): RebalanceInput => ({ targets: T, budgetUsd: 300, maxPremiumBp: 50, maxCostBp: 30, earningsDays: 0, balances: {}, ...o });
-const run = (i: RebalanceInput, t = tape(), costs = costsFor()) => planRebalance(i, t, tokens, costs, NOW, 0, NOW);
+const run = (i: RebalanceInput, t = tape(), costs = costsFor()) => planRebalance(i, t, tokens, costs, 0, NOW);
 
 describe('planRebalance', () => {
   it('values holdings as tokens × multiplier × onchain price', () => {

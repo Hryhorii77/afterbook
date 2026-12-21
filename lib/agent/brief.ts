@@ -124,7 +124,7 @@ const pctText = (bp: number) => `${Number((bp / 100).toFixed(3))}%`;
 
 /** Steps 1-4: theme, sectors, steady depth, the plan's checks, then the 8 deepest that passed as the
  *  candidates. Shared by the route (which reads cost models for `candidates` only) and buildBrief. */
-function shortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>, steady: Map<string, SteadyDepth>, earningsSyncedAt: number | null, now: number) {
+function shortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>, steady: Map<string, SteadyDepth>) {
   const dropped: Brief['dropped'] = [];
   const themeLabel = input.theme === 'Any' ? 'Any theme' : `Theme “${input.theme}”`;
 
@@ -158,7 +158,7 @@ function shortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>
   const planInput: PlanInput = { symbols: deep, budgetUsd: input.budgetUsd, maxPremiumBp: input.maxPremiumBp, maxCostBp: input.maxCostBp, earningsDays: input.earningsDays, note: '' };
   // Never call screen() with no stocks: the plan reads an empty list as "the deepest pools", which would
   // fill a health-care brief with tech (caught on live data, 2026-11-13).
-  const legs = (deep.length ? screen(planInput, tape, earningsSyncedAt, now) : []).filter((l) => deep.includes(l.symbol))
+  const legs = (deep.length ? screen(planInput, tape) : []).filter((l) => deep.includes(l.symbol))
     .map((l) => ({ ...l, depthUsd: Math.min(l.depthUsd ?? Infinity, steady.get(l.symbol)!.usd!) }));
   for (const l of legs) if (l.verdict !== 'buy') dropped.push({ symbol: l.symbol, why: l.decidedBy ?? l.reasons[0] ?? 'It didn’t pass your limits.' });
 
@@ -177,8 +177,8 @@ function shortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>
 const CAP_WHY = `A basket holds at most ${BRIEF_LIMITS.maxStocks} stocks, and ${BRIEF_LIMITS.maxStocks} with deeper pools made it.`;
 
 /** The stocks the route needs cost models for. */
-export function briefShortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>, steady: Map<string, SteadyDepth>, earningsSyncedAt: number | null, now = Date.now()): string[] {
-  return shortlist(input, tape, steady, earningsSyncedAt, now).candidates.map((l) => l.symbol);
+export function briefShortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>, steady: Map<string, SteadyDepth>): string[] {
+  return shortlist(input, tape, steady).candidates.map((l) => l.symbol);
 }
 
 /** Builds the basket. `steady` maps symbol → steady depth (missing = unknown). */
@@ -187,11 +187,10 @@ export function buildBrief(
   tape: Pick<TapeResult, 'rows' | 'session'>,
   steady: Map<string, SteadyDepth>,
   costs: Map<string, CostModel | null>,
-  earningsSyncedAt: number | null,
   feeBps = 0,
   now = Date.now(),
 ): Brief {
-  const { dropped, themeLabel, themed, kept, deep, planInput, legs, passing, candidates } = shortlist(input, tape, steady, earningsSyncedAt, now);
+  const { dropped, themeLabel, themed, kept, deep, planInput, legs, passing, candidates } = shortlist(input, tape, steady);
   const passingSymbols = passing.map((l) => l.symbol);
   // Whole cents first, so $19.99 with no cash is $19.99, not $19.98 (float error under the floor).
   const investedTarget = Math.floor(Math.round(input.budgetUsd * 100) * (1 - input.cashPct / 100) + 1e-6) / 100;
@@ -302,7 +301,7 @@ export function buildBrief(
     { label: `${themeLabel}: stocks on Afterbook`, symbols: themed },
     ...(input.exclude.length ? [{ label: 'after the sectors you left out', symbols: kept }] : []),
     { label: `with a pool over ${usd(TAPE_MAIN_DEPTH_USD, 0)} in every reading of the last 3 hours`, symbols: deep },
-    { label: 'that pass your price and earnings limits', symbols: passingSymbols },
+    { label: 'that pass your price limits and any announced earnings date', symbols: passingSymbols },
   ];
   const addStep = (label: string, symbols: string[]) => {
     if (symbols.length !== steps[steps.length - 1].symbols.length) steps.push({ label, symbols });

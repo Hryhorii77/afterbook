@@ -72,7 +72,6 @@ export function planRebalance(
   tape: Pick<TapeResult, 'rows' | 'session'>,
   tokens: (symbol: string) => TokenInfo | undefined,
   costs: Map<string, CostModel | null>,
-  earningsSyncedAt: number | null,
   feeBps = 0,
   now = Date.now(),
 ): RebalancePlan {
@@ -105,7 +104,7 @@ export function planRebalance(
   }
 
   const planInput: PlanInput = { symbols: syms, budgetUsd: input.budgetUsd, maxPremiumBp: input.maxPremiumBp, maxCostBp: input.maxCostBp, earningsDays: input.earningsDays, note: '' };
-  const screened = screen(planInput, tape, earningsSyncedAt, now).filter((l) => syms.includes(l.symbol));
+  const screened = screen(planInput, tape).filter((l) => syms.includes(l.symbol));
   const firstOut = new Map<string, string>(); // symbol → why it isn't bought this run
   for (const l of screened) if (l.verdict !== 'buy') firstOut.set(l.symbol, l.decidedBy ?? l.reasons[0] ?? 'It didn’t pass your limits.');
   for (const sym of syms) if (!screened.some((l) => l.symbol === sym)) firstOut.set(sym, 'It isn’t on the tape right now.');

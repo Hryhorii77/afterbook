@@ -9,7 +9,6 @@ import { getTape } from '@/lib/market/tape';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
 import { getStock } from '@/lib/stocks/tokens';
 import { swapFee } from '@/lib/swap/swap';
-import { getEarningsSyncedAt } from '@/lib/stocks/earningsCalendar';
 import { limitRead } from '@/lib/server/readGuard';
 import { parsePlanInput, type CostModel } from '@/lib/agent/plan';
 import { RULE_LIMITS } from '@/lib/agent/rules';
@@ -66,7 +65,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const [tape, earningsSyncedAt] = await Promise.all([getTape(), getEarningsSyncedAt()]);
+    const tape = await getTape();
     const costs = new Map<string, CostModel | null>();
     await Promise.all(
       targets.map(async (t) => {
@@ -79,7 +78,6 @@ export async function POST(request: Request) {
       tape,
       (s) => getStock(s),
       costs,
-      earningsSyncedAt,
       swapFee()?.bps ?? 0,
     );
     await countRuleCheckBriefly(!!plan.picks);

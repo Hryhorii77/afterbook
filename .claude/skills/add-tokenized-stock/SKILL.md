@@ -126,6 +126,8 @@ grep -rnE "\bten\b|10 stocks" app lib README.md | grep -v "^app/(light)/baskets/
 - Run `npm run generate-agents-md` and commit `docs/agents/AGENTS.md` and `docs/agents/llms.txt`: /AGENTS.md lists every tracked token and pool, and the test and CI check fail until the committed copies match.
 - Add the token + pool row to the README's contract address table, and
   note the verification date in "Why the math is done the way it is".
+- Add the symbol to `lib/stocks/earningsDates.ts` (the company's own announced date, or `next: null` with the page checked);
+  `tests/earningsDates.test.ts` fails without it.
 - The earnings/history/trend data for a new symbol starts empty and
   fills in as samples accumulate. Expect, for a brand-new token: a
   "New · Nd" pill instead of a trend chart until it has 3 days of

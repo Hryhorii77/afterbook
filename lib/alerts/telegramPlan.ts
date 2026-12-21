@@ -2,6 +2,7 @@
 // (lib/agent/runPlan.ts, fixed words, never Claude), saved as a plan link (via 'telegram') that opens on
 // afterbook.app, where the person connects their own wallet and signs each buy after the checks run again. The bot
 // itself never asks for a wallet or a signature. Pure parts here; the webhook runs the plan and saves the link.
+import { caveatLine } from '../agent/earningsCaveat';
 import type { Plan, PlanInput } from '../agent/plan';
 import { AUTO_PICK_HOLD } from '../agent/limits';
 
@@ -40,6 +41,7 @@ export function planReplyText(plan: Plan, input: Pick<PlanInput, 'maxPremiumBp' 
     }
     return `• ${l.symbol}: ${l.verdict}. ${l.decidedBy ?? l.reasons[0] ?? ''}`.trimEnd();
   });
+  const caveat = caveatLine(plan.legs, plan.legs.filter((l) => l.verdict === 'buy').map((l) => l.symbol));
   const tail = url
     ? [
         `Open to sign: ${url}`,
@@ -49,8 +51,9 @@ export function planReplyText(plan: Plan, input: Pick<PlanInput, 'maxPremiumBp' 
   return [
     `Plan for ${usd(plan.budgetUsd)} (${plan.session.label}):`,
     ...lines,
+    ...(caveat ? [caveat] : []),
     ...tail,
-    `Limits used: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of earnings (the /plan page’s defaults; change them there).`,
+    `Limits used: at most ${pct(input.maxPremiumBp)} over the real stock, ${pct(input.maxCostBp)} to trade, and wait within ${input.earningsDays} days of an announced earnings date (the /plan page’s defaults; change them there).`,
     'Not available in the US or its territories. Checked by code, not advice.',
   ].join('\n');
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { caveatIn, caveatLine } from '../lib/agent/earningsCaveat';
 import { parsePlanInput, screen, sizeLegs, summarize, fallbackExplanation, type CostModel, type PlanInput } from '../lib/agent/plan';
 import type { TapeResult, TapeRow } from '../lib/market/tape';
 
@@ -76,19 +77,37 @@ describe('screen', () => {
     expect(leg.verdict).toBe('wait');
     expect(leg.reasons[0]).toMatch(/below the cash price, over 3.0% \(300.0 bp\) either way: the pool’s price may be stale/);
   });
-  it('says no earnings report is due only after a full calendar scan in the last 36 hours', () => {
-    const tape = { rows: [row({ nextEarningsDate: null })], session: session('open') };
-    const now = 1_800_000_000_000;
-    const [fresh] = screen(input({ symbols: ['NVDAc'] }), tape, now - 20 * 3_600_000, now);
-    expect(fresh.verdict).toBe('buy');
-    expect(fresh.reasons.join(' ')).toMatch(/NVDA has no earnings report on the calendar in the next 14 days\./);
-    // A stale scan, or none on record (a failed day keeps the time from moving): absence proves nothing.
-    for (const syncedAt of [now - 40 * 3_600_000, null]) {
-      const [leg] = screen(input({ symbols: ['NVDAc'] }), tape, syncedAt, now);
-      expect(leg.reasons.join(' ')).toMatch(/Couldn’t confirm NVDA’s earnings date: the calendar wasn’t fully checked in the last 36 hours\. Check it before buying\./);
-    }
-    const [ignored] = screen(input({ symbols: ['NVDAc'], earningsDays: 0 }), tape, null, now);
-    expect(ignored.reasons.join(' ')).not.toMatch(/earnings/);
+  it('says what it knows about the next report, and never that none is due', () => {
+    const say = (over: Partial<TapeRow>, days = 2) =>
+      screen(input({ symbols: ['NVDAc'], earningsDays: days }), { rows: [row(over)], session: session('open') })[0];
+    const none = say({ earningsCheckedOn: '2026-11-08' });
+    expect(none.verdict).toBe('buy');
+    expect(none.reasons.join(' ')).toMatch(/No announced date found for NVDA’s next earnings report \(checked 2026-11-08; one may have been announced since\)\./);
+    // A check that is too old (or none): absence proves nothing.
+    for (const earningsCheckedOn of [null, undefined])
+      expect(say({ earningsCheckedOn }).reasons.join(' ')).toMatch(/Couldn’t confirm NVDA’s earnings date: our last check is too old\. Check it before buying\./);
+    const later = say({ nextEarningsDate: '2026-11-19', earningsCheckedOn: '2026-11-08' });
+    expect(later.verdict).toBe('buy');
+    expect(later.reasons.join(' ')).toMatch(/NVDA reports earnings on 2026-11-19, 10 days away \(checked 2026-11-08\)\./);
+    // A known date whose check is overdue still blocks inside the wait; outside it, it isn't stated as fact.
+    const overdue = say({ nextEarningsDate: '2026-11-10', earningsCheckedOn: null });
+    expect(overdue.verdict).toBe('wait');
+    expect(overdue.decidedBy).toMatch(/^NVDA’s earnings were announced for tomorrow \(2026-11-10; we couldn’t confirm it/);
+    expect(say({ nextEarningsDate: '2026-11-10', earningsCheckedOn: '2026-11-08' }).decidedBy).toMatch(/^NVDA reports earnings tomorrow \(2026-11-10\); you asked/);
+    // Rows from just before New York's midnight: yesterday's date is never "-1 days away".
+    const passed = say({ nextEarningsDate: '2026-11-08', earningsCheckedOn: '2026-11-07' });
+    expect(passed.reasons.join(' ')).not.toMatch(/-1 days|days away/);
+    expect(caveatIn(passed)).toMatch(/^Couldn’t confirm NVDA’s earnings date: the last one we had \(2026-11-08\) has passed/);
+    expect(caveatLine([passed], ['NVDAc'])).toMatch(/the last one we had, 2026-11-08, has passed/);
+    const unsure = say({ nextEarningsDate: '2026-11-19', earningsCheckedOn: null });
+    expect(unsure.verdict).toBe('buy');
+    expect(caveatIn(unsure)).toMatch(/^Couldn’t confirm NVDA’s earnings date: it was announced for 2026-11-19, 10 days away, but our last check is too old/);
+    expect(caveatIn(none)).toMatch(/^No announced date found/);
+    expect(caveatIn(later)).toBeNull();
+    expect(caveatLine([none, later], ['NVDAc'])).toMatch(/^No announced earnings date found for NVDAc \(checked \d{4}-\d\d-\d\d\)\. A report may be close: check before buying\.$/);
+    expect(caveatLine([unsure], ['NVDAc'])).toBe('Couldn’t confirm the earnings date for NVDAc (announced for 2026-11-19, but our last check is too old). A report may be close: check before buying.');
+    expect(caveatLine([later], ['NVDAc'])).toBeNull();
+    expect(say({ earningsCheckedOn: null }, 0).reasons.join(' ')).not.toMatch(/earnings/);
   });
   it('skips thin pools and stale prices', () => {
     const tape = { rows: [row({ depthUsd: 100_000 }), row({ symbol: 'AAPLc', cashStale: true })], session: session('open') };
@@ -165,7 +184,7 @@ describe('sizeLegs', () => {
     expect(legs[0].decidedBy).toMatch(/^Your \$10 split over 2 stocks/);
   });
   it('keeps the first blocking reason when a wait also has earnings inside the window', () => {
-    const t = { rows: [row({ basisBp: 80, nextEarningsDate: '2026-11-10' })], session: session('open') };
+    const t = { rows: [row({ basisBp: 80, nextEarningsDate: '2026-11-10', earningsCheckedOn: '2026-11-08' })], session: session('open') };
     const [leg] = screen(input({ symbols: ['NVDAc'] }), t);
     expect(leg.verdict).toBe('wait');
     expect(leg.decidedBy).toMatch(/more than the 0\.50%/);

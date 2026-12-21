@@ -68,7 +68,7 @@ const input = (over: Partial<BriefInput> = {}): BriefInput => ({
   ...over,
 });
 
-const run = (i: BriefInput, steady: Map<string, SteadyDepth>, rows = allRows(), costs = costsFor()) => buildBrief(i, tape(rows), steady, costs, NOW, 0, NOW);
+const run = (i: BriefInput, steady: Map<string, SteadyDepth>, rows = allRows(), costs = costsFor()) => buildBrief(i, tape(rows), steady, costs, 0, NOW);
 
 describe('BRIEF_LIMITS', () => {
   it('match the basket buy it hands over to', () => {
@@ -352,7 +352,7 @@ describe('buildBrief', () => {
     expect(b.steps.map((s) => [s.symbols.length, s.label])).toEqual([
       [7, 'Theme “AI chips”: stocks on Afterbook'],
       [5, 'with a pool over $250,000 in every reading of the last 3 hours'],
-      [5, 'that pass your price and earnings limits'],
+      [5, 'that pass your price limits and any announced earnings date'],
       [4, 'the 4 with the deepest pools (a basket holds at most 4)'],
     ]);
     // A cut by the cost limit is a step of its own too.
@@ -428,7 +428,7 @@ describe('refilling the basket', () => {
     expect(b.steps.map((s) => [s.symbols.length, s.label])).toEqual([
       [7, 'Theme “AI chips”: stocks on Afterbook'],
       [5, 'with a pool over $250,000 in every reading of the last 3 hours'],
-      [5, 'that pass your price and earnings limits'],
+      [5, 'that pass your price limits and any announced earnings date'],
       [4, 'within your cost limit'],
     ]);
   });
@@ -455,11 +455,11 @@ describe('refilling the basket', () => {
   it('builds only from the stocks the route read cost models for, and lists every other one once', () => {
     const steady = steadyOf({}, 2_000_000); // every stock deep: Any theme, ties by symbol
     const i = input({ theme: 'Any', minStocks: 4 });
-    const short = briefShortlist(i, tape(allRows()), steady, NOW, NOW);
+    const short = briefShortlist(i, tape(allRows()), steady);
     expect(short).toHaveLength(BRIEF_LIMITS.maxCandidates);
     // As the route does: cost models for the shortlist only. The 4 deepest are over the limit.
     const costs = new Map<string, CostModel | null>(short.map((s, k) => [s, k < 4 ? over : linear]));
-    const b = buildBrief(i, tape(allRows()), steady, costs, NOW, 0, NOW);
+    const b = buildBrief(i, tape(allRows()), steady, costs, 0, NOW);
     expect(b.picks?.map((p) => p.symbol)).toEqual(short.slice(4, 8));
     expect(b.dropped.filter((d) => /couldn’t be read/.test(d.why))).toEqual([]);
     const seen = b.dropped.map((d) => d.symbol);
@@ -500,7 +500,7 @@ describe('refilling the basket', () => {
   });
 
   it('a swap fee over the limit is named as the cause, not the pools', () => {
-    const b = buildBrief(input({ minStocks: 2, maxCostBp: 20 }), tape(allRows()), steadyOf({ NVDAc: 2_000_000, MUc: 1_500_000 }, 0), costsFor(), NOW, 25, NOW);
+    const b = buildBrief(input({ minStocks: 2, maxCostBp: 20 }), tape(allRows()), steadyOf({ NVDAc: 2_000_000, MUc: 1_500_000 }, 0), costsFor(), 25, NOW);
     expect(b.shortfall).toBe('Afterbook’s 0.25% swap fee alone is over your 0.2% limit on what you’ll pay to trade, so there is no basket.');
   });
 
@@ -516,7 +516,7 @@ describe('refilling the basket', () => {
     const b = run(input({ minStocks: 2, budgetUsd: 10, cashPct: 50 }), steadyOf(aiChips, 0));
     expect(b.picks).toBeNull();
     expect(b.steps.map((s) => s.symbols.length)).toEqual([7, 5, 5]);
-    expect(b.steps.at(-1)?.label).toBe('that pass your price and earnings limits');
+    expect(b.steps.at(-1)?.label).toBe('that pass your price limits and any announced earnings date');
     expect(b.shortfall).toMatch(/^Your \$5\.00 to invest is too little/);
   });
 

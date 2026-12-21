@@ -8,6 +8,7 @@ import { useRef, useState } from 'react';
 import Link from 'next/link';
 import type { GeoInfo } from '@/lib/server/geo';
 import type { Brief } from '@/lib/agent/brief';
+import { caveatIn } from '@/lib/agent/earningsCaveat';
 import { BRIEF_LIMITS, EARNINGS_OPTIONS, PLAN_LIMITS } from '@/lib/agent/limits';
 import { PROFILES, SECTORS, THEMES, type Sector } from '@/lib/stocks/sectors';
 import { getStock } from '@/lib/stocks/tokens';
@@ -246,6 +247,7 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
             <ul className="plan-legs">
               {brief.picks.map((p) => {
                 const profile = PROFILES[p.symbol];
+                const caveat = caveatIn(brief.legs.find((l) => l.symbol === p.symbol));
                 return (
                   <li key={p.symbol} className="plan-leg plan-leg-buy">
                     <div className="plan-leg-head">
@@ -280,6 +282,7 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                     </dl>
                     <ul className="plan-reasons">
                       {profile?.note && <li>{profile.note}</li>}
+                      {caveat && <li>{caveat}</li>}
                       <li>
                         Pool depth: the lowest Afterbook read {short(p.depthSinceMs) ? `since ${time(p.depthSinceMs!)}` : 'in the last 3 hours'}, newest reading {time(p.depthAsOfMs)}. Prices: the pool and the cash market, read just now.
                       </li>
