@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { redis } from '@/lib/server/redis';
 import { sendTelegramMessage, sendTelegramMessageOk } from '@/lib/alerts/telegram';
 import { packReport, type ReportPiece } from '@/lib/alerts/telegramChunks';
-import { fetchPublishedStockList, diffAgainstTracked, verifyCandidate, lowestRecentDepthUsd, recentWindowStart, type CandidateResult } from '@/lib/stocks/discovery';
-import { usdCompact } from '@/lib/format';
+import { fetchPublishedStockList, diffAgainstTracked, verifyCandidate, lowestRecentDepthUsd, recentWindowStart, checkPoolPrice, type CandidateResult } from '@/lib/stocks/discovery';
+import { usd, usdCompact } from '@/lib/format';
 import { cronAuthorized } from '@/lib/server/sharedSecret';
 import { saveDirectoryPools } from '@/lib/stocks/stockDirectory';
 import { fetchCoinbaseStockList } from '@/lib/stocks/coinbaseStockList';
@@ -43,6 +43,9 @@ const CONCURRENCY = 8;
 const STEADY_CHECK_FROM_USD = 50_000;
 const STEADY_HOURS = 3;
 const STEADY_CONCURRENCY = 3;
+
+/** A share price for the digest: cents under $1,000, compact above (a mispriced pool can read $21.3M a share). */
+const sharePrice = (n: number) => (n < 1000 ? usd(n) : usdCompact(n));
 
 async function inChunks<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
@@ -160,7 +163,22 @@ export async function GET(request: NextRequest) {
   const steadyEnd = new Date();
   const hhmm = (d: Date) => d.toISOString().slice(11, 16);
   const steadyWindow = `${hhmm(new Date(steadyEnd.getTime() - STEADY_HOURS * 3_600_000))}–${hhmm(steadyEnd)} UTC ${steadyEnd.toISOString().slice(0, 10)}`;
-  await inChunks(toCheck, STEADY_CONCURRENCY, async (c) => {
+  // First the pool's price against the real stock's (checkPoolPrice, 2026-12-21): a pool more than twice off has
+  // depth that isn't real (HTZc read $1.23M at $21.3M a share with about $1 of USDC), so it shows as unreadable,
+  // gets no snippet, skips the log reads and leaves the liquid set, so a real deep pool later is reported again.
+  const mispriced = new Map<string, string>();
+  const unpriced = new Set<string>();
+  await inChunks(toCheck, CONCURRENCY, async (c) => {
+    const p = await checkPoolPrice(c.r!.stock!).catch(() => ({ kind: 'unknown' as const }));
+    if (p.kind === 'mismatch') {
+      mispriced.set(c.t.symbol, `pool prices it at ${sharePrice(p.poolUsd)} a share against ${sharePrice(p.stockUsd)}: depth not real`);
+      console.error(`[discover-tokens] ${c.t.symbol}: pool price ${p.poolUsd} vs stock ${p.stockUsd}; depth ${c.r!.depthUsd} not used`);
+      c.r!.depthUsd = null;
+    } else if (p.kind === 'unknown') {
+      unpriced.add(c.t.symbol);
+    }
+  });
+  await inChunks(toCheck.filter((c) => !mispriced.has(c.t.symbol)), STEADY_CONCURRENCY, async (c) => {
     try {
       if (fromBlock == null) throw new Error('block window unreadable');
       c.r!.depthUsd = Math.min(c.r!.depthUsd ?? Infinity, await lowestRecentDepthUsd(c.r!.stock!, STEADY_HOURS, undefined, fromBlock));
@@ -180,9 +198,16 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // A token once reported liquid whose pool is now mispriced leaves the liquid set, so a real deep pool is reported.
+  if (!dry && redis && mispriced.size > 0) {
+    const [first, ...rest] = [...mispriced.keys()];
+    await redis.srem(LIQUID_NOTIFIED_KEY, first, ...rest).catch((err) => console.error('[discover-tokens] liquid set', err));
+  }
+
   const withPool = checked.filter((c) => c.r?.snippet);
   const noPool = checked.length - withPool.length;
-  const liquid = (c: (typeof checked)[number]) => (c.r?.depthUsd ?? 0) >= SNIPPET_MIN_DEPTH_USD && !unsteady.has(c.t.symbol);
+  const liquid = (c: (typeof checked)[number]) =>
+    (c.r?.depthUsd ?? 0) >= SNIPPET_MIN_DEPTH_USD && !unsteady.has(c.t.symbol) && !unpriced.has(c.t.symbol) && !mispriced.has(c.t.symbol);
 
   // New this run: first time with a pool, or first time that pool is liquid.
   const newPool = withPool.filter((c) => !poolSeen.has(c.t.symbol));
@@ -205,7 +230,7 @@ export async function GET(request: NextRequest) {
     });
     for (const c of [...reportable].sort((a, b) => (b.r?.depthUsd ?? -1) - (a.r?.depthUsd ?? -1))) {
       pieces.push({
-        text: `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}`,
+        text: `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}${mispriced.has(c.t.symbol) ? ` (${mispriced.get(c.t.symbol)})` : ''}${unpriced.has(c.t.symbol) ? " (the stock's own price couldn't be read, so no snippet)" : ''}`,
         keys: [`pool:${c.t.symbol}`],
       });
     }

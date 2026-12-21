@@ -11,6 +11,8 @@ const H = vi.hoisted(() => ({
   calls: 0,
   sent: [] as string[],
   list: [] as Record<string, unknown>[],
+  depth: 40_000,
+  price: { kind: 'ok', poolUsd: 1, stockUsd: 1 } as { kind: string; poolUsd?: number; stockUsd?: number },
 }));
 
 vi.mock('@/lib/server/redis', () => ({
@@ -20,6 +22,10 @@ vi.mock('@/lib/server/redis', () => ({
       const s = H.sets.get(k) ?? new Set<string>();
       m.forEach((x) => s.add(x));
       H.sets.set(k, s);
+      return m.length;
+    },
+    srem: async (k: string, ...m: string[]) => {
+      m.forEach((x) => H.sets.get(k)?.delete(x));
       return m.length;
     },
     del: async () => 1,
@@ -60,15 +66,18 @@ vi.mock('@/lib/stocks/coinbaseListGuard', () => ({
 }));
 vi.mock('@/lib/stocks/discovery', async (orig) => ({
   ...(await orig<typeof import('../lib/stocks/discovery')>()),
-  // Under the $50k steady-check line, so no chain reads.
+  // Under the $50k steady-check line by default, so no chain reads.
   verifyCandidate: async (symbol: string, tokenAddress: `0x${string}`) => ({
     symbol,
     tokenAddress,
-    depthUsd: 40_000,
+    depthUsd: H.depth,
     poolAddress: '0x0000000000000000000000000000000000000001',
     snippet: '{ … }',
     stock: { symbol },
   }),
+  checkPoolPrice: async () => H.price,
+  recentWindowStart: async () => 1n,
+  lowestRecentDepthUsd: async () => H.depth,
 }));
 
 import { NextRequest } from 'next/server';
@@ -85,6 +94,8 @@ describe('discover-tokens digest delivery', () => {
     H.accept = null;
     H.calls = 0;
     H.list = ONE;
+    H.depth = 40_000;
+    H.price = { kind: 'ok', poolUsd: 1, stockUsd: 1 };
   });
 
   it('leaves the tokens unreported when Telegram refuses the digest, and reports them on the next run', async () => {
@@ -134,5 +145,34 @@ describe('discover-tokens digest delivery', () => {
     expect(second).toMatchObject({ ok: true, reported: 150 - marked.size });
     expect(H.sets.get('discover:notified')!.size).toBe(150);
     for (const s of marked) expect(H.sent.join('\n')).not.toContain(`${s} — `);
+  });
+
+  // HTZc on 2026-12-21: $1.23M of "depth" at $21.3M a share (Hertz at $0.99), about $1 of USDC.
+  it('treats a mispriced pool as unreadable: no snippet, shown as not real, and out of the liquid set', async () => {
+    H.depth = 1_232_588;
+    H.price = { kind: 'mismatch', poolUsd: 21_327_059, stockUsd: 0.99 };
+    H.sets.set('discover:liquid', new Set(['HTZc', 'TTWOc']));
+    const res = await run();
+    expect(res).toMatchObject({ ok: true, reported: 1, snippets: 0 });
+    const digest = H.sent.join('\n');
+    expect(digest).toContain('HTZc — Hertz Global Holdings, Inc. — depth unreadable (pool prices it at $21.33M a share against $0.99: depth not real)');
+    expect(digest).not.toContain('Ready-to-paste');
+    expect([...H.sets.get('discover:liquid')!]).toEqual(['TTWOc']);
+  });
+
+  it('gives no snippet when the stock\'s own price can\'t be read', async () => {
+    H.depth = 1_000_000;
+    H.price = { kind: 'unknown' };
+    const res = await run();
+    expect(res).toMatchObject({ ok: true, reported: 1, snippets: 0 });
+    expect(H.sent.join('\n')).toContain("$1.00M depth (the stock's own price couldn't be read, so no snippet)");
+  });
+
+  it('still sends a snippet for a deep pool priced like the stock', async () => {
+    H.depth = 1_000_000;
+    H.price = { kind: 'ok', poolUsd: 41, stockUsd: 40 };
+    const res = await run();
+    expect(res).toMatchObject({ ok: true, reported: 1, snippets: 1 });
+    expect(H.sent.some((t) => t.startsWith('Ready-to-paste STOCKS entry for HTZc'))).toBe(true);
   });
 });

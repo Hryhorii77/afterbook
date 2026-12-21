@@ -53,6 +53,8 @@ can be initialised at a nonsense price that reads as astronomically deep
 (`verifyCandidate` rejects those as "depth unreadable"). Don't add a name
 on the strength of "it exists" — add it when depth is real.
 
+**Check the pool's price against the real stock's** (`checkPoolPrice` in `lib/stocks/discovery.ts`; the daily job runs it on every pool over $50k since 2026-12-21). Depth is valued at the pool's own price, so a pool set to a nonsense price with a few tokens left in it reads as deep, and the three-hour low doesn't catch it (it uses the same price). HTZc read $1.23M on 2026-12-21 at $21.3M a share, against Hertz at $0.99, with about $1 of USDC in the pool. Also look at `poolDepth(...).usdcUsd`: a pool with almost no USDC can't take a sell.
+
 ## 2. Get on-chain verification
 
 If the candidate came from the digest, its snippet already has

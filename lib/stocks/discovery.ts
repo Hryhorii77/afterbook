@@ -88,6 +88,39 @@ export async function readDepthUsd(stock: CbStock, client = getClient()): Promis
   return Number.isFinite(total) && total >= 0 && total < 1e10 ? total : null;
 }
 
+/** How far a pool's price may sit from the real stock's before its depth is treated as not real: half or double.
+ *  A real pool tracks the stock within a few percent, even over a weekend. */
+export const POOL_PRICE_MAX_RATIO = 2;
+
+/** True when the pool's price is more than POOL_PRICE_MAX_RATIO away from the stock's, either way. */
+export function poolPriceMismatch(poolUsd: number, stockUsd: number): boolean {
+  if (!(poolUsd > 0) || !(stockUsd > 0) || !Number.isFinite(poolUsd) || !Number.isFinite(stockUsd)) return true;
+  const ratio = poolUsd / stockUsd;
+  return ratio > POOL_PRICE_MAX_RATIO || ratio < 1 / POOL_PRICE_MAX_RATIO;
+}
+
+export type PoolPriceCheck =
+  | { kind: 'ok'; poolUsd: number; stockUsd: number }
+  | { kind: 'mismatch'; poolUsd: number; stockUsd: number }
+  | { kind: 'unknown' };
+
+/**
+ * The pool's price against the real stock's last price (Yahoo, as the tape reads it), 2026-12-21. A pool's depth is
+ * valued at its own price, so a pool set to a nonsense price with a few tokens left in it reads as deep: HTZc's
+ * read $1.23M at $21.3M a share (Hertz traded at $0.99) with about $1 of USDC, and was reported liquid. 'unknown'
+ * when the stock's price can't be read (a ticker Yahoo names differently, say): no snippet then.
+ */
+export async function checkPoolPrice(
+  stock: CbStock,
+  client = getClient(),
+  fetchStockUsd: (ticker: string) => Promise<number | null> = async (t) => (await (await import('../market/tape')).fetchCashPrice(t))?.price ?? null,
+): Promise<PoolPriceCheck> {
+  const [state, stockUsd] = await Promise.all([readPoolState(stock, client), fetchStockUsd(stock.cashTicker).catch(() => null)]);
+  if (stockUsd == null || !(stockUsd > 0)) return { kind: 'unknown' };
+  const poolUsd = midPriceUsd(state, stock);
+  return poolPriceMismatch(poolUsd, stockUsd) ? { kind: 'mismatch', poolUsd, stockUsd } : { kind: 'ok', poolUsd, stockUsd };
+}
+
 /** Log reads in flight per pool: three hours is about 27 calls of 2,000 blocks after Denim. */
 const LOG_CONCURRENCY = 6;
 const POOL_LIQUIDITY_EVENTS = parseAbi([
