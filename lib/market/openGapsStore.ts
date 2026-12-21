@@ -89,10 +89,11 @@ export async function getOpenGaps(): Promise<SavedOpenGaps | null> {
 /** How long the live part may wait for the tape (cached in-process for 20 s; a cold build reads every pool). */
 const TAPE_WAIT_MS = 3000;
 
-/** The tape's rows, or null after TAPE_WAIT_MS (the timer is cleared either way). */
+/** The tape's rows, or null after TAPE_WAIT_MS (the timer is cleared either way) or when the build failed and the tape
+ *  carried old rows over, onchain prices included: they aren't the gap now, however old they are. */
 export async function liveRows(waitMs = TAPE_WAIT_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), waitMs)));
   const tape = await Promise.race([getTape().catch(() => null), late]).finally(() => clearTimeout(timer));
-  return tape?.rows ?? null;
+  return tape && !tape.error ? tape.rows : null;
 }

@@ -58,6 +58,10 @@ type Row = Pick<TapeRow, 'symbol' | 'onchainMidUsd' | 'multiplier' | 'multiplier
 const EMPTY: SavedGapAlerts = { at: 0, open: '', state: {}, seen: {}, refs: { open: '', prices: {} }, missed: {}, events: [] };
 const nextOpenIso = (now: number) => getNextOpen(new Date(now)).toISOString();
 
+/** Just before the market shuts, a token this many times the stock's price (or its inverse) is a split one side hasn't
+ *  counted yet (3-for-2 is the smallest common one), not a gap. */
+const SPLIT_RATIO = 1.4;
+
 /** A trade older than this isn't the stock's price now. */
 const REF_MAX_AGE_MS = 10 * 60_000;
 
@@ -65,7 +69,8 @@ const REF_MAX_AGE_MS = 10 * 60_000;
  *  measured against. The tape's own gap while the market is shut is against the 4 pm close, so a stock that moved after
  *  hours would read as a gap all night. Only an after-hours trade at most 10 minutes old counts, never the close or an
  *  older price: the stock may have moved since (code reviews of #315). Every stock with a pool of $250k or more traded to
- *  7:56 pm or later on Dec 15-18, 2026. One without such a trade has no reference that night and isn't checked. */
+ *  7:56 pm or later on Dec 15-18, 2026. One without such a trade has no reference that night and isn't checked.
+ *  Nor has one whose token and stock are a split apart: checked here, so a real move later that night has no limit. */
 export function catchRefs(prev: SavedGapAlerts | null, rows: Row[], now: number): SavedGapAlerts {
   const base = prev ?? EMPTY;
   const open = nextOpenIso(now);
@@ -73,28 +78,26 @@ export function catchRefs(prev: SavedGapAlerts | null, rows: Row[], now: number)
   for (const r of rows) {
     if (r.cashPriceType !== 'after-hours' || r.cashStale || !(r.cashLastUsd != null && r.cashLastUsd > 0)) continue;
     if (r.cashAsOfMs == null || now - r.cashAsOfMs > REF_MAX_AGE_MS || r.multiplier == null || r.multiplierRead === false) continue;
+    const ratio = (r.onchainMidUsd ?? 0) / r.cashLastUsd;
+    if (ratio >= SPLIT_RATIO || ratio <= 1 / SPLIT_RATIO) continue;
     prices[r.symbol] = { usd: r.cashLastUsd, at: r.cashAsOfMs, multiplier: r.multiplier };
   }
   return { ...base, refs: { open, prices } };
 }
 
-/** A price this many times the other (or its inverse) is a split one side hasn't counted yet (3-for-2 is the smallest
- *  common one), not a gap. */
-const SPLIT_RATIO = 1.4;
-
 /** The gap in bp against the price caught before this break, or null when it can't be trusted: no price, the token's
  *  multiplier unread, or changed since the price was caught (a split or a dividend took effect, so the two prices are no
- *  longer per the same share), or a ratio only a split explains. */
+ *  longer per the same share). */
 export function gapFromRef(r: Pick<Row, 'symbol' | 'onchainMidUsd' | 'multiplier' | 'multiplierRead'>, refs: SavedGapAlerts['refs'], open: string): number | null {
   const ref = refs.open === open ? refs.prices[r.symbol] : undefined;
   if (!ref || !(r.onchainMidUsd != null && r.onchainMidUsd > 0) || r.multiplierRead === false || r.multiplier == null) return null;
   if (Math.abs(r.multiplier / ref.multiplier - 1) > 1e-4) return null;
-  const ratio = r.onchainMidUsd / ref.usd;
-  return ratio >= SPLIT_RATIO || ratio <= 1 / SPLIT_RATIO ? null : (ratio - 1) * 10_000;
+  return (r.onchainMidUsd / ref.usd - 1) * 10_000;
 }
 
-/** The next saved value after one run while the market is shut, or null when under half the stocks due a check could be read (the
- *  real prices weren't caught, or the chain is down): `at` then stays old and the route answers 503, never "nothing new".
+/** The next saved value after one run while the market is shut, or null when no stock has a price to be measured against or
+ *  under half of those that do could be read (the chain is down): `at` then stays old and the route answers 503, never
+ *  "nothing new". A stock without such a price is in `notChecked`; it doesn't stop the others.
  *  A stock with no usable reading (or a thin or one-sided pool) keeps its state, so a blip neither alerts nor re-arms. */
 export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: number): SavedGapAlerts | null {
   const base = prev ?? EMPTY;
@@ -115,8 +118,8 @@ export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: num
   let read = 0;
   for (const r of rows) {
     const gap = gapFromRef(r, base.refs, open);
-    // A thin pool is never checked, so it doesn't count either way; an unread depth does.
-    if (r.depthUsd != null && isThinPool(r)) continue;
+    // A thin pool, or a stock without a price caught for this break, doesn't count either way; an unread depth does.
+    if ((r.depthUsd != null && isThinPool(r)) || base.refs.open !== open || !base.refs.prices[r.symbol]) continue;
     due++;
     if (gap == null || r.depthUsd == null) continue;
     read++;

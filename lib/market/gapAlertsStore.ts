@@ -31,7 +31,7 @@ export async function recordGapAlerts(tape: Pick<TapeResult, 'rows' | 'error'>, 
   const prev = isSavedGapAlerts(v) ? v : null;
   const next = shut ? nextGapAlerts(prev, tape.rows, now) : catchRefs(prev, tape.rows, now);
   if (!next) {
-    console.error('[gap alerts] under half the stocks could be checked; nothing saved');
+    console.error('[gap alerts] no prices caught before the break, or under half of those stocks readable; nothing saved');
     return null;
   }
   await redis.set(KEY, next, { ex: TTL_S });

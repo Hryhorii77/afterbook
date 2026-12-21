@@ -50,6 +50,10 @@ describe('/api/v1/x402/open-gaps', () => {
     const b = await (await call('?symbol=TSLAc')).json();
     expect(b).toMatchObject({ symbol: 'TSLAc', now: null, summary: null, opens: [] });
   });
+  it('rows carried over from a failed build are not the gap now', async () => {
+    fx.tape = { ...(fx.tape as object), error: 'live fetch failed, showing last known values' } as never;
+    expect((await (await call('?symbol=NVDAc')).json()).now).toBeNull();
+  });
   it('refuses an unknown symbol or parameter (400), and answers 503 before the first day’s data (neither is charged)', async () => {
     expect((await call('?symbol=NOPE')).status).toBe(400);
     expect((await call('?symbol=NVDAc&days=7')).status).toBe(400);
