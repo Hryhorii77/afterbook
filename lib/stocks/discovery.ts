@@ -79,6 +79,8 @@ export interface CandidateResult {
   snippet: string | null;
   /** The pool as a CbStock, for re-reading its depth (`readDepthUsd`); null without a usable pool. */
   stock: CbStock | null;
+  /** Its only pools list the stock first, which the price maths can't read yet (2026-12-21): a pool, not "no pool". */
+  stockFirstOnly?: boolean;
 }
 
 /** One depth read, the tape's calculation; null if the state looks broken (an empty pool
@@ -86,6 +88,57 @@ export interface CandidateResult {
 export async function readDepthUsd(stock: CbStock, client = getClient()): Promise<number | null> {
   const total = poolDepth(await readPoolState(stock, client), stock).totalUsd;
   return Number.isFinite(total) && total >= 0 && total < 1e10 ? total : null;
+}
+
+/** How far a pool's price may sit from the real stock's before its depth is treated as not real: half or double.
+ *  A real pool tracks the stock within a few percent, even over a weekend. */
+export const POOL_PRICE_MAX_RATIO = 2;
+
+/** True when the pool's price is more than POOL_PRICE_MAX_RATIO away from the stock's, either way. */
+export function poolPriceMismatch(poolUsd: number, stockUsd: number): boolean {
+  if (!(poolUsd > 0) || !(stockUsd > 0) || !Number.isFinite(poolUsd) || !Number.isFinite(stockUsd)) return true;
+  const ratio = poolUsd / stockUsd;
+  return ratio > POOL_PRICE_MAX_RATIO || ratio < 1 / POOL_PRICE_MAX_RATIO;
+}
+
+/** The least USDC a candidate's pool must hold, as a share of its depth, before it counts as liquid: a pool with
+ *  almost no USDC can't take a sell, whatever its depth reads. The real deep pools held 18-48% on 2026-12-21
+ *  (MSTRc lowest); HTZc held $1 of $1.23M. */
+export const MIN_USDC_SHARE = 0.05;
+
+export type PoolPriceCheck =
+  | { kind: 'ok'; poolUsd: number; stockUsd: number; usdcUsd: number; totalUsd: number }
+  | { kind: 'mismatch'; poolUsd: number; stockUsd: number; usdcUsd: number; totalUsd: number }
+  | { kind: 'thinUsdc'; poolUsd: number; stockUsd: number | null; usdcUsd: number; totalUsd: number }
+  | { kind: 'unknown'; reason: 'price' | 'reserves'; usdcUsd: number; totalUsd: number };
+
+/**
+ * The pool's price against the real stock's last price (Yahoo, as the tape reads it) and its USDC side, 2026-12-21.
+ * A pool's depth is valued at its own price, so a pool set to a nonsense price with a few tokens left in it reads as
+ * deep: HTZc's read $1.23M at $21.3M a share (Hertz traded at $0.99) with about $1 of USDC, and was reported liquid.
+ * - 'thinUsdc': under MIN_USDC_SHARE of its depth in USDC (checked first: it needs no outside price).
+ * - 'mismatch': more than POOL_PRICE_MAX_RATIO from the stock's price. Either the pool is mispriced or Yahoo's
+ *   ticker is another security (a symbol reused on another exchange): the digest says to check both.
+ * - 'unknown': the stock's price can't be read ('price'), or the pool's USDC or stock balance can't ('reserves'): a
+ *   failed read is not an empty pool, so it never counts as thin. None of these gets a snippet.
+ */
+export async function checkPoolPrice(
+  stock: CbStock,
+  client = getClient(),
+  fetchStockUsd: (ticker: string) => Promise<number | null> = async (t) => (await (await import('../market/tape')).fetchCashPrice(t))?.price ?? null,
+): Promise<PoolPriceCheck> {
+  const [state, stockUsd] = await Promise.all([readPoolState(stock, client), fetchStockUsd(stock.cashTicker).catch(() => null)]);
+  const { usdcUsd, totalUsd } = poolDepth(state, stock);
+  if (state.reservesRead && (!state.reservesRead.usdc || !state.reservesRead.stock)) return { kind: 'unknown', reason: 'reserves', usdcUsd, totalUsd };
+  return classifyPool({ poolUsd: midPriceUsd(state, stock), stockUsd, usdcUsd, totalUsd });
+}
+
+/** checkPoolPrice's decision, from numbers already read. */
+export function classifyPool({ poolUsd, stockUsd, usdcUsd, totalUsd }: { poolUsd: number; stockUsd: number | null; usdcUsd: number; totalUsd: number }): PoolPriceCheck {
+  const price = stockUsd != null && stockUsd > 0 ? stockUsd : null;
+  if (!(totalUsd > 0) || !(usdcUsd >= totalUsd * MIN_USDC_SHARE)) return { kind: 'thinUsdc', poolUsd, stockUsd: price, usdcUsd, totalUsd };
+  if (price == null) return { kind: 'unknown', reason: 'price', usdcUsd, totalUsd };
+  return poolPriceMismatch(poolUsd, price) ? { kind: 'mismatch', poolUsd, stockUsd: price, usdcUsd, totalUsd } : { kind: 'ok', poolUsd, stockUsd: price, usdcUsd, totalUsd };
 }
 
 /** Log reads in flight per pool: three hours is about 27 calls of 2,000 blocks after Denim. */
@@ -211,6 +264,10 @@ export async function verifyCandidate(symbol: string, tokenAddress: `0x${string}
         // Aero's fee is dynamic: the configured value is its 0.05% ceiling, the live one is read per quote.
         pool: { address: pool, factory, token0: token0Side, tickSpacing, feePpm: factory === AERO_CL_FACTORY ? 500 : Number(feeResult.result) },
       };
+      // The price maths (priceFromSqrtX96) and the swap checks assume USDC is token0, true of every tracked pool
+      // (tests/poolPriceCheck.test.ts pins it). A pool listing the stock first would read an inverted price and depth,
+      // so its depth is unknown and it never becomes the snippet's pool (2026-12-21).
+      if (token0Side !== 'USDC') return { stock, depthUsd: null };
       // Depth is context for the digest, not a gate: a failed read just counts as unknown.
       const depthUsd = await readDepthUsd(stock, client).catch(() => null);
       return { stock, depthUsd };
@@ -220,7 +277,11 @@ export async function verifyCandidate(symbol: string, tokenAddress: `0x${string}
   if (usable.length === 0) {
     return { symbol, tokenAddress, depthUsd: null, poolAddress: found[0].pool, snippet: null, stock: null };
   }
-  const best = usable.reduce((a, b) => ((b.depthUsd ?? -1) > (a.depthUsd ?? -1) ? b : a));
+  const usdcFirst = usable.filter((m) => m.stock.pool.token0 === 'USDC');
+  if (usdcFirst.length === 0) {
+    return { symbol, tokenAddress, depthUsd: null, poolAddress: usable[0].stock.pool.address, snippet: null, stock: null, stockFirstOnly: true };
+  }
+  const best = usdcFirst.reduce((a, b) => ((b.depthUsd ?? -1) > (a.depthUsd ?? -1) ? b : a));
   const { stock, depthUsd } = best;
   const poolAddress = stock.pool.address;
 

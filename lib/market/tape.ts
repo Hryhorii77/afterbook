@@ -126,7 +126,7 @@ export function lastBarAfter(result: unknown, afterSec: number, nowSec = Date.no
 // preMarketPrice/postMarketPrice, so the tape compared after-hours onchain prices with the 4pm close
 // and showed an earnings move as a gap (GOOGL 2026-10-28: -1,025 bp against $324.89 while it traded
 // $288 after hours). The newest bar after the regular close is the live extended-hours print.
-async function fetchCashPrice(ticker: string, extended = false): Promise<CashPrice | null> {
+export async function fetchCashPrice(ticker: string, extended = false): Promise<CashPrice | null> {
   const query = extended ? 'interval=1m&range=1d&includePrePost=true' : 'interval=1d&range=1d';
   for (const host of YAHOO_HOSTS) {
     try {
