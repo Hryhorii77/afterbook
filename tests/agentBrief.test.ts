@@ -367,7 +367,7 @@ describe('buildBrief', () => {
     const b = run(input({ cashPct: 10 }), steadyOf({ NVDAc: 2_000_000, MUc: 1_500_000, AMDc: 1_000_000, SKHYc: 60_000 }, 0));
     expect(b.basket?.map((l) => l.weightPct)).toEqual([34, 33, 33]);
     const f = briefFacts(b);
-    expect(f.dropped.find((d) => d.symbol === 'SKHYc')?.name).toBe('SK hynix Inc.');
+    expect(f.droppedExamples.find((d) => d.symbol === 'SKHYc')?.name).toBe('SK hynix Inc.');
     expect(f.cashWhy).toBe(`You asked to keep $100 as cash, and $${b.cashUsd.toLocaleString('en-US')} stays as cash because the weights are whole percents and the amount is rounded down to whole dollars, so no stock gets more than it was sized for.`);
     expect(b.picks?.every((p) => p.sizedDownBy === null)).toBe(true);
     expect(briefFacts(run(input({ cashPct: 10, minStocks: 4 }), steadyOf({}, 2_000_000))).cashWhy).toBeNull();
