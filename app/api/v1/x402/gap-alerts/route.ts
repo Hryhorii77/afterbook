@@ -42,7 +42,8 @@ async function handler(request: NextRequest) {
     since: q.since,
     // Every alert up to `at` is in this answer, so the next call starts there; never earlier than the caller's own time.
     nextSince: Math.max(saved.at, q.since),
-    notChecked: notChecked(saved, q.symbols.length ? q.symbols : STOCKS.map((s) => s.symbol)),
+    stocksNotChecked: notChecked(saved, q.symbols.length ? q.symbols : STOCKS.map((s) => s.symbol)),
+    timesNotChecked: saved.missed.filter((m) => m.to > q.since),
     note: GAP_ALERTS_NOTE,
   };
   if (!alerts.length) return NextResponse.json({ ...base, alerts: [], stocks: {}, charged: false }, { status: 422, headers: NO_STORE });
@@ -52,7 +53,7 @@ async function handler(request: NextRequest) {
     [...new Set(alerts.map((a) => a.symbol))].map((symbol) => {
       const r = rows?.find((x) => x.symbol === symbol);
       // Shut: against the same price as the alerts (the tape's own gap is against the 4 pm close then).
-      const gap = !r ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : r.basisBp;
+      const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : r.basisBp;
       const against = shut ? saved.refs.prices[symbol]?.kind : r?.cashPriceType;
       const now = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut ? false : r.cashStale, thinPool: r.thinPool ?? null };
       return [symbol, { now, past: opens?.stocks[symbol]?.summary ?? null }];
