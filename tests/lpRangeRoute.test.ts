@@ -39,6 +39,16 @@ describe('/api/v1/x402/lp-range and earnings', () => {
     expect(outside).toMatchObject({ earningsStatus: 'announced', earningsAdjustmentApplied: false });
     expect(outside.earningsNote).toMatch(/so the range is not widened\.$/);
   });
+  it('counts the window in New York days: its last day and the evening of a report are inside', () => {
+    const at = (date: string, days: number, iso: string) => rangeEarnings('X', { date, checkedOn: '2027-01-10' }, days, Date.parse(iso)).earningsAdjustmentApplied;
+    expect(at('2027-01-13', 1, '2027-01-12T15:00:00Z')).toBe(true);
+    expect(at('2027-01-19', 7, '2027-01-12T15:00:00Z')).toBe(true);
+    expect(at('2027-01-20', 7, '2027-01-12T15:00:00Z')).toBe(false);
+    // 19:30 in New York on the report day, already the next day in UTC.
+    expect(at('2027-01-21', 7, '2027-01-22T00:30:00Z')).toBe(true);
+    // Past New York's midnight it is over.
+    expect(at('2027-01-21', 7, '2027-01-22T06:00:00Z')).toBe(false);
+  });
   it('a check that is too old: unconfirmed, and a date we had still widens', () => {
     const now = Date.parse('2027-01-10T12:00:00Z');
     expect(rangeEarnings('NVDA', { date: null, checkedOn: null }, 7, now)).toMatchObject({ earningsStatus: 'unconfirmed', earningsAdjustmentApplied: false, earningsNote: expect.stringMatching(/^Couldn't confirm/) });

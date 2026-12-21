@@ -14,10 +14,13 @@ export interface RangeEarnings {
   earningsNote: string;
 }
 
+const nyDate = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+
 export function rangeEarnings(ticker: string, next: { date: string | null; checkedOn: string | null }, holdingDays: number, now = Date.now()): RangeEarnings {
   const { date, checkedOn } = next;
-  const daysUntil = date ? (Date.parse(`${date}T23:59:59Z`) - now) / 86_400_000 : null;
-  const inWindow = daysUntil != null && daysUntil >= 0 && daysUntil <= holdingDays;
+  // New York days on both sides, as nextEarnings counts them: a report any time on the window's last day, or later today,
+  // is inside (we know the day of a report, not its hour).
+  const inWindow = date != null && date >= nyDate(now) && date <= nyDate(now + holdingDays * 86_400_000);
   const window = `your ${holdingDays}-day window`;
   const status: EarningsStatus = !checkedOn ? 'unconfirmed' : date ? 'announced' : 'none-found';
   const widened = inWindow ? `It falls inside ${window}, so the range is widened.` : `It falls outside ${window}, so the range is not widened.`;
