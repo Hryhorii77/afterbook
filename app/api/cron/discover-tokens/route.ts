@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { redis } from '@/lib/server/redis';
 import { sendTelegramMessage, sendTelegramMessageOk } from '@/lib/alerts/telegram';
+import { packReport, type ReportPiece } from '@/lib/alerts/telegramChunks';
 import { fetchPublishedStockList, diffAgainstTracked, verifyCandidate, lowestRecentDepthUsd, recentWindowStart, type CandidateResult } from '@/lib/stocks/discovery';
 import { usdCompact } from '@/lib/format';
 import { cronAuthorized } from '@/lib/server/sharedSecret';
@@ -192,51 +193,67 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: true, untracked: untracked.length, withPool: withPool.length, noPool, reported: 0 });
   }
 
-  const lines = reportable
-    .sort((a, b) => (b.r?.depthUsd ?? -1) - (a.r?.depthUsd ?? -1))
-    .map((c) => `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}`);
-  const poolPart =
-    reportable.length === 0
-      ? ''
-      : `Coinbase lists ${published.length + listing.skipped.length} tokenized stocks; ${untracked.length} aren't tracked here. ` +
-        `New Aero or Aerodrome USDC pools since last check (${reportable.length}), deepest first:\n\n${lines.join('\n')}\n\n` +
-        `${noPool} others have no pool yet (checked again daily). Depth over ${usdCompact(STEADY_CHECK_FROM_USD)} is the lowest it has been over ${steadyWindow}, valued at the ${hhmm(steadyEnd)} price; a later check covers a later window. Liquid ones get a snippet below; follow the add-tokenized-stock steps before adding.`;
-  const skippedLines = newSkipped.slice(0, MAX_SKIPPED_LINES).map((s) => `${s.symbol} — ${s.address} — ${s.reason}`);
-  if (newSkipped.length > MAX_SKIPPED_LINES) skippedLines.push(`…and ${newSkipped.length - MAX_SKIPPED_LINES} more`);
-  const skippedPart =
-    newSkipped.length === 0
-      ? ''
-      : `Skipped: Coinbase lists ${newSkipped.length} token${newSkipped.length === 1 ? '' : 's'} that /stocks and this check leave out:\n\n${skippedLines.join('\n')}\n\n` +
-        `If one is a real stock, widen splitListedTokens in lib/stocks/coinbaseStockList.ts. Each is reported once.`;
-  const digest = [poolPart, skippedPart].filter(Boolean).join('\n\n');
+  // The digest as pieces, each naming what it reports (lib/alerts/telegramChunks.ts): split into messages Telegram
+  // accepts (4,096 characters each), and only the tokens in messages it accepted are marked, so a long digest after
+  // missed runs is still delivered, and a failed send reports its tokens again on the next run.
+  const pieces: ReportPiece[] = [];
+  if (reportable.length > 0) {
+    pieces.push({
+      text:
+        `Coinbase lists ${published.length + listing.skipped.length} tokenized stocks; ${untracked.length} aren't tracked here. ` +
+        `New Aero or Aerodrome USDC pools since last check (${reportable.length}), deepest first:\n`,
+    });
+    for (const c of [...reportable].sort((a, b) => (b.r?.depthUsd ?? -1) - (a.r?.depthUsd ?? -1))) {
+      pieces.push({
+        text: `${c.t.symbol} — ${c.t.name || 'unnamed'} — ${c.r?.depthUsd != null ? `${usdCompact(c.r.depthUsd)} depth` : 'depth unreadable'}${unsteady.has(c.t.symbol) ? ' (one read; its history could not be checked)' : ''}`,
+        keys: [`pool:${c.t.symbol}`],
+      });
+    }
+    pieces.push({
+      text: `\n${noPool} others have no pool yet (checked again daily). Depth over ${usdCompact(STEADY_CHECK_FROM_USD)} is the lowest it has been over ${steadyWindow}, valued at the ${hhmm(steadyEnd)} price; a later check covers a later window. Liquid ones get a snippet below; follow the add-tokenized-stock steps before adding.`,
+    });
+  }
+  if (newSkipped.length > 0) {
+    pieces.push({
+      text: `\nSkipped: Coinbase lists ${newSkipped.length} token${newSkipped.length === 1 ? '' : 's'} that /stocks and this check leave out:\n`,
+    });
+    newSkipped.slice(0, MAX_SKIPPED_LINES).forEach((s) => pieces.push({ text: `${s.symbol} — ${s.address} — ${s.reason}`, keys: [`skip:${skipKey(s)}`] }));
+    const rest = newSkipped.slice(MAX_SKIPPED_LINES);
+    if (rest.length > 0) pieces.push({ text: `…and ${rest.length} more`, keys: rest.map((s) => `skip:${skipKey(s)}`) });
+    pieces.push({ text: `\nIf one is a real stock, widen splitListedTokens in lib/stocks/coinbaseStockList.ts. Each is reported once.` });
+  }
+  const messages = packReport(pieces);
 
   const snippets = reportable.filter(liquid).slice(0, MAX_SNIPPETS_PER_RUN);
 
   if (dry) {
-    return NextResponse.json({ ok: true, dry: true, digest, snippetFor: snippets.map((c) => c.t.symbol), skipped: newSkipped });
+    return NextResponse.json({ ok: true, dry: true, digest: messages.map((m) => m.text).join('\n\n'), messages: messages.length, snippetFor: snippets.map((c) => c.t.symbol), skipped: newSkipped });
   }
 
-  // Send first, then mark the tokens reported only if Telegram accepted the digest, as the guard alerts above do:
-  // a failed send leaves them unmarked, so the next run reports them again rather than never.
-  const delivered = await sendTelegramMessageOk(adminChatId!, digest);
-  if (!delivered) {
-    console.error('[discover-tokens] digest not delivered; its tokens stay unreported for the next run');
-    return NextResponse.json({ ok: false, reason: 'digest not delivered', untracked: untracked.length, withPool: withPool.length, noPool, reported: 0 });
-  }
+  // Send first, then mark only what Telegram accepted, as the guard alerts above do.
+  const delivered = new Set<string>();
+  for (const m of messages) if (await sendTelegramMessageOk(adminChatId!, m.text)) m.keys.forEach((k) => delivered.add(k));
+  const reported = reportable.filter((c) => delivered.has(`pool:${c.t.symbol}`));
   for (const c of snippets) {
+    if (!delivered.has(`pool:${c.t.symbol}`)) continue;
     await sendTelegramMessage(adminChatId!, `Ready-to-paste STOCKS entry for ${c.t.symbol} (${usdCompact(c.r!.depthUsd)} depth, the lowest over ${steadyWindow}, at the ${hhmm(steadyEnd)} price):\n\n${c.r!.snippet}`);
   }
   if (redis) {
     const store = redis;
     const remember = async (key: string, rows: typeof checked) => {
-      const [first, ...rest] = rows.map((c) => c.t.symbol);
+      const [first, ...rest] = rows.filter((c) => delivered.has(`pool:${c.t.symbol}`)).map((c) => c.t.symbol);
       if (first) await store.sadd(key, first, ...rest);
     };
     await remember(POOL_NOTIFIED_KEY, newPool);
     await remember(LIQUID_NOTIFIED_KEY, newLiquid);
-    const [firstSkip, ...restSkip] = newSkipped.map(skipKey);
+    const [firstSkip, ...restSkip] = newSkipped.map(skipKey).filter((k) => delivered.has(`skip:${k}`));
     if (firstSkip) await store.sadd(SKIPPED_NOTIFIED_KEY, firstSkip, ...restSkip);
   }
+  const allDelivered = messages.every((m) => m.keys.every((k) => delivered.has(k)));
+  if (!allDelivered) {
+    console.error(`[discover-tokens] digest not fully delivered; ${reportable.length - reported.length} tokens stay unreported for the next run`);
+    return NextResponse.json({ ok: false, reason: delivered.size === 0 ? 'digest not delivered' : 'digest partly delivered', untracked: untracked.length, withPool: withPool.length, noPool, reported: reported.length });
+  }
 
-  return NextResponse.json({ ok: true, untracked: untracked.length, withPool: withPool.length, noPool, reported: reportable.length, snippets: snippets.length, skipped: newSkipped.length });
+  return NextResponse.json({ ok: true, untracked: untracked.length, withPool: withPool.length, noPool, reported: reported.length, messages: messages.length, snippets: snippets.length, skipped: newSkipped.length });
 }

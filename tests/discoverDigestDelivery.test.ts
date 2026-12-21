@@ -6,7 +6,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const H = vi.hoisted(() => ({
   sets: new Map<string, Set<string>>(),
   delivered: true,
+  /** When set, decides per message instead of `delivered`. */
+  accept: null as null | ((text: string, n: number) => boolean),
+  calls: 0,
   sent: [] as string[],
+  list: [] as Record<string, unknown>[],
 }));
 
 vi.mock('@/lib/server/redis', () => ({
@@ -29,8 +33,9 @@ vi.mock('@/lib/server/sharedSecret', () => ({ cronAuthorized: () => true }));
 vi.mock('@/lib/alerts/telegram', () => ({
   sendTelegramMessage: vi.fn(async (_c: string, text: string) => void H.sent.push(text)),
   sendTelegramMessageOk: vi.fn(async (_c: string, text: string) => {
-    if (H.delivered) H.sent.push(text);
-    return H.delivered;
+    const ok = text.length <= 4096 && (H.accept ? H.accept(text, H.calls++) : H.delivered);
+    if (ok) H.sent.push(text);
+    return ok;
   }),
 }));
 vi.mock('@/lib/stocks/stockDirectory', () => ({ saveDirectoryPools: vi.fn(async () => {}) }));
@@ -43,10 +48,11 @@ vi.mock('@/lib/stocks/coinbaseIcons', () => ({
   iconsFromList: () => ({}),
   probeSample: () => [],
 }));
-const LIST = [{ symbol: 'HTZc', name: 'Hertz Global Holdings, Inc.', contract_address: `0xb2${'1'.padStart(38, '0')}` }];
+const A = (n: number) => `0xb2${String(n).padStart(38, '0')}`;
+const ONE = [{ symbol: 'HTZc', name: 'Hertz Global Holdings, Inc.', contract_address: A(1) }];
 vi.mock('@/lib/stocks/coinbaseStockList', async (orig) => ({
   ...(await orig<typeof import('../lib/stocks/coinbaseStockList')>()),
-  fetchCoinbaseStockList: async () => LIST,
+  fetchCoinbaseStockList: async () => H.list,
 }));
 vi.mock('@/lib/stocks/coinbaseListGuard', () => ({
   checkCoinbaseList: async (raw: unknown) => ({ saved: true, alerts: [], toSend: [], staleReport: null, useList: raw }),
@@ -76,6 +82,9 @@ describe('discover-tokens digest delivery', () => {
     H.sets.clear();
     H.sent = [];
     H.delivered = true;
+    H.accept = null;
+    H.calls = 0;
+    H.list = ONE;
   });
 
   it('leaves the tokens unreported when Telegram refuses the digest, and reports them on the next run', async () => {
@@ -94,5 +103,36 @@ describe('discover-tokens digest delivery', () => {
     H.sent = [];
     expect(await run()).toMatchObject({ ok: true, reported: 0 });
     expect(H.sent).toEqual([]);
+  });
+
+  // 150 new pools: about 9,000 characters, which Telegram would refuse as one message every day.
+  const MANY = Array.from({ length: 150 }, (_, i) => ({ symbol: `T${String(i).padStart(3, '0')}c`, name: `Test Company Number ${i}, Incorporated`, contract_address: A(100 + i) }));
+
+  it('splits a long digest so every part is accepted, and marks every token', async () => {
+    H.list = MANY;
+    const res = await run();
+    expect(res).toMatchObject({ ok: true, reported: 150 });
+    expect(res.messages).toBeGreaterThan(1);
+    expect(H.sent.length).toBe(res.messages);
+    expect(H.sets.get('discover:notified')?.size).toBe(150);
+  });
+
+  it('marks only the tokens in the parts Telegram accepted, and sends the rest on the next run', async () => {
+    H.list = MANY;
+    H.accept = (_t, n) => n !== 1; // the second message fails
+    const first = await run();
+    expect(first).toMatchObject({ ok: false, reason: 'digest partly delivered' });
+    const marked = new Set(H.sets.get('discover:notified'));
+    expect(marked.size).toBeGreaterThan(0);
+    expect(marked.size).toBeLessThan(150);
+    const delivered = H.sent.join('\n');
+    for (const s of marked) expect(delivered).toContain(`${s} — `);
+
+    H.accept = null;
+    H.sent = [];
+    const second = await run();
+    expect(second).toMatchObject({ ok: true, reported: 150 - marked.size });
+    expect(H.sets.get('discover:notified')!.size).toBe(150);
+    for (const s of marked) expect(H.sent.join('\n')).not.toContain(`${s} — `);
   });
 });
