@@ -5,6 +5,9 @@ export async function sendTelegramMessageOk(chatId: string | number, text: strin
   if (!TELEGRAM_BOT_TOKEN) return false;
   try {
     const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+      // A hung send is a failed one (2026-12-21): the caller records nothing and tries again later, never waits out
+      // its cron's limit.
+      signal: AbortSignal.timeout(10_000),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text }),
