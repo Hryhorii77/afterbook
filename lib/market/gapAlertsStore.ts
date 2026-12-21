@@ -16,7 +16,7 @@ const CATCH_MS = 2 * 60 * 60_000;
 export function isSavedGapAlerts(v: unknown): v is SavedGapAlerts {
   if (!v || typeof v !== 'object') return false;
   const { at, open, state, seen, refs, missed, events } = v as Partial<SavedGapAlerts>;
-  return typeof at === 'number' && typeof open === 'string' && !!state && typeof state === 'object' && !!seen && typeof seen === 'object' && !!refs && typeof refs.open === 'string' && !!refs.prices && Array.isArray(missed) && Array.isArray(events);
+  return typeof at === 'number' && typeof open === 'string' && !!state && typeof state === 'object' && !!seen && typeof seen === 'object' && !!refs && typeof refs.open === 'string' && !!refs.prices && !!missed && typeof missed === 'object' && !Array.isArray(missed) && Array.isArray(events);
 }
 
 /** Cron only. Returns how many new alerts were saved, 'prices' when it caught the stocks' last prices, or null when nothing

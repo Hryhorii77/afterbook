@@ -42,8 +42,8 @@ async function handler(request: NextRequest) {
     since: q.since,
     // Every alert up to `at` is in this answer, so the next call starts there; never earlier than the caller's own time.
     nextSince: Math.max(saved.at, q.since),
-    stocksNotChecked: notChecked(saved, q.symbols.length ? q.symbols : STOCKS.map((s) => s.symbol)),
-    timesNotChecked: saved.missed.filter((m) => m.to > q.since),
+    // The stocks this answer is about: a held one only when named, as with the alerts.
+    notChecked: notChecked(saved, q.symbols.length ? q.symbols : STOCKS.map((s) => s.symbol).filter((s) => !AUTO_PICK_HOLD[s]), q.since),
     note: GAP_ALERTS_NOTE,
   };
   if (!alerts.length) return NextResponse.json({ ...base, alerts: [], stocks: {}, charged: false }, { status: 422, headers: NO_STORE });
