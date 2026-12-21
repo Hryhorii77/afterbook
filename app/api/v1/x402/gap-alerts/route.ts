@@ -54,7 +54,7 @@ async function handler(request: NextRequest) {
       const r = rows?.find((x) => x.symbol === symbol);
       // Shut: against the same price as the alerts (the tape's own gap is against the 4 pm close then).
       const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : r.basisBp;
-      const against = shut ? saved.refs.prices[symbol]?.kind : r?.cashPriceType;
+      const against = shut ? 'after-hours' : r?.cashPriceType;
       const now = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut ? false : r.cashStale, thinPool: r.thinPool ?? null };
       return [symbol, { now, past: opens?.stocks[symbol]?.summary ?? null }];
     }),

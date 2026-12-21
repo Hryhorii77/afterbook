@@ -1,6 +1,6 @@
 // The gap alerts' one Redis key (gapAlerts.ts). Written only by the 5-minute alerts cron, under its lock: while the US market
-// is fully shut (about half the week), and in the last 2 hours of after-hours to catch the real stocks' last prices. One
-// read and at most one write a run then, about 10,000 requests a month. Read straight from Redis, one request per call: a
+// is fully shut (about half the week), and in the last 20 minutes of after-hours to catch the real stocks' last prices. One
+// read and at most one write a run then, about 9,000 requests a month. Read straight from Redis, one request per call: a
 // cached copy could be hours old on a quiet route, and "nothing new" would be wrong. Only a paid call reaches it.
 import { redis } from '../server/redis';
 import { sessionStateAt } from './marketClock';
@@ -11,7 +11,7 @@ const KEY = 'gapalerts:v1';
 /** Longer than the 7 days an alert is kept. */
 const TTL_S = 10 * 24 * 60 * 60;
 /** Several runs, so one failed read of the prices doesn't leave the whole night unchecked. */
-const CATCH_MS = 2 * 60 * 60_000;
+const CATCH_MS = 20 * 60_000;
 
 export function isSavedGapAlerts(v: unknown): v is SavedGapAlerts {
   if (!v || typeof v !== 'object') return false;

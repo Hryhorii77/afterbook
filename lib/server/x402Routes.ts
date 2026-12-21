@@ -137,7 +137,7 @@ export const X402_DISCOVERY = {
       nextSince: 1797706400000,
       notChecked: { NIOc: [{ from: 1797627600000, to: 1797631200000 }] },
       note: 'Each alert is one time a stock’s gap on Base passed the level …',
-      alerts: [{ ts: 1797699900000, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, refUsd: 141.4, against: 'after-hours', depthUsd: 4340000, after: 'weekend' }],
+      alerts: [{ ts: 1797699900000, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, refUsd: 141.4, refAt: 1797641940000, depthUsd: 4340000, after: 'weekend' }],
       stocks: { NVDAc: { now: { gapBp: 141.8, against: 'after-hours', stale: false, thinPool: false }, past: { weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 } } } },
     },
   },
@@ -274,6 +274,8 @@ export function exampleUrl(route: X402Route, origin = 'https://afterbook.app'): 
 export function unknownParam(route: X402Route, params: URLSearchParams): string | null {
   const allowed = Object.keys(X402_DISCOVERY[route].properties);
   for (const k of params.keys()) {
+    // Every route reads the first value only, so a list sent as symbols=A&symbols=B would answer for A alone.
+    if (params.getAll(k).length > 1) return `${k.slice(0, 30)} was given more than once: send it once (a list goes in one value, separated by commas)`;
     if (allowed.includes(k)) continue;
     if (route === 'quote' && k === 'direction') return 'quote is a buy quote only (USDC in, shares out); for a sell, call /api/v1/x402/execute-link with direction=sell';
     return `unknown parameter: ${k.slice(0, 30)} (allowed: ${allowed.join(', ') || 'none'})`;

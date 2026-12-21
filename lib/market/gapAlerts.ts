@@ -23,15 +23,13 @@ export interface GapAlert {
   levelBp: number;
   /** The gap then: positive = the token above `refUsd`. */
   gapBp: number;
-  /** The real stock's last trade before the market shut, and whether that was after-hours or the close. */
+  /** The real stock's last after-hours trade before the market shut, and when it was (epoch ms). */
   refUsd: number;
-  against: RefKind;
+  refAt: number;
   depthUsd: number;
   /** What the market was shut for. */
   after: BreakKind;
 }
-
-export type RefKind = 'after-hours' | 'close';
 
 export interface Stretch {
   from: number;
@@ -48,31 +46,34 @@ export interface SavedGapAlerts {
   /** Per stock, its last usable reading, in this break or an earlier one. */
   seen: Record<string, number>;
   /** The real stocks' last prices before the break that ends at `refs.open`, caught during after-hours. */
-  refs: { open: string; prices: Record<string, { usd: number; kind: RefKind; multiplier: number }> };
+  refs: { open: string; prices: Record<string, { usd: number; at: number; multiplier: number }> };
   /** Per stock, the stretches over 20 minutes with the market fully shut and no usable reading, kept as long as the alerts:
    *  a night the stock (or the whole job) missed must not read as a quiet one once it is back. */
   missed: Record<string, Stretch[]>;
   events: GapAlert[];
 }
 
-type Row = Pick<TapeRow, 'symbol' | 'onchainMidUsd' | 'multiplier' | 'multiplierRead' | 'cashLastUsd' | 'cashPriceType' | 'cashStale' | 'depthUsd' | 'usdcDepthUsd' | 'stockDepthUsd'>;
+type Row = Pick<TapeRow, 'symbol' | 'onchainMidUsd' | 'multiplier' | 'multiplierRead' | 'cashLastUsd' | 'cashAsOfMs' | 'cashPriceType' | 'cashStale' | 'depthUsd' | 'usdcDepthUsd' | 'stockDepthUsd'>;
 
 const EMPTY: SavedGapAlerts = { at: 0, open: '', state: {}, seen: {}, refs: { open: '', prices: {} }, missed: {}, events: [] };
 const nextOpenIso = (now: number) => getNextOpen(new Date(now)).toISOString();
 
-/** During after-hours: the real stocks' prices now, the ones the coming break is measured against. The tape's own gap
- *  while the market is shut is against the 4 pm close, so a stock that moved after hours would read as a gap all night
- *  (code review of #315). A stock with no after-hours trade keeps its close; one that couldn't be read keeps what an
- *  earlier run caught, or has no reference and isn't checked. */
+/** A trade older than this isn't the stock's price now. */
+const REF_MAX_AGE_MS = 10 * 60_000;
+
+/** In the last 20 minutes of after-hours (gapAlertsStore.ts): the real stocks' latest trades, the prices the coming break is
+ *  measured against. The tape's own gap while the market is shut is against the 4 pm close, so a stock that moved after
+ *  hours would read as a gap all night. Only an after-hours trade at most 10 minutes old counts, never the close or an
+ *  older price: the stock may have moved since (code reviews of #315). Every stock with a pool of $250k or more traded to
+ *  7:56 pm or later on Dec 15-18, 2026. One without such a trade has no reference that night and isn't checked. */
 export function catchRefs(prev: SavedGapAlerts | null, rows: Row[], now: number): SavedGapAlerts {
   const base = prev ?? EMPTY;
   const open = nextOpenIso(now);
   const prices = base.refs.open === open ? { ...base.refs.prices } : {};
   for (const r of rows) {
-    if (r.cashStale || !(r.cashLastUsd != null && r.cashLastUsd > 0) || r.multiplier == null || r.multiplierRead === false) continue;
-    // A failed minute-bar read falls back to the close: never let it replace an after-hours price already caught.
-    if (r.cashPriceType !== 'after-hours' && prices[r.symbol]?.kind === 'after-hours') continue;
-    prices[r.symbol] = { usd: r.cashLastUsd, kind: r.cashPriceType === 'after-hours' ? 'after-hours' : 'close', multiplier: r.multiplier };
+    if (r.cashPriceType !== 'after-hours' || r.cashStale || !(r.cashLastUsd != null && r.cashLastUsd > 0)) continue;
+    if (r.cashAsOfMs == null || now - r.cashAsOfMs > REF_MAX_AGE_MS || r.multiplier == null || r.multiplierRead === false) continue;
+    prices[r.symbol] = { usd: r.cashLastUsd, at: r.cashAsOfMs, multiplier: r.multiplier };
   }
   return { ...base, refs: { open, prices } };
 }
@@ -92,7 +93,7 @@ export function gapFromRef(r: Pick<Row, 'symbol' | 'onchainMidUsd' | 'multiplier
   return ratio >= SPLIT_RATIO || ratio <= 1 / SPLIT_RATIO ? null : (ratio - 1) * 10_000;
 }
 
-/** The next saved value after one run while the market is shut, or null when under half the stocks could be read (the
+/** The next saved value after one run while the market is shut, or null when under half the stocks due a check could be read (the
  *  real prices weren't caught, or the chain is down): `at` then stays old and the route answers 503, never "nothing new".
  *  A stock with no usable reading (or a thin or one-sided pool) keeps its state, so a blip neither alerts nor re-arms. */
 export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: number): SavedGapAlerts | null {
@@ -110,12 +111,15 @@ export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: num
     if (kept.length) missed[s] = kept;
   }
   const fresh: GapAlert[] = [];
+  let due = 0;
   let read = 0;
   for (const r of rows) {
     const gap = gapFromRef(r, base.refs, open);
+    // A thin pool is never checked, so it doesn't count either way; an unread depth does.
+    if (r.depthUsd != null && isThinPool(r)) continue;
+    due++;
     if (gap == null || r.depthUsd == null) continue;
     read++;
-    if (isThinPool(r)) continue;
     const gone = unread(seen[r.symbol] ?? 0, now, shut);
     if (gone.length) missed[r.symbol] = [...(missed[r.symbol] ?? []), ...gone];
     seen[r.symbol] = now;
@@ -128,11 +132,11 @@ export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: num
       if (past[level] && (past[level] !== side || abs <= level * GAP_REARM)) delete past[level];
       if (past[level] || abs <= level) continue;
       past[level] = side;
-      fresh.push({ ts: now, symbol: r.symbol, levelBp: level, gapBp: Math.round(gap * 10) / 10, refUsd: ref.usd, against: ref.kind, depthUsd: Math.round(r.depthUsd), after });
+      fresh.push({ ts: now, symbol: r.symbol, levelBp: level, gapBp: Math.round(gap * 10) / 10, refUsd: ref.usd, refAt: ref.at, depthUsd: Math.round(r.depthUsd), after });
     }
     if (!Object.keys(past).length) delete state[r.symbol];
   }
-  if (!rows.length || read * 2 < rows.length) return null;
+  if (!due || read * 2 < due) return null;
   const events = [...base.events.filter((e) => now - e.ts < GAP_ALERT_KEEP_MS), ...fresh].slice(-MAX_EVENTS);
   return { at: now, open, state, seen, refs: base.refs, missed, events };
 }
@@ -212,4 +216,4 @@ export function selectGapAlerts(saved: SavedGapAlerts, q: GapAlertsQuery, held: 
 }
 
 export const GAP_ALERTS_NOTE =
-  'Each alert is one time a stock’s gap on Base passed the level while the US market was fully shut, seen by a check every 5 minutes, in a pool of at least $250k. The gap is against refUsd, the real stock’s last price before the market shut: its last after-hours price, or the 4 pm close if none was seen (against says which). The same level alerts again only after the gap falls to 80% of it, changes side, or a new break begins. now is the gap at this moment and may be far from the alert’s. past is what the stock did at earlier opens, measured from the 4 pm close: past behaviour, not a forecast or advice. notChecked lists, per stock, the times after since when it could not be checked: no alert then does not mean no gap. Trading a gap is a bet that it closes, not arbitrage.';
+  'Each alert is one time a stock’s gap on Base passed the level while the US market was fully shut, seen by a check every 5 minutes, in a pool of at least $250k. The gap is against refUsd, the real stock’s last after-hours trade before the market shut (refAt is its time, in the last half hour); without one the stock is not checked that night. The same level alerts again only after the gap falls to 80% of it, changes side, or a new break begins. now is the gap at this moment and may be far from the alert’s. past is what the stock did at earlier opens, measured from the 4 pm close: past behaviour, not a forecast or advice. notChecked lists, per stock, the times after since when it could not be checked: no alert then does not mean no gap. Trading a gap is a bet that it closes, not arbitrage.';
