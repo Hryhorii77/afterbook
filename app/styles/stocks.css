@@ -140,6 +140,10 @@ a.directory-main:hover .directory-symbol {
 .stock-price {
   font-weight: 600;
 }
+/* "per token", under the price. */
+.stock-price .directory-depth {
+  display: block;
+}
 .directory-dim {
   color: var(--text-dimmer);
 }

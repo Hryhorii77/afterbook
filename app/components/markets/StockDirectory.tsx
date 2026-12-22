@@ -136,7 +136,10 @@ export function StockDirectory({ rows, liquid = null }: { rows: DirectoryRow[]; 
                   ) : (
                     <span className="directory-main">{name}</span>
                   )}
-                  <span className="stock-cell stock-price" data-label="Price">{memePrice(r.priceUsd)}</span>
+                  <span className="stock-cell stock-price" data-label="Price">
+                    {memePrice(r.priceUsd)}
+                    {r.priceUsd != null && r.priceUnit === 'token' && <span className="directory-depth">per token</span>}
+                  </span>
                   <span className={`stock-cell ${moveClass(r.change24Pct)}`} data-label="24h">{pctMove(r.change24Pct)}</span>
                   <span className="stock-cell" data-label="Traded 24h">{r.volume24Usd == null ? '—' : usdCompact(r.volume24Usd)}</span>
                   <span className="stock-cell" data-label="On Base">{r.onBaseUsd == null ? '—' : usdCompact(r.onBaseUsd)}</span>
