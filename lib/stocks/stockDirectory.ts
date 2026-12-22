@@ -3,8 +3,8 @@
 // discover-tokens job, which already measures them and saves one snapshot (`saveDirectoryPools`).
 // Price, 24h move and value on Base come from Dexscreener's batch token endpoint, which answers one pool per
 // token; 24h volume adds up all the token's pools from its per-token endpoint; and each token's multiplier()
-// turns the price of a token into the price of a share, as the tape does (SNDKc is 8 shares; 2026-12-23). All
-// three are read together and cached five minutes (one chain multicall). Memes come from the /memes board.
+// turns the price of a token into the price of a share, as the tape does (SNDKc is 8 shares; 2026-12-23). Each
+// of the three is cached five minutes on its own, so one source failing never makes the others old. Memes come from the /memes board.
 // Nothing here writes Redis on a page view, and the snapshot read is cached an hour.
 import { unstable_cache } from 'next/cache';
 import { splitListedTokens } from './coinbaseStockList';
@@ -95,6 +95,9 @@ interface DexTokenPair {
   baseToken: { address: string };
   quoteToken: { address: string };
 }
+
+/** What Dexscreener's batch endpoint says of a token, its price still per token. */
+type TokenMarket = Pick<StockMarket, 'priceUsd' | 'change24Pct' | 'onBaseUsd'>;
 
 export interface StockMarket {
   priceUsd: number | null;
@@ -191,19 +194,62 @@ async function fetchShareRatios(addresses: string[]): Promise<Record<string, num
   return out;
 }
 
-/** No multiplier at all could be read. Thrown so the cache keeps its last good prices instead of storing five minutes
- *  of "per token" for every stock; carries what was read, for a page with nothing cached. */
-export class MultipliersUnreadable extends Error {
-  constructor(readonly markets: Record<string, StockMarket>) {
-    super('no multiplier could be read');
+const TRACKED = new Set(STOCKS.map((s) => s.tokenAddress.toLowerCase()));
+
+/** Older than this, a kept set is not used: the row says "per token" or "—" instead. */
+const KEEP_MS = 60 * 60_000;
+/** After an incomplete read, how long before asking again (background refreshes included). */
+const COOLDOWN_MS = 60_000;
+
+type ByToken<T> = Record<string, T>;
+
+/** An incomplete read, thrown so the cache keeps its last good set; carries what was read, for when there is none. */
+class Incomplete<T> extends Error {
+  constructor(readonly got: ByToken<T>) {
+    super('incomplete read; keeping the last good one');
   }
 }
 
-const TRACKED = new Set(STOCKS.map((s) => s.tokenAddress.toLowerCase()));
+/** Good enough to replace the last set: every tracked stock answered, and at most a tenth of the rest missing. */
+function isComplete(got: ByToken<unknown>, addresses: string[]): boolean {
+  const missing = addresses.filter((a) => !(a in got));
+  return missing.length <= addresses.length / 10 && !missing.some((a) => TRACKED.has(a));
+}
 
-/** Each token's market data, keyed by lowercase address (which `addresses` already are). Throws MultipliersUnreadable. */
-export async function fetchStockMarkets(addresses: string[]): Promise<Record<string, StockMarket>> {
-  const out: Record<string, StockMarket> = {};
+/** Five minutes of cache for one value per token, where a bad read never replaces a good set (reviews of #317): the
+ *  last good one stays up to an hour. One read at a time per instance, and none for a minute after a bad one. The
+ *  addresses are not part of the cache key, so a token gaining a pool doesn't drop the last good set. */
+function keepLastGood<T>(key: string, read: (addresses: string[]) => Promise<ByToken<T>>) {
+  let bad: { at: number; got: ByToken<T> } | null = null;
+  let running: Promise<{ at: number; got: ByToken<T> }> | null = null;
+  const load = async (addresses: string[]) => {
+    if (bad && Date.now() - bad.at < COOLDOWN_MS) throw new Incomplete(bad.got);
+    const got = await read(addresses);
+    bad = isComplete(got, addresses) ? null : { at: Date.now(), got };
+    if (bad) throw new Incomplete(got);
+    return { at: Date.now(), got };
+  };
+  const loadOnce = (addresses: string[]) => (running ??= load(addresses).finally(() => (running = null)));
+  return async (addresses: string[]): Promise<ByToken<T>> => {
+    if (!addresses.length) return {};
+    try {
+      const kept = await unstable_cache(() => loadOnce(addresses), [key], { revalidate: 300 })();
+      // Too old: a quiet page's first view in hours, or a long outage. Wait for the refresh just started.
+      return Date.now() - kept.at < KEEP_MS ? kept.got : (await loadOnce(addresses)).got;
+    } catch (err) {
+      if (err instanceof Incomplete) return err.got as ByToken<T>;
+      console.error(`[directory] ${key} unavailable`, err);
+      return {};
+    }
+  };
+}
+
+const readShareRatios = keepLastGood('stock-share-ratios', fetchShareRatios);
+const readVolumes = keepLastGood('stock-volumes', fetchVolumes);
+
+/** Dexscreener's one pair per token, 30 tokens a request. Keyed by lowercase address (which `addresses` already are). */
+async function fetchTokenMarkets(addresses: string[]): Promise<ByToken<TokenMarket>> {
+  const out: ByToken<TokenMarket> = {};
   const best: Record<string, { liq: number; pair: DexTokenPair; isBase: boolean }> = {};
   for (let i = 0; i < addresses.length; i += 30) {
     const chunk = addresses.slice(i, i + 30);
@@ -220,47 +266,36 @@ export async function fetchStockMarkets(addresses: string[]): Promise<Record<str
       }
     }
   }
-  // Tracked stocks first: if time runs out, it is the small ones that go without a volume.
-  const withPool = Object.keys(best).sort((a, b) => Number(TRACKED.has(b)) - Number(TRACKED.has(a)));
-  const [volumes, ratios] = await Promise.all([fetchVolumes(withPool), fetchShareRatios(withPool)]);
   for (const [a, { pair, isBase }] of Object.entries(best)) {
     const price = Number(pair.priceUsd);
     const native = Number(pair.priceNative);
     // Dexscreener prices the base token; a stock quoted the other way is worth price / priceNative.
-    const tokenUsd = isBase ? finite(price) : native > 0 ? finite(price / native) : null;
-    const ratio = ratios[a];
+    const priceUsd = isBase ? finite(price) : native > 0 ? finite(price / native) : null;
     out[a] = {
-      priceUsd: tokenUsd != null && ratio ? tokenUsd / ratio : tokenUsd,
-      priceUnit: ratio ? 'share' : 'token',
+      priceUsd,
       change24Pct: isBase ? finite(pair.priceChange?.h24) : null,
-      volume24Usd: volumes[a] ?? null,
       onBaseUsd: isBase ? finite(pair.marketCap) : null,
     };
   }
-  if (withPool.length && !Object.keys(ratios).length) throw new MultipliersUnreadable(out);
   return out;
 }
 
-const cachedStockMarkets = unstable_cache(fetchStockMarkets, ['stock-markets-v2'], { revalidate: 300 });
+const cachedTokenMarkets = unstable_cache(fetchTokenMarkets, ['stock-token-markets'], { revalidate: 300 });
 
-/** With nothing cached and the chain down, how long one "per token" answer is reused, so each view doesn't ask again. */
-const DEGRADED_MS = 30_000;
-let degraded: { at: number; markets: Record<string, StockMarket> } | null = null;
-
-/** The cached market data; "per token" prices when the multipliers fail and nothing is cached; none when Dexscreener fails. */
-export async function readStockMarkets(addresses: string[], read = cachedStockMarkets): Promise<Record<string, StockMarket>> {
-  if (degraded && Date.now() - degraded.at < DEGRADED_MS) return degraded.markets;
-  degraded = null;
-  try {
-    return await read(addresses);
-  } catch (err) {
-    if (err instanceof MultipliersUnreadable) {
-      degraded = { at: Date.now(), markets: err.markets };
-      return err.markets;
-    }
-    console.error('[directory] market data unavailable', err);
-    return {};
-  }
+/** Every token's market data: the price per share where the multiplier is known, else per token. */
+export async function readStockMarkets(addresses: string[]): Promise<ByToken<StockMarket>> {
+  const tokens = await cachedTokenMarkets(addresses);
+  // Tracked stocks first: if time runs out, it is the small ones that go without a volume.
+  const withPool = Object.keys(tokens).sort((a, b) => Number(TRACKED.has(b)) - Number(TRACKED.has(a)));
+  const [volumes, ratios] = await Promise.all([readVolumes(withPool), readShareRatios(withPool)]);
+  return Object.fromEntries(
+    withPool.map((a) => {
+      const t = tokens[a];
+      const ratio = ratios[a];
+      const priceUsd = t.priceUsd != null && ratio ? t.priceUsd / ratio : t.priceUsd;
+      return [a, { ...t, priceUsd, priceUnit: ratio ? 'share' : 'token', volume24Usd: volumes[a] ?? null } satisfies StockMarket];
+    }),
+  );
 }
 
 const RANK: Record<DirectoryStatus, number> = { tracked: 0, pool: 1, unchecked: 2, none: 3 };
@@ -283,7 +318,10 @@ export async function getStockDirectory(trackedDepth: Record<string, number | nu
 
   const tokens = splitListedTokens(list).kept;
   // Market data is a nice-to-have: the list still renders without it.
-  const markets = await readStockMarkets(tokens.map((t) => String(t.contract_address).toLowerCase()).sort());
+  const markets = await readStockMarkets(tokens.map((t) => String(t.contract_address).toLowerCase()).sort()).catch((err) => {
+    console.error('[directory] market data unavailable', err);
+    return {} as ByToken<StockMarket>;
+  });
 
   const memesByStock = new Map<string, DirectoryMeme[]>();
   for (const r of board?.rows ?? []) {
