@@ -25,7 +25,7 @@ export const PAID: { route: string; price: string; does: string }[] = [
   { route: '/api/v1/x402/lp-range', price: X402_PRICE_PREMIUM, does: 'A liquidity range sized from realized volatility, widened for an announced earnings date, with a plain note when no date is known' },
   { route: '/api/v1/x402/liquidation-capacity', price: X402_PRICE_PREMIUM, does: 'A stock’s borrow markets, the onchain-vs-oracle gap and the largest liquidation its pool can absorb' },
   { route: '/api/v1/x402/gap-alerts', price: X402_PRICE, does: 'What is new since your last check: each stock whose Base price passed a gap level (1% to 5%) while the US market was shut, the gap now and how it behaved at past opens. Free when nothing is new' },
-  { route: '/api/v1/x402/plan', price: X402_PRICE_PREMIUM, does: 'make_plan with Claude’s plain explanation of the checked plan, plus planUrl' },
+  { route: '/api/v1/x402/plan', price: X402_PRICE_PREMIUM, does: 'make_plan with Claude’s plain explanation of the checked plan and how each stock behaved at past opens after a similar gap, plus planUrl' },
   { route: '/api/v1/x402/basket', price: X402_PRICE_PREMIUM, does: 'make_basket, explained, plus buyUrl' },
   { route: '/api/v1/x402/loan-health', price: X402_PRICE, does: 'check_loan_health, for agents that already pay over x402' },
   { route: '/api/v1/x402/history', price: X402_PRICE_PREMIUM, does: '30 days of gap history plus the pool’s liquidity' },

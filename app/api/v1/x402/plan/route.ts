@@ -10,6 +10,8 @@ import { limitRead } from '@/lib/server/readGuard';
 import { getStock } from '@/lib/stocks/tokens';
 import { planFromQuery } from '@/lib/agent/x402Input';
 import { runPlan } from '@/lib/agent/runPlan';
+import { planPastGaps } from '@/lib/agent/planPastGaps';
+import { getOpenGaps } from '@/lib/market/openGapsStore';
 import { saveStockPlan } from '@/lib/agent/savedPlan';
 import { planLinkPath } from '@/lib/agent/planLink';
 // The production address even on a preview deploy (same Redis), so a link an agent hands on always works.
@@ -29,11 +31,13 @@ async function handler(request: NextRequest) {
   const input = planFromQuery(request.nextUrl.searchParams, (s) => !!getStock(s));
   if (typeof input === 'string') return NextResponse.json({ error: input }, { status: 400 });
   try {
-    const out = await runPlan(input, request, { paid: true });
+    const [out, opens] = await Promise.all([runPlan(input, request, { paid: true }), getOpenGaps().catch(() => null)]);
     const id = await saveStockPlan(input, out, 'x402');
     const planUrl = id ? `${siteUrl}${planLinkPath(id)}` : null;
     return NextResponse.json({
       ...out,
+      // Beside the plan, never in it: how these stocks behaved at past opens (null when the day's data is missing).
+      pastGaps: planPastGaps(out.plan, opens),
       // Where a person opens this plan and signs its buys (null with no buy, or if it couldn't be saved);
       // this API never builds a transaction. `buyAt` is the same link, or the plan page when there is none.
       planUrl,
@@ -52,7 +56,7 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
         accepts: { scheme: 'exact', price: X402_PRICE_PREMIUM, network: X402_NETWORK, payTo: X402_PAYOUT_ADDRESS! },
         ...bazaarListing('plan'),
         description:
-          'Checked trade plan for Coinbase tokenized stocks on Base: for each stock a buy, wait or skip verdict with reasons (gap to the real stock, stale pool, earnings, depth) and a size within your cost limit, $25k and 10% of the pool, plus a plain-English explanation and planUrl, a link where a person opens this plan and signs its buys on afterbook.app after the checks run again. Read-only.',
+          'Checked trade plan for Coinbase tokenized stocks on Base: for each stock a buy, wait or skip verdict with reasons (gap to the real stock, stale pool, earnings, depth) and a size within your cost limit, $25k and 10% of the pool, plus how each stock behaved after past gaps, a plain-English explanation and planUrl, a link where a person opens this plan and signs its buys on afterbook.app after the checks run again. Read-only.',
       }),
       getX402Server(),
     ))

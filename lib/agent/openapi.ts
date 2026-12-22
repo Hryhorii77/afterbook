@@ -5,6 +5,7 @@
 // the three can't disagree. Static: no Redis, no chain read.
 import { PAID } from './agentDirectory';
 import { SITE } from './agentsMd';
+import { CONTACT_EMAIL } from '../legal/terms';
 import { X402_DISCOVERY, x402Path, type ParamSchema, type X402Route } from '../server/x402Routes';
 
 type JsonSchema = Record<string, unknown>;
@@ -78,8 +79,8 @@ export function buildOpenApi() {
     info: {
       title: 'Afterbook',
       version: '1.0.0',
-      // A page, not an email: the contacts are on /terms.
-      contact: { name: 'Afterbook', url: `${SITE}/terms` },
+      // The mailbox already public on /terms (owner, 2026-12-22): x402scan verifies who owns a listing by it.
+      contact: { name: 'Afterbook', url: `${SITE}/terms`, email: CONTACT_EMAIL },
       description:
         'Prices, gaps and checked trades for Coinbase’s tokenized stocks on Base: the onchain price against the real stock, pool depth, trade plans and swaps the paying wallet signs itself.',
       'x-guidance':

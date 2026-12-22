@@ -151,9 +151,13 @@ export const X402_DISCOVERY = {
     },
     required: ['budgetUsd'],
     output: {
-      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -2.2 }], budgetUsd: 100, plannedUsd: 50 },
+      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -80 }], budgetUsd: 100, plannedUsd: 50 },
       estCostUsd: 0.02,
       explanation: '…',
+      pastGaps: {
+        computedAt: 1797685200000,
+        stocks: { NVDAc: { allOpens: { opens: 20, calls: 17, sameDirectionPct: 70.6, medianFollowedPct30: 96.4, medianAbsCallBp: 141.2, medianAbsGapAt30Bp: 5.1 }, similar: { fromBp: -160, toBp: -40, opens: 4, movedSameWay: 3, medianStockMove30Bp: -92.5 } } },
+      },
       planUrl: 'https://afterbook.app/plan/AbCdEfGhIjKlMnOp',
     },
   },

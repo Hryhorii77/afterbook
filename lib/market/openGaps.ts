@@ -163,6 +163,36 @@ export function summarizeOpenGaps(opens: OpenGap[]): OpenGapSummary {
   };
 }
 
+/** Fewer past opens than this and a median says nothing: only the counts are given. */
+const SIMILAR_MIN = 3;
+
+export interface SimilarOpens {
+  /** The gaps counted as similar, in bp: the same side as the gap now, from half to twice its size. */
+  fromBp: number;
+  toBp: number;
+  opens: number;
+  /** Of those, how many times the stock had moved the pool's way 30 minutes after the open. */
+  movedSameWay: number;
+  /** The stock's median move by then, signed; null under SIMILAR_MIN opens. */
+  medianStockMove30Bp: number | null;
+}
+
+/** The past opens whose gap before the open was like `gapBp` (against the same 4 pm close, so only while the market is
+ *  fully shut), or null when the gap is too small to say anything. The same opens as summarizeOpenGaps counts: not thin,
+ *  with a price 30 minutes in. */
+export function similarOpens(opens: OpenGap[], gapBp: number): SimilarOpens | null {
+  if (!Number.isFinite(gapBp) || Math.abs(gapBp) < CALL_MIN_BP) return null;
+  const [fromBp, toBp] = [round1(gapBp / 2), round1(gapBp * 2)].sort((a, b) => a - b);
+  const moves = opens.flatMap((o) => (o.call.gapBp >= fromBp && o.call.gapBp <= toBp && Math.abs(o.call.gapBp) >= CALL_MIN_BP && o.stockMove30Bp != null && o.call.thinPool !== true ? [o.stockMove30Bp] : []));
+  return {
+    fromBp,
+    toBp,
+    opens: moves.length,
+    movedSameWay: moves.filter((m) => Math.sign(m) === Math.sign(gapBp)).length,
+    medianStockMove30Bp: moves.length < SIMILAR_MIN ? null : median(moves),
+  };
+}
+
 export type BreakSummaries = Record<'all' | BreakKind, OpenGapSummary>;
 
 /** The summary over every open, and for each kind of break apart. */

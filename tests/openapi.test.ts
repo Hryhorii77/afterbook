@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildOpenApi, priceAmount, schemaOf } from '../lib/agent/openapi';
+import { CONTACT_EMAIL } from '../lib/legal/terms';
 import { PAID } from '../lib/agent/agentDirectory';
 import { X402_DISCOVERY } from '../lib/server/x402Routes';
 
@@ -32,6 +33,7 @@ describe('/openapi.json', () => {
   it('has the top-level fields x402scan requires', () => {
     expect(doc.openapi).toBe('3.1.0');
     expect(doc.info.title && doc.info.version && doc.info['x-guidance']).toBeTruthy();
+    expect(doc.info.contact.email).toBe(CONTACT_EMAIL);
   });
 
   it('writes prices as decimal USD', () => {

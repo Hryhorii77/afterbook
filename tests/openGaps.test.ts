@@ -1,6 +1,6 @@
 // The gap at the open (2026-12-18): the pool's call while the market was shut, against what the real stock did.
 import { describe, expect, it } from 'vitest';
-import { breakBefore, joinSamples, openGapSummaries, openGaps, CALL_MIN_BP } from '../lib/market/openGaps';
+import { breakBefore, joinSamples, openGapSummaries, openGaps, similarOpens, CALL_MIN_BP, type OpenGap } from '../lib/market/openGaps';
 
 const T = (iso: string) => Date.parse(iso);
 // One open: Tue 2026-12-15, 9:30 ET = 14:30 UTC. The stock's last price is 100.
@@ -78,5 +78,19 @@ describe('the call comes from the break right before the open (review of #305)',
     const prices = [...mon.prices, ...tue.prices.slice(1)];
     const opens = openGaps(gaps, prices, NOW);
     expect(opens.map((o) => o.date)).toEqual(['2026-12-14']);
+  });
+});
+
+describe('similarOpens', () => {
+  const o = (gapBp: number, move: number | null, thinPool: boolean | null = false) => ({ call: { ts: 1, gapBp, thinPool }, stockMove30Bp: move }) as OpenGap;
+  it('counts opens on the same side, from half to twice the gap, that were not thin and have a price', () => {
+    const opens = [o(-40, -30), o(-160, 20), o(-80, -100, null), o(-39, -1), o(-161, -1), o(80, 90), o(-80, null), o(-80, -5, true)];
+    expect(similarOpens(opens, -80)).toEqual({ fromBp: -160, toBp: -40, opens: 3, movedSameWay: 2, medianStockMove30Bp: -30 });
+    expect(similarOpens(opens, 80)).toEqual({ fromBp: 40, toBp: 160, opens: 1, movedSameWay: 1, medianStockMove30Bp: null });
+  });
+  it('says nothing about a gap in the noise, and never counts a call in it', () => {
+    expect(similarOpens([o(8, 5)], 9.9)).toBeNull();
+    expect(similarOpens([o(8, 5)], NaN)).toBeNull();
+    expect(similarOpens([o(8, 5)], 12)).toMatchObject({ opens: 0, movedSameWay: 0 });
   });
 });
