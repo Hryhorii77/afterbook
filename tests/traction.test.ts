@@ -77,3 +77,50 @@ describe('latest agent swaps on /traction (2026-12-17)', () => {
     expect(JSON.stringify(rows)).not.toContain('wallet');
   });
 });
+
+describe('new and returning wallets (2026-12-22)', () => {
+  const DAY = 86_400_000;
+  const NOW = 100 * DAY;
+  const [A, B, C] = ['0x4444444444444444444444444444444444444444', '0x5555555555555555555555555555555555555555', '0x6666666666666666666666666666666666666666'];
+  const ago = (d: number) => NOW - d * DAY;
+  const count = async (records: SwapRecord[]) => (await import('../lib/swap/traction')).walletCounts(records, testWalletIds(OTHER_TEST), NOW);
+
+  it('new: first swap in the last 30 days, however many since; returning: first swap before them', async () => {
+    const w = await count([
+      rec(A, 1, 'stock', ago(20)),
+      rec(A, 1, 'stock', ago(2)), // new, and came back
+      rec(B, 1, 'plan', ago(45)),
+      rec(B, 1, 'stock', ago(1)), // returning
+      rec(C, 1, 'stock', ago(40)), // not active in the 30 days
+    ]);
+    expect(w.people).toEqual({ month: { wallets: 2, new: 1, returning: 1 }, all: { wallets: 3, cameBack: 2 } });
+    expect(w.agents).toEqual({ month: { wallets: 0, new: 0, returning: 0 }, all: { wallets: 0, cameBack: 0 } });
+  });
+
+  it('several swaps in one day, such as a basket, are not a return', async () => {
+    const w = await count([rec(A, 1, 'basket', ago(3)), rec(A, 1, 'basket', ago(3) + 1), rec(A, 1, 'stock', ago(3) + DAY - 1)]);
+    expect(w.people).toEqual({ month: { wallets: 1, new: 1, returning: 0 }, all: { wallets: 1, cameBack: 0 } });
+  });
+
+  it('a swap exactly 30 days ago is inside the 30 days', async () => {
+    expect((await count([rec(A, 1, 'stock', ago(30))])).people.month).toEqual({ wallets: 1, new: 1, returning: 0 });
+    expect((await count([rec(A, 1, 'stock', ago(30) - 1), rec(A, 1, 'stock', ago(0))])).people.month).toEqual({ wallets: 1, new: 0, returning: 1 });
+  });
+
+  it("an agent signs with its own wallet; a plan link, Telegram, or an old record with no source is a person's", async () => {
+    const old = { ...rec(C, 1, 'stock', ago(5)), source: undefined } as unknown as SwapRecord;
+    const w = await count([rec(A, 1, 'x402', ago(2)), rec(B, 1, 'agent', ago(2)), rec(B, 1, 'telegram', ago(1)), old]);
+    expect([w.people.month.wallets, w.agents.month.wallets]).toEqual([2, 1]);
+  });
+
+  it('a wallet in both groups is judged in each by that group alone', async () => {
+    const w = await count([rec(A, 1, 'stock', ago(50)), rec(A, 1, 'x402', ago(2))]);
+    expect(w.people).toEqual({ month: { wallets: 0, new: 0, returning: 0 }, all: { wallets: 1, cameBack: 0 } });
+    expect(w.agents).toEqual({ month: { wallets: 1, new: 1, returning: 0 }, all: { wallets: 1, cameBack: 0 } });
+  });
+
+  it('leaves test wallets out', async () => {
+    const w = await count([rec(OWNER, 1, 'stock', ago(2)), rec(OTHER_TEST, 1, 'x402', ago(2))]);
+    expect([w.people.all.wallets, w.agents.all.wallets]).toEqual([0, 0]);
+  });
+});

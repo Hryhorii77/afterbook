@@ -1056,6 +1056,7 @@ td.depth-cell {
 .traction-agent-swaps td, .traction-agent-swaps th { vertical-align: middle; }
 .traction-agent-swaps tbody th, .traction-agent-swaps tbody td { padding-top: 4px; padding-bottom: 4px; }
 .traction-tx a { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
+.traction-wallets thead th:first-child { width: 60%; }
 .traction-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 600px) {
   .traction-grid .stat-card { padding: 12px 10px; }
