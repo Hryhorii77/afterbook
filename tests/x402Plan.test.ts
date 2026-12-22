@@ -9,10 +9,11 @@ import { getStock } from '../lib/stocks/tokens';
 // withX402 is stubbed to call the handler, so these test what a paid request gets back; the payment
 // itself (402, then settlement only on a success) is the library's, checked on the live site.
 vi.mock('server-only', () => ({}));
-const fx = vi.hoisted(() => ({ counted: [] as { paid?: boolean }[], fail: false, store: new Map<string, string>(), basisBp: 10, saveFails: false, opens: null as unknown, state: 'open' }));
+const fx = vi.hoisted(() => ({ counted: [] as { paid?: boolean }[], fail: false, store: new Map<string, string>(), basisBp: 10, saveFails: false, opens: null as unknown, state: 'open', row: {} as object }));
 vi.mock('../lib/market/openGapsStore', () => ({
   getOpenGaps: async () => {
     if (fx.opens === 'down') throw new Error('redis down');
+    if (fx.opens === 'hangs') return new Promise(() => {});
     return fx.opens;
   },
 }));
@@ -42,7 +43,7 @@ vi.mock('../lib/server/x402', () => ({
 }));
 const row = (symbol: string): TapeRow => ({
   symbol, cashTicker: symbol.replace(/c$/, ''), name: symbol, cashLastUsd: 100, cashAsOfMs: 0, cashPriceType: 'regular', cashStale: false,
-  closeUsd: 100, closeAsOfMs: 0, onchainMidUsd: 100 * (1 + fx.basisBp / 10_000), tick: 0, basisBp: fx.basisBp, depthUsd: 5_000_000, depthShares: 0, multiplier: 1, nextEarningsDate: null,
+  closeUsd: 100, closeAsOfMs: 0, onchainMidUsd: 100 * (1 + fx.basisBp / 10_000), tick: 0, basisBp: fx.basisBp, depthUsd: 5_000_000, depthShares: 0, multiplier: 1, nextEarningsDate: null, ...fx.row,
 });
 vi.mock('../lib/market/tape', () => ({
   getTape: async () => {
@@ -119,6 +120,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.saveFails = false;
     fx.opens = null;
     fx.state = 'open';
+    fx.row = {};
   });
   it('a plan: the same plan as the page, saved behind a link where a person signs it, counted as paid', async () => {
     const res = await get(planGET, '/api/v1/x402/plan?symbols=NVDAc&budgetUsd=1000');
@@ -152,9 +154,21 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
       fx.state = state;
       expect((await (await get(planGET, path)).json()).pastGaps.stocks.NVDAc).toEqual({ allOpens: all, similar: null });
     }
-    fx.opens = 'down';
-    const res = await get(planGET, path);
-    expect([res.status, (await res.json()).pastGaps]).toEqual([200, null]);
+    // An old price, a thin pool or an unread one: the leg keeps the gap it was skipped for, but it isn't compared.
+    fx.state = 'closed-weekend';
+    for (const row of [{ cashStale: true }, { depthUsd: 60_000 }, { depthUsd: null }]) {
+      fx.row = row;
+      const b = await (await get(planGET, path)).json();
+      expect(b.plan.legs[0]).toMatchObject({ verdict: 'skip', gapBp: expect.any(Number) });
+      expect(b.pastGaps.stocks.NVDAc).toEqual({ allOpens: all, similar: null });
+    }
+    fx.row = {};
+    // Redis failing or hanging costs the plan nothing.
+    for (const opens of ['down', 'hangs']) {
+      fx.opens = opens;
+      const res = await get(planGET, path);
+      expect([res.status, (await res.json()).pastGaps]).toEqual([200, null]);
+    }
   });
   it('a plan with no buy, or one that couldn’t be saved, has no link (the plan page instead)', async () => {
     fx.basisBp = 200;

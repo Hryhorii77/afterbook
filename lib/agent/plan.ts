@@ -123,6 +123,9 @@ export function pickRows(input: PlanInput, tape: Pick<TapeResult, 'rows'>): Tape
     .slice(0, PLAN_LIMITS.anyCount);
 }
 
+/** Why a leg with no usable price is skipped; its gapBp may still hold an old number (planPastGaps.ts reads this). */
+export const NO_FRESH_PRICE = 'No fresh onchain or cash price right now, so the gap can’t be checked.';
+
 /** Step 1: the checks that don't depend on size. Legs still marked 'buy' go on to sizing.
  *  Earnings come on each row: the announced date, or the day we last looked (lib/stocks/earningsDates.ts). */
 export function screen(
@@ -142,7 +145,7 @@ export function screen(
       depthUsd: row.depthUsd,
     };
     if (row.onchainMidUsd == null || ref.bp == null || row.cashStale) {
-      block(leg, 'skip', 'No fresh onchain or cash price right now, so the gap can’t be checked.');
+      block(leg, 'skip', NO_FRESH_PRICE);
       return leg;
     }
     if ((row.depthUsd ?? 0) < TAPE_MAIN_DEPTH_USD) {

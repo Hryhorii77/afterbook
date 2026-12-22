@@ -10,7 +10,7 @@ import { limitRead } from '@/lib/server/readGuard';
 import { getStock } from '@/lib/stocks/tokens';
 import { planFromQuery } from '@/lib/agent/x402Input';
 import { runPlan } from '@/lib/agent/runPlan';
-import { planPastGaps } from '@/lib/agent/planPastGaps';
+import { orNullAfter, planPastGaps } from '@/lib/agent/planPastGaps';
 import { getOpenGaps } from '@/lib/market/openGapsStore';
 import { saveStockPlan } from '@/lib/agent/savedPlan';
 import { planLinkPath } from '@/lib/agent/planLink';
@@ -31,7 +31,10 @@ async function handler(request: NextRequest) {
   const input = planFromQuery(request.nextUrl.searchParams, (s) => !!getStock(s));
   if (typeof input === 'string') return NextResponse.json({ error: input }, { status: 400 });
   try {
-    const [out, opens] = await Promise.all([runPlan(input, request, { paid: true }), getOpenGaps().catch(() => null)]);
+    // Read while the plan runs (seconds), then given 300 ms more at most.
+    const reading = getOpenGaps().catch(() => null);
+    const out = await runPlan(input, request, { paid: true });
+    const opens = await orNullAfter(reading, 300);
     const id = await saveStockPlan(input, out, 'x402');
     const planUrl = id ? `${siteUrl}${planLinkPath(id)}` : null;
     return NextResponse.json({
