@@ -115,6 +115,18 @@ describe('nextGapAlerts', () => {
     expect(nextGapAlerts(start, rows(2), SAT)).toBeNull();
     expect(nextGapAlerts(start, rows(1), SAT)?.at).toBe(SAT);
   });
+  it('changed multipliers are not failed reads: the other stocks still alert, and a night with nothing else is still checked', () => {
+    const start = start0(SAT);
+    for (const x of ['X0', 'X1']) start.refs.prices[x] = { usd: REF, at: SAT, multiplier: 1 };
+    const moved = ['X0', 'X1'].map((symbol) => row(0, { symbol, multiplier: 1.005 }));
+    const s = nextGapAlerts(start, [row(300), ...moved] as never, SAT)!;
+    expect(at(s, 300).map((e) => e.symbol)).toEqual(['NVDAc']);
+    expect(Object.keys(notChecked(s, ['NVDAc', 'X0', 'X1'], SAT - 60 * MIN, SAT))).toEqual(expect.arrayContaining(['X0', 'X1']));
+    expect(nextGapAlerts(start0(SAT), [row(300, { multiplier: 1.005 })] as never, SAT)).toMatchObject({ at: SAT, events: [], seen: {} });
+    // The chain down for the one stock left is still a failed run.
+    expect(nextGapAlerts(start, [row(null), ...moved] as never, SAT)).toBeNull();
+    expect(nextGapAlerts(start, [row(300, { multiplierRead: false }), ...moved] as never, SAT)).toBeNull();
+  });
   it('a stock missed for hours or a whole night still shows once it reads again, while the others were fine', () => {
     const MU = (o: object = {}) => row(0, { symbol: 'MUc', ...o });
     const refs2 = (now: number) => { const r = refsAt(now); return { ...r, prices: { ...r.prices, MUc: { ...r.prices.NVDAc } } }; };

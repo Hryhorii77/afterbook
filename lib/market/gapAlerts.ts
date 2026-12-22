@@ -104,19 +104,24 @@ export function catchRefs(prev: SavedGapAlerts | null, rows: Row[], shutAt: numb
   return { ...base, refs: { open, prices } };
 }
 
+/** The token's multiplier was read and isn't the one from before the market shut: a split or a dividend took effect. */
+const multiplierMoved = (r: Pick<Row, 'multiplier' | 'multiplierRead'>, before: number) =>
+  r.multiplierRead !== false && r.multiplier != null && Math.abs(r.multiplier / before - 1) > 1e-4;
+
 /** The gap in bp against the price caught before this break, or null when it can't be trusted: no price, the token's
  *  multiplier unread, or changed since before the market shut (a split or a dividend took effect, so the two prices are no
  *  longer per the same share). */
 export function gapFromRef(r: Pick<Row, 'symbol' | 'onchainMidUsd' | 'multiplier' | 'multiplierRead'>, refs: SavedGapAlerts['refs'], open: string): number | null {
   const ref = refs.open === open ? refs.prices[r.symbol] : undefined;
   if (!ref || !(r.onchainMidUsd != null && r.onchainMidUsd > 0) || r.multiplierRead === false || r.multiplier == null) return null;
-  if (Math.abs(r.multiplier / ref.multiplier - 1) > 1e-4) return null;
+  if (multiplierMoved(r, ref.multiplier)) return null;
   return (r.onchainMidUsd / ref.usd - 1) * 10_000;
 }
 
 /** The next saved value after one run while the market is shut, or null when no stock has a price to be measured against or
  *  under half of those that do could be read (the chain is down): `at` then stays old and the route answers 503, never
- *  "nothing new". A stock without such a price is in `notChecked`; it doesn't stop the others.
+ *  "nothing new". A stock without such a price, or whose multiplier has changed since, is in `notChecked`;
+ *  it doesn't stop the others.
  *  A stock with no usable reading (or a thin or one-sided pool) keeps its state, so a blip neither alerts nor re-arms. */
 export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: number): SavedGapAlerts | null {
   const base = prev ?? EMPTY;
@@ -134,11 +139,17 @@ export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: num
   }
   const fresh: GapAlert[] = [];
   let due = 0;
+  let moved = 0;
   let read = 0;
   for (const r of rows) {
     const gap = gapFromRef(r, base.refs, open);
     // A thin pool, or a stock without a price caught for this break, doesn't count either way; an unread depth does.
     if ((r.depthUsd != null && isThinPool(r)) || base.refs.open !== open || !base.refs.prices[r.symbol]) continue;
+    // Read fine, only not comparable any more: not a failed read, so it mustn't stop the other stocks' night.
+    if (multiplierMoved(r, base.refs.prices[r.symbol].multiplier)) {
+      moved++;
+      continue;
+    }
     due++;
     if (gap == null || r.depthUsd == null) continue;
     read++;
@@ -158,7 +169,7 @@ export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: num
     }
     if (!Object.keys(past).length) delete state[r.symbol];
   }
-  if (!due || read * 2 < due) return null;
+  if (!(due + moved) || read * 2 < due) return null;
   const events = [...base.events.filter((e) => now - e.ts < GAP_ALERT_KEEP_MS), ...fresh].slice(-MAX_EVENTS);
   return { at: now, open, state, seen, multipliers: base.multipliers, refs: base.refs, missed, events };
 }
