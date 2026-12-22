@@ -70,8 +70,9 @@ const of = (address: string) => pool(9, 1, { baseToken: { address } });
 let batch: unknown[];
 let pools: unknown[] | null; // null: each token has one pool with $10,000
 let poolCalls: string[];
+let failStatus: number;
 let poolFailures: Record<string, number>; // how many of a token's next volume reads fail
-let view: (addresses?: string[]) => Promise<Record<string, { priceUsd: number | null; priceUnit: string; volume24Usd: number | null; change24Pct: number | null; onBaseUsd: number | null }>>;
+let view: (addresses?: string[], liveRatios?: Record<string, number>) => Promise<Record<string, { priceUsd: number | null; priceUnit: string; volume24Usd: number | null; change24Pct: number | null; onBaseUsd: number | null }>>;
 
 beforeEach(async () => {
   Object.assign(fx, { multipliers: { [SNDK]: EIGHT, [NVDA]: ONE, [SMALL]: ONE }, chain: 'ok', failFirst: 0, chainCalls: 0, refreshes: [] });
@@ -80,18 +81,19 @@ beforeEach(async () => {
   pools = null;
   poolCalls = [];
   poolFailures = {};
+  failStatus = 500;
   vi.useFakeTimers({ toFake: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal('fetch', async (url: string) => {
     if (!url.includes('/token-pairs/')) return Response.json(batch);
     const a = url.split('/').pop()!;
     poolCalls.push(a);
-    if (poolFailures[a]-- > 0) return new Response('', { status: 429 });
+    if (poolFailures[a]-- > 0) return new Response('', { status: failStatus });
     return Response.json(pools ?? [pool(1, 10_000, { baseToken: { address: a } })]);
   });
   vi.resetModules(); // a new instance: nothing in memory
   const { readStockMarkets } = await import('../lib/stocks/stockDirectory');
-  view = (addresses = [SNDK]) => run(readStockMarkets(addresses));
+  view = (addresses = [SNDK], liveRatios = {}) => run(readStockMarkets(addresses, liveRatios));
 });
 afterEach(() => void vi.useRealTimers());
 
@@ -147,24 +149,30 @@ describe('/stocks price', () => {
 });
 
 describe('/stocks while the chain is down', () => {
-  it('keeps the last good multipliers with fresh prices, for an hour, then says per token', async () => {
+  it('keeps the last good multipliers with fresh prices, for 15 minutes, then says per token', async () => {
     await view();
     fx.chain = 'down';
     batch = [pool(1, 1, { priceUsd: '800' })];
     later(6);
-    await view(); // serves the old set and refreshes
+    await view(); // serves the kept values and refreshes
     expect((await view())[SNDK]).toMatchObject({ priceUsd: 100, priceUnit: 'share' }); // $800 a token now
-    later(60);
+    later(10);
     expect((await view())[SNDK]).toMatchObject({ priceUsd: 800, priceUnit: 'token' });
     fx.chain = 'ok';
     later(2);
     expect((await view())[SNDK]).toMatchObject({ priceUsd: 100, priceUnit: 'share' });
   });
 
-  it('asks the chain again only after a minute, however many views, and leaves the volumes alone', async () => {
+  it("the tape's live multiplier wins over the cached one (a split since)", async () => {
     await view();
+    expect((await view([SNDK], { [SNDK]: 16 }))[SNDK]).toMatchObject({ priceUsd: 43, priceUnit: 'share' });
+    fx.cache.clear();
     fx.chain = 'down';
-    later(6);
+    expect((await view([SNDK], { [SNDK]: 16 }))[SNDK]).toMatchObject({ priceUsd: 43, priceUnit: 'share' });
+  });
+
+  it('with nothing kept, asks the chain again only after a minute, however many views', async () => {
+    fx.chain = 'down';
     await view();
     const [chain, volumes] = [fx.chainCalls, poolCalls.length];
     for (let i = 0; i < 5; i++) await view();
@@ -180,13 +188,15 @@ describe('/stocks while the chain is down', () => {
     expect(poolCalls).toHaveLength(1);
   });
 
-  it('a read missing one tracked stock does not replace the good set', async () => {
+  it('one unreadable stock keeps its own last value and holds back no other', async () => {
     batch = [of(SNDK), of(NVDA)];
     await view([SNDK, NVDA]);
-    fx.multipliers[SNDK] = null;
+    fx.multipliers = { [SNDK]: null, [NVDA]: ONE * BigInt(2) };
     later(6);
     await view([SNDK, NVDA]);
-    expect((await view([SNDK, NVDA]))[SNDK]).toMatchObject({ priceUsd: 86, priceUnit: 'share' });
+    const m = await view([SNDK, NVDA]);
+    expect(m[SNDK]).toMatchObject({ priceUsd: 86, priceUnit: 'share' });
+    expect(m[NVDA]).toMatchObject({ priceUsd: 344, priceUnit: 'share' });
   });
 
   it("a quiet page's first view in hours gets a fresh set, not an old one", async () => {
@@ -194,6 +204,18 @@ describe('/stocks while the chain is down', () => {
     fx.multipliers[SNDK] = ONE * BigInt(16);
     later(180);
     expect((await view())[SNDK]).toMatchObject({ priceUsd: 43, priceUnit: 'share' });
+  });
+
+  it('and waits at most 3 s for it', async () => {
+    await view();
+    fx.chain = 'hangs';
+    later(180);
+    const { readStockMarkets } = await import('../lib/stocks/stockDirectory');
+    const t0 = Date.now();
+    let took = -1;
+    const call = readStockMarkets([SNDK]).then((m) => ((took = Date.now() - t0), m));
+    expect((await run(call))[SNDK]).toMatchObject({ priceUnit: 'token' });
+    expect(took).toBeLessThanOrEqual(3_200);
   });
 });
 
@@ -210,21 +232,50 @@ describe('/stocks 24h volume', () => {
     expect((await view())[SNDK].volume24Usd).toBe(5_010_250);
   });
 
-  it('a failed read is tried once more; with nothing kept it shows no volume, not one pool, and keeps the price', async () => {
+  it('a failed read is tried once more', async () => {
     poolFailures = { [SNDK]: 1 };
     expect((await view())[SNDK].volume24Usd).toBe(10_000);
     expect(poolCalls).toHaveLength(2);
-    fx.cache.clear();
+  });
+
+  it('with nothing kept, a failed read shows no volume, not one pool, and keeps the price', async () => {
     poolFailures = { [SNDK]: 2 };
     expect((await view())[SNDK]).toMatchObject({ volume24Usd: null, priceUsd: 86, change24Pct: -4.8 });
   });
 
-  it('a rate-limited refresh keeps the last good volumes', async () => {
-    await view();
-    poolFailures = { [SNDK]: 99 };
+  it.each([
+    ['a rate limit', 429],
+    ['an empty answer', 200],
+  ])('%s keeps the last good volume, up to an hour', async (_, status) => {
+    batch = [of(SNDK), of(NVDA)];
+    await view([SNDK, NVDA]);
+    failStatus = status;
+    if (status === 200) pools = [];
+    else poolFailures = { [SNDK]: 99, [NVDA]: 99 };
     later(6);
-    await view();
-    expect((await view())[SNDK].volume24Usd).toBe(10_000);
+    await view([SNDK, NVDA]);
+    expect((await view([SNDK, NVDA]))[SNDK].volume24Usd).toBe(10_000);
+    later(60);
+    expect((await view([SNDK, NVDA]))[SNDK].volume24Usd).toBeNull();
+  });
+
+  it('a 429 ends the round: no retry, no further tokens', async () => {
+    const many = Array.from({ length: 40 }, (_, i) => addr(1000 + i));
+    batch = many.map(of);
+    failStatus = 429;
+    poolFailures = Object.fromEntries(many.map((a) => [a, 99]));
+    await view(many);
+    expect(poolCalls.length).toBeLessThanOrEqual(10);
+  });
+
+  it('a few small tokens failing keep their own last volume', async () => {
+    const many = Array.from({ length: 40 }, (_, i) => addr(1000 + i));
+    batch = many.map(of);
+    await view(many);
+    poolFailures = { [many[0]]: 99 };
+    later(6);
+    await view(many);
+    expect((await view(many))[many[0]].volume24Usd).toBe(10_000);
   });
 
   it('tracked stocks are read first', async () => {

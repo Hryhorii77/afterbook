@@ -28,7 +28,9 @@ const ADD_AT_USD = 250_000;
 export default async function StocksPage() {
   const tape = await getTape().catch(() => null);
   const trackedDepth = Object.fromEntries((tape?.rows ?? []).map((r) => [r.symbol, r.depthUsd]));
-  const [dir, bar] = await Promise.all([getStockDirectory(trackedDepth), getLiquidBar()]);
+  // Only multipliers really read: the tape falls back to 1 when it can't, and says so.
+  const trackedRatio = Object.fromEntries((tape?.rows ?? []).flatMap((r) => (r.multiplierRead && r.multiplier ? [[r.symbol, r.multiplier]] : [])));
+  const [dir, bar] = await Promise.all([getStockDirectory(trackedDepth, trackedRatio), getLiquidBar()]);
   const tracked = dir?.rows.filter((r) => r.status === 'tracked').length ?? 0;
   const deepestOther = dir?.rows.find((r) => r.status === 'pool' && r.depthUsd != null);
   const checked = dir?.checkedAt ? new Date(dir.checkedAt).toISOString().slice(0, 10) : null;

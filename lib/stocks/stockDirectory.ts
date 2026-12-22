@@ -111,33 +111,36 @@ const finite = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x 
 
 /** Requests at once for the per-token volumes (Dexscreener allows 300 a minute; about one per token with a pool). */
 const VOLUME_CONCURRENCY = 10;
-const VOLUME_TIMEOUT_MS = 4_000;
+const VOLUME_TIMEOUT_MS = 3_000;
 /** For all the volumes together, retries included, so a slow Dexscreener can't hold the page. */
-const VOLUME_BUDGET_MS = 10_000;
+const VOLUME_BUDGET_MS = 6_000;
 /** Per try, two tries: the client's own timeouts and retries add up to tens of seconds. */
-const RATIO_TIMEOUT_MS = 4_000;
+const RATIO_TIMEOUT_MS = 2_500;
 const RETRY_WAIT_MS = 500;
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** 24h volume of every pool holding the token, each pool once. Pure. */
-export function sumPoolVolumes(pairs: DexTokenPair[], address: string): number | null {
-  const byPool = new Map<string, number>();
+/** 24h volume of every pool holding the token, each pool once; null when none of them says, undefined with no such
+ *  pool in the answer (the token was just seen with one, so that answer is a bad one). Pure. */
+export function sumPoolVolumes(pairs: DexTokenPair[], address: string): number | null | undefined {
+  const byPool = new Map<string, number | null>();
   for (const p of pairs) {
-    const vol = finite(p.volume?.h24);
-    if (!p.pairAddress || vol == null) continue;
+    if (!p.pairAddress) continue;
     if (p.baseToken.address.toLowerCase() !== address && p.quoteToken.address.toLowerCase() !== address) continue;
-    byPool.set(p.pairAddress.toLowerCase(), vol);
+    byPool.set(p.pairAddress.toLowerCase(), finite(p.volume?.h24));
   }
-  return byPool.size ? [...byPool.values()].reduce((a, b) => a + b, 0) : null;
+  if (!byPool.size) return undefined;
+  const known = [...byPool.values()].filter((v) => v != null);
+  return known.length ? known.reduce((a, b) => a + b, 0) : null;
 }
 
 /** Each token's volume over all its pools (Dexscreener answers at most 30 a token), in the order given. A failed read
- *  is tried once more; failing again, the token is left out and shows "—": one pool's volume in its place could be a
- *  tiny part of it (TSLAc: $10k of $6M). */
+ *  is tried once more, except after a 429, which ends the round: asking on would only prolong it. A token that failed
+ *  is left out; one pool's volume in its place could be a tiny part of it (TSLAc: $10k of $6M). */
 async function fetchVolumes(addresses: string[]): Promise<Record<string, number | null>> {
   const out: Record<string, number | null> = {};
   const budget = AbortSignal.timeout(VOLUME_BUDGET_MS);
+  let limited = false;
   const pass = async (list: string[]) => {
     const queue = [...list];
     const failed: string[] = [];
@@ -145,10 +148,14 @@ async function fetchVolumes(addresses: string[]): Promise<Record<string, number 
     const worker = async () => {
       for (let a = queue.shift(); a; a = queue.shift()) {
         try {
+          if (limited) throw new Error('rate limited');
           const signal = AbortSignal.any([budget, AbortSignal.timeout(VOLUME_TIMEOUT_MS)]);
           const res = await fetch(`https://api.dexscreener.com/token-pairs/v1/base/${a}`, { cache: 'no-store', signal });
+          if (res.status === 429) limited = true;
           if (!res.ok) throw new Error(`Dexscreener ${res.status}`);
-          out[a] = sumPoolVolumes((await res.json()) as DexTokenPair[], a);
+          const volume = sumPoolVolumes((await res.json()) as DexTokenPair[], a);
+          if (volume === undefined) throw new Error('no pool in the answer');
+          out[a] = volume;
         } catch {
           failed.push(a);
         }
@@ -158,11 +165,11 @@ async function fetchVolumes(addresses: string[]): Promise<Record<string, number 
     return failed;
   };
   let failed = await pass(addresses);
-  if (failed.length && !budget.aborted) {
+  if (failed.length && !limited && !budget.aborted) {
     await wait(RETRY_WAIT_MS);
     failed = await pass(failed);
   }
-  if (failed.length) console.error(`[directory] 24h volume unreadable for ${failed.length} of ${addresses.length} tokens`);
+  if (failed.length) console.error(`[directory] 24h volume unreadable for ${failed.length} of ${addresses.length} tokens${limited ? ' (rate limited)' : ''}`);
   return out;
 }
 
@@ -196,56 +203,63 @@ async function fetchShareRatios(addresses: string[]): Promise<Record<string, num
 
 const TRACKED = new Set(STOCKS.map((s) => s.tokenAddress.toLowerCase()));
 
-/** Older than this, a kept set is not used: the row says "per token" or "—" instead. */
-const KEEP_MS = 60 * 60_000;
-/** After an incomplete read, how long before asking again (background refreshes included). */
-const COOLDOWN_MS = 60_000;
-
 type ByToken<T> = Record<string, T>;
+type Kept<T> = ByToken<{ value: T; at: number }>;
 
-/** An incomplete read, thrown so the cache keeps its last good set; carries what was read, for when there is none. */
-class Incomplete<T> extends Error {
-  constructor(readonly got: ByToken<T>) {
-    super('incomplete read; keeping the last good one');
-  }
-}
+/** A split makes an old multiplier wrong, so it is kept briefly; an hour-old 24h volume is still about right. */
+const KEEP_RATIO_MS = 15 * 60_000;
+const KEEP_VOLUME_MS = 60 * 60_000;
+/** After a read that left too much unknown, how long before asking again (background refreshes included). */
+const COOLDOWN_MS = 60_000;
+/** The longest a view waits for a refresh when what is kept is too old to show. */
+const PAGE_WAIT_MS = 3_000;
 
-/** Good enough to replace the last set: every tracked stock answered, and at most a tenth of the rest missing. */
-function isComplete(got: ByToken<unknown>, addresses: string[]): boolean {
-  const missing = addresses.filter((a) => !(a in got));
+/** Enough known to be cached: every tracked stock, and at least nine tenths of the rest. */
+function isComplete(known: ByToken<unknown>, addresses: string[]): boolean {
+  const missing = addresses.filter((a) => !(a in known));
   return missing.length <= addresses.length / 10 && !missing.some((a) => TRACKED.has(a));
 }
 
-/** Five minutes of cache for one value per token, where a bad read never replaces a good set (reviews of #317): the
- *  last good one stays up to an hour. One read at a time per instance, and none for a minute after a bad one. The
- *  addresses are not part of the cache key, so a token gaining a pool doesn't drop the last good set. */
-function keepLastGood<T>(key: string, read: (addresses: string[]) => Promise<ByToken<T>>) {
-  let bad: { at: number; got: ByToken<T> } | null = null;
-  let running: Promise<{ at: number; got: ByToken<T> }> | null = null;
+/** Five minutes of cache for one value per token, merged token by token (reviews of #317): a refresh replaces what it
+ *  read, and a token it couldn't read keeps its last good value, with that value's own time, up to `keepMs`. When too
+ *  much is still unknown the refresh throws, so Next stores nothing and it is tried again in a minute, not in five.
+ *  One read at a time per instance. The addresses are not part of the cache key: a token gaining a pool must not drop
+ *  the kept values. */
+function keepLastGood<T>(key: string, keepMs: number, read: (addresses: string[]) => Promise<ByToken<T>>) {
+  let last: Kept<T> = {};
+  let badAt = -Infinity;
+  let running: Promise<Kept<T>> | null = null;
+  const fresh = () => Object.fromEntries(Object.entries(last).filter(([, k]) => Date.now() - k.at < keepMs)) as Kept<T>;
+
   const load = async (addresses: string[]) => {
-    if (bad && Date.now() - bad.at < COOLDOWN_MS) throw new Incomplete(bad.got);
+    if (Date.now() - badAt < COOLDOWN_MS) throw new Error('too much unread a moment ago');
+    // A turn of the event loop first, so the view that started this refresh has put the cached values in `last`.
+    await wait(0);
     const got = await read(addresses);
-    bad = isComplete(got, addresses) ? null : { at: Date.now(), got };
-    if (bad) throw new Incomplete(got);
-    return { at: Date.now(), got };
+    const at = Date.now();
+    last = { ...fresh(), ...Object.fromEntries(Object.entries(got).map(([a, value]) => [a, { value, at }])) };
+    if (isComplete(last, addresses)) return last;
+    badAt = at;
+    throw new Error('too much unread; not cached');
   };
-  const loadOnce = (addresses: string[]) => (running ??= load(addresses).finally(() => (running = null)));
+
   return async (addresses: string[]): Promise<ByToken<T>> => {
     if (!addresses.length) return {};
+    const loadOnce = () => (running ??= load(addresses).finally(() => (running = null)));
     try {
-      const kept = await unstable_cache(() => loadOnce(addresses), [key], { revalidate: 300 })();
-      // Too old: a quiet page's first view in hours, or a long outage. Wait for the refresh just started.
-      return Date.now() - kept.at < KEEP_MS ? kept.got : (await loadOnce(addresses)).got;
+      const cached = await unstable_cache(loadOnce, [key], { revalidate: 300 })();
+      for (const [a, k] of Object.entries(cached)) if (!last[a] || k.at > last[a].at) last[a] = k;
     } catch (err) {
-      if (err instanceof Incomplete) return err.got as ByToken<T>;
-      console.error(`[directory] ${key} unavailable`, err);
-      return {};
+      console.error(`[directory] ${key}:`, err instanceof Error ? err.message : err);
     }
+    // A quiet page's first view in a while: the refresh it just started usually takes about a second.
+    if (running && !isComplete(fresh(), addresses)) await Promise.race([running.catch(() => {}), wait(PAGE_WAIT_MS)]);
+    return Object.fromEntries(Object.entries(fresh()).map(([a, k]) => [a, k.value]));
   };
 }
 
-const readShareRatios = keepLastGood('stock-share-ratios', fetchShareRatios);
-const readVolumes = keepLastGood('stock-volumes', fetchVolumes);
+const readShareRatios = keepLastGood('stock-share-ratios', KEEP_RATIO_MS, fetchShareRatios);
+const readVolumes = keepLastGood('stock-volumes', KEEP_VOLUME_MS, fetchVolumes);
 
 /** Dexscreener's one pair per token, 30 tokens a request. Keyed by lowercase address (which `addresses` already are). */
 async function fetchTokenMarkets(addresses: string[]): Promise<ByToken<TokenMarket>> {
@@ -282,8 +296,9 @@ async function fetchTokenMarkets(addresses: string[]): Promise<ByToken<TokenMark
 
 const cachedTokenMarkets = unstable_cache(fetchTokenMarkets, ['stock-token-markets'], { revalidate: 300 });
 
-/** Every token's market data: the price per share where the multiplier is known, else per token. */
-export async function readStockMarkets(addresses: string[]): Promise<ByToken<StockMarket>> {
+/** Every token's market data: the price per share where the multiplier is known, else per token. `liveRatios`: the
+ *  tape's own multipliers (tracked stocks, read within the last seconds), which win over the cached ones. */
+export async function readStockMarkets(addresses: string[], liveRatios: ByToken<number> = {}): Promise<ByToken<StockMarket>> {
   const tokens = await cachedTokenMarkets(addresses);
   // Tracked stocks first: if time runs out, it is the small ones that go without a volume.
   const withPool = Object.keys(tokens).sort((a, b) => Number(TRACKED.has(b)) - Number(TRACKED.has(a)));
@@ -291,7 +306,7 @@ export async function readStockMarkets(addresses: string[]): Promise<ByToken<Sto
   return Object.fromEntries(
     withPool.map((a) => {
       const t = tokens[a];
-      const ratio = ratios[a];
+      const ratio = liveRatios[a] ?? ratios[a];
       const priceUsd = t.priceUsd != null && ratio ? t.priceUsd / ratio : t.priceUsd;
       return [a, { ...t, priceUsd, priceUnit: ratio ? 'share' : 'token', volume24Usd: volumes[a] ?? null } satisfies StockMarket];
     }),
@@ -307,8 +322,8 @@ export function sortDirectory(rows: DirectoryRow[]): DirectoryRow[] {
   );
 }
 
-/** The whole directory, or null if Coinbase's list can't be read. `trackedDepth` is the tape's depth by symbol. */
-export async function getStockDirectory(trackedDepth: Record<string, number | null>): Promise<{ rows: DirectoryRow[]; checkedAt: number | null } | null> {
+/** The whole directory, or null if Coinbase's list can't be read. `trackedDepth` and `trackedRatio` are the tape's depth and multiplier by symbol. */
+export async function getStockDirectory(trackedDepth: Record<string, number | null>, trackedRatio: Record<string, number> = {}): Promise<{ rows: DirectoryRow[]; checkedAt: number | null } | null> {
   const [list, pools, board] = await Promise.all([
     getCoinbaseStockList({ next: { revalidate: 60 * 60 } }).catch(() => null),
     readDirectoryPools(),
@@ -318,7 +333,8 @@ export async function getStockDirectory(trackedDepth: Record<string, number | nu
 
   const tokens = splitListedTokens(list).kept;
   // Market data is a nice-to-have: the list still renders without it.
-  const markets = await readStockMarkets(tokens.map((t) => String(t.contract_address).toLowerCase()).sort()).catch((err) => {
+  const liveRatios = Object.fromEntries(STOCKS.flatMap((s) => (trackedRatio[s.symbol] > 0 ? [[s.tokenAddress.toLowerCase(), trackedRatio[s.symbol]]] : [])));
+  const markets = await readStockMarkets(tokens.map((t) => String(t.contract_address).toLowerCase()).sort(), liveRatios).catch((err) => {
     console.error('[directory] market data unavailable', err);
     return {} as ByToken<StockMarket>;
   });
