@@ -108,8 +108,14 @@ const finite = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x 
 
 /** Requests at once for the per-token volumes (Dexscreener allows 300 a minute; about one per token with a pool). */
 const VOLUME_CONCURRENCY = 10;
-/** For all the volumes together, so a slow Dexscreener can't hold the page. */
+const VOLUME_TIMEOUT_MS = 4_000;
+/** For all the volumes together, retries included, so a slow Dexscreener can't hold the page. */
 const VOLUME_BUDGET_MS = 10_000;
+/** Per try, two tries: the client's own timeouts and retries add up to tens of seconds. */
+const RATIO_TIMEOUT_MS = 4_000;
+const RETRY_WAIT_MS = 500;
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** 24h volume of every pool holding the token, each pool once. Pure. */
 export function sumPoolVolumes(pairs: DexTokenPair[], address: string): number | null {
@@ -123,48 +129,79 @@ export function sumPoolVolumes(pairs: DexTokenPair[], address: string): number |
   return byPool.size ? [...byPool.values()].reduce((a, b) => a + b, 0) : null;
 }
 
-/** Each token's volume over all its pools (Dexscreener answers at most 30 a token). A token whose read fails is left
- *  out and shows "—": one pool's volume in its place could be a tiny part of it (TSLAc: $10k of $6M). */
+/** Each token's volume over all its pools (Dexscreener answers at most 30 a token), in the order given. A failed read
+ *  is tried once more; failing again, the token is left out and shows "—": one pool's volume in its place could be a
+ *  tiny part of it (TSLAc: $10k of $6M). */
 async function fetchVolumes(addresses: string[]): Promise<Record<string, number | null>> {
   const out: Record<string, number | null> = {};
-  const signal = AbortSignal.timeout(VOLUME_BUDGET_MS);
-  let failed = 0;
-  for (let i = 0; i < addresses.length; i += VOLUME_CONCURRENCY) {
-    await Promise.all(
-      addresses.slice(i, i + VOLUME_CONCURRENCY).map(async (a) => {
+  const budget = AbortSignal.timeout(VOLUME_BUDGET_MS);
+  const pass = async (list: string[]) => {
+    const queue = [...list];
+    const failed: string[] = [];
+    // Workers, not batches: one slow request holds up one worker, not the nine beside it.
+    const worker = async () => {
+      for (let a = queue.shift(); a; a = queue.shift()) {
         try {
+          const signal = AbortSignal.any([budget, AbortSignal.timeout(VOLUME_TIMEOUT_MS)]);
           const res = await fetch(`https://api.dexscreener.com/token-pairs/v1/base/${a}`, { cache: 'no-store', signal });
           if (!res.ok) throw new Error(`Dexscreener ${res.status}`);
           out[a] = sumPoolVolumes((await res.json()) as DexTokenPair[], a);
         } catch {
-          failed++;
+          failed.push(a);
         }
-      }),
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: VOLUME_CONCURRENCY }, worker));
+    return failed;
+  };
+  let failed = await pass(addresses);
+  if (failed.length && !budget.aborted) {
+    await wait(RETRY_WAIT_MS);
+    failed = await pass(failed);
   }
-  if (failed) console.error(`[directory] 24h volume unreadable for ${failed} of ${addresses.length} tokens`);
+  if (failed.length) console.error(`[directory] 24h volume unreadable for ${failed.length} of ${addresses.length} tokens`);
   return out;
 }
 
-/** Shares per token, for the tokens whose multiplier() could be read. Never assumes 1. */
+/** Shares per token, for the tokens whose multiplier() could be read (two tries). Never assumes 1. */
 async function fetchShareRatios(addresses: string[]): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
-  try {
-    const results = await getClient().multicall({
-      contracts: addresses.map((address) => ({ address: address as `0x${string}`, abi: TOKEN_ABI, functionName: 'multiplier' as const })),
-      allowFailure: true,
-    });
-    results.forEach((r, i) => {
-      const ratio = r.status === 'success' ? Number(r.result) / MULTIPLIER_ONE : 0;
-      if (Number.isFinite(ratio) && ratio > 0) out[addresses[i]] = ratio;
-    });
-  } catch (err) {
-    console.error('[directory] multipliers unreadable', err);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const missing = addresses.filter((a) => !(a in out));
+    if (!missing.length) break;
+    if (attempt) await wait(RETRY_WAIT_MS);
+    try {
+      const results = await Promise.race([
+        getClient().multicall({
+          contracts: missing.map((address) => ({ address: address as `0x${string}`, abi: TOKEN_ABI, functionName: 'multiplier' as const })),
+          allowFailure: true,
+        }),
+        wait(RATIO_TIMEOUT_MS).then(() => {
+          throw new Error('timed out');
+        }),
+      ]);
+      results.forEach((r, i) => {
+        const ratio = r.status === 'success' ? Number(r.result) / MULTIPLIER_ONE : 0;
+        if (Number.isFinite(ratio) && ratio > 0) out[missing[i]] = ratio;
+      });
+    } catch (err) {
+      console.error('[directory] multipliers unreadable', err instanceof Error ? err.message : err);
+    }
   }
   return out;
 }
 
-/** Each token's market data, keyed by lowercase address (which `addresses` already are). */
+/** No multiplier at all could be read. Thrown so the cache keeps its last good prices instead of storing five minutes
+ *  of "per token" for every stock; carries what was read, for a page with nothing cached. */
+export class MultipliersUnreadable extends Error {
+  constructor(readonly markets: Record<string, StockMarket>) {
+    super('no multiplier could be read');
+  }
+}
+
+const TRACKED = new Set(STOCKS.map((s) => s.tokenAddress.toLowerCase()));
+
+/** Each token's market data, keyed by lowercase address (which `addresses` already are). Throws MultipliersUnreadable. */
 export async function fetchStockMarkets(addresses: string[]): Promise<Record<string, StockMarket>> {
   const out: Record<string, StockMarket> = {};
   const best: Record<string, { liq: number; pair: DexTokenPair; isBase: boolean }> = {};
@@ -183,7 +220,8 @@ export async function fetchStockMarkets(addresses: string[]): Promise<Record<str
       }
     }
   }
-  const withPool = Object.keys(best);
+  // Tracked stocks first: if time runs out, it is the small ones that go without a volume.
+  const withPool = Object.keys(best).sort((a, b) => Number(TRACKED.has(b)) - Number(TRACKED.has(a)));
   const [volumes, ratios] = await Promise.all([fetchVolumes(withPool), fetchShareRatios(withPool)]);
   for (const [a, { pair, isBase }] of Object.entries(best)) {
     const price = Number(pair.priceUsd);
@@ -199,10 +237,31 @@ export async function fetchStockMarkets(addresses: string[]): Promise<Record<str
       onBaseUsd: isBase ? finite(pair.marketCap) : null,
     };
   }
+  if (withPool.length && !Object.keys(ratios).length) throw new MultipliersUnreadable(out);
   return out;
 }
 
 const cachedStockMarkets = unstable_cache(fetchStockMarkets, ['stock-markets-v2'], { revalidate: 300 });
+
+/** With nothing cached and the chain down, how long one "per token" answer is reused, so each view doesn't ask again. */
+const DEGRADED_MS = 30_000;
+let degraded: { at: number; markets: Record<string, StockMarket> } | null = null;
+
+/** The cached market data; "per token" prices when the multipliers fail and nothing is cached; none when Dexscreener fails. */
+export async function readStockMarkets(addresses: string[], read = cachedStockMarkets): Promise<Record<string, StockMarket>> {
+  if (degraded && Date.now() - degraded.at < DEGRADED_MS) return degraded.markets;
+  degraded = null;
+  try {
+    return await read(addresses);
+  } catch (err) {
+    if (err instanceof MultipliersUnreadable) {
+      degraded = { at: Date.now(), markets: err.markets };
+      return err.markets;
+    }
+    console.error('[directory] market data unavailable', err);
+    return {};
+  }
+}
 
 const RANK: Record<DirectoryStatus, number> = { tracked: 0, pool: 1, unchecked: 2, none: 3 };
 
@@ -224,10 +283,7 @@ export async function getStockDirectory(trackedDepth: Record<string, number | nu
 
   const tokens = splitListedTokens(list).kept;
   // Market data is a nice-to-have: the list still renders without it.
-  const markets = await cachedStockMarkets(tokens.map((t) => String(t.contract_address).toLowerCase()).sort()).catch((err) => {
-    console.error('[directory] market data unavailable', err);
-    return {} as Record<string, StockMarket>;
-  });
+  const markets = await readStockMarkets(tokens.map((t) => String(t.contract_address).toLowerCase()).sort());
 
   const memesByStock = new Map<string, DirectoryMeme[]>();
   for (const r of board?.rows ?? []) {
