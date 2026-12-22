@@ -30,7 +30,7 @@ vi.mock('../lib/market/tape', async (orig) => ({
   },
 }));
 
-import { catchRefs, gapAlertsBehind, nextGapAlerts, notChecked, parseGapAlerts, selectGapAlerts, type SavedGapAlerts } from '../lib/market/gapAlerts';
+import { catchRefs, gapAlertsBehind, nextGapAlerts, notChecked, noteMultipliers, parseGapAlerts, selectGapAlerts, type SavedGapAlerts } from '../lib/market/gapAlerts';
 import { getNextOpen } from '../lib/market/marketClock';
 import { recordGapAlerts } from '../lib/market/gapAlertsStore';
 import { precheck } from '../lib/server/x402Precheck';
@@ -43,7 +43,7 @@ const REF = 100;
 /** A row whose token trades `bp` from the caught price; the tape's own basisBp is against another price on purpose. */
 const row = (bp: number | null, o: object = {}) => ({ symbol: 'NVDAc', cashTicker: 'NVDA', onchainMidUsd: bp == null ? null : REF * (1 + bp / 10_000), basisBp: 9999, cashLastUsd: 50, cashPriceType: 'regular', cashStale: false, multiplier: 1, multiplierRead: true, depthUsd: 4_000_000, usdcDepthUsd: 2_000_000, stockDepthUsd: 2_000_000, ...o });
 const refsAt = (now: number) => ({ open: getNextOpen(new Date(now)).toISOString(), prices: { NVDAc: { usd: REF, at: SAT, multiplier: 1 } } });
-const start0 = (now: number, o: object = {}): SavedGapAlerts => ({ at: 0, open: '', state: {}, seen: {}, missed: {}, events: [], refs: refsAt(now), ...o });
+const start0 = (now: number, o: object = {}): SavedGapAlerts => ({ at: 0, open: '', state: {}, seen: {}, missed: {}, events: [], multipliers: { NVDAc: { open: '', value: 1 } }, refs: refsAt(now), ...o });
 /** Runs the job over a list of gaps, 5 minutes apart; a run that saves nothing keeps the value before it. */
 const walk = (gaps: (number | null | object)[], start = SAT, prev: SavedGapAlerts = start0(start)) =>
   gaps.reduce<SavedGapAlerts>((s, g, i) => nextGapAlerts(s, [(typeof g === 'object' && g ? g : row(g as number)) as never], start + i * 5 * MIN) ?? s, prev);
@@ -131,32 +131,45 @@ describe('nextGapAlerts', () => {
   });
 });
 
-describe('catchRefs (the end of after-hours)', () => {
-  const T = Date.parse('2026-12-22T00:45:00Z'); // Monday 7:45 pm in New York
+describe('catchRefs (just after the shut)', () => {
+  const T = Date.parse('2026-12-22T01:00:00Z'); // Monday 8 pm in New York
   const ah = (usd: number, o: object = {}) => ({ cashLastUsd: usd, cashPriceType: 'after-hours', cashAsOfMs: T - 2 * MIN, onchainMidUsd: usd, ...o });
+  const evening = (o: object = {}, prev: SavedGapAlerts | null = null) => noteMultipliers(prev, [row(0, o), ...Array.from({ length: 5 }, (_, i) => row(0, { symbol: `X${i}` }))] as never, T - 15 * MIN);
   const caught = (prev: SavedGapAlerts | null, o: object) => catchRefs(prev, [row(0, o)] as never, T).refs.prices.NVDAc;
-  it('takes only an after-hours trade at most 10 minutes old', () => {
-    expect(caught(null, ah(288))).toEqual({ usd: 288, at: T - 2 * MIN, multiplier: 1 });
-    for (const bad of [ah(325, { cashPriceType: 'regular' }), ah(325, { cashAsOfMs: T - 11 * MIN }), ah(325, { cashAsOfMs: null }), ah(325, { cashStale: true }), ah(325, { multiplierRead: false }), ah(325, { cashLastUsd: null })]) {
-      expect(caught(null, bad)).toBeUndefined();
-      expect(caught(catchRefs(null, [row(0, ah(288))] as never, T), bad)?.usd).toBe(288);
-    }
-    expect(caught(catchRefs(null, [row(0, ah(288))] as never, T), ah(290))?.usd).toBe(290);
-    // A split apart, or a jump the token hasn't followed: no price at all, not the one from before it.
-    for (const apart of [ah(325, { onchainMidUsd: 325 / 8 }), ah(300, { onchainMidUsd: 200 })]) {
-      expect(caught(catchRefs(null, [row(0, ah(200))] as never, T), apart)).toBeUndefined();
+  it('takes only an after-hours trade in the last 10 minutes, from a token not a split apart', () => {
+    expect(caught(evening(), ah(288))).toEqual({ usd: 288, at: T - 2 * MIN, multiplier: 1 });
+    for (const bad of [{ cashPriceType: 'regular' }, { cashAsOfMs: T - 11 * MIN }, { cashAsOfMs: null }, { cashStale: true }, { multiplierRead: false }, { cashLastUsd: null }, { onchainMidUsd: 325 / 8 }, { onchainMidUsd: null }]) {
+      expect(caught(evening(), ah(325, bad))).toBeUndefined();
     }
   });
+  it('a dividend that lands around the shut is never a gap, whichever side of the price it falls', () => {
+    const night = T + 5 * MIN;
+    const after = { onchainMidUsd: 100 / 1.015, multiplier: 1.015 };
+    const run = (s: SavedGapAlerts) => nextGapAlerts(catchRefs(s, [row(0, ah(100, after)), row(0, { symbol: 'X0', ...ah(100) })] as never, T), [row(0, after), row(0, { symbol: 'X0' })] as never, night)!;
+    // Between the last evening run and the catch; and between two evening runs, where the first reading stays.
+    for (const s of [evening(), noteMultipliers(evening(), [row(0, after)] as never, T - 5 * MIN)]) {
+      expect(run(s).events).toEqual([]);
+      expect(run(s).seen).toEqual({ X0: night });
+    }
+    // No reading this evening: an older one that is unchanged will do, a changed or missing one won't.
+    const older = noteMultipliers(null, [row(0)] as never, T - 3 * 86_400_000);
+    expect(nextGapAlerts(catchRefs(older, [row(0, ah(100))] as never, T), [row(160)] as never, night)?.events).toHaveLength(2);
+    expect(run(noteMultipliers(older, [row(0, { symbol: 'X0' })] as never, T - 5 * MIN)).events).toEqual([]);
+    expect(caught(null, ah(100))).toBeUndefined();
+    // The next evening takes the new multiplier.
+    expect(noteMultipliers(evening(), [row(0, after)] as never, T + 23 * 60 * MIN + 45 * MIN).multipliers.NVDAc.value).toBe(1.015);
+    expect(evening({ multiplierRead: false }).multipliers.NVDAc).toBeUndefined();
+  });
   it('the first review’s case: a stock that fell after hours, with its token beside it, is no alert', () => {
-    const s = catchRefs(null, [row(0, ah(288))] as never, T);
+    const s = catchRefs(evening(), [row(0, ah(288))] as never, T);
     const night = nextGapAlerts(s, [row(0, { onchainMidUsd: 288.2, cashLastUsd: 325, basisBp: -1132 })] as never, Date.parse('2026-12-22T01:05:00Z'))!;
     expect(night.at).toBeGreaterThan(0);
     expect(night.events).toEqual([]);
   });
   it('stocks without a price, or with a thin pool, don’t stop the night; unreadable ones do', () => {
     const others = (o: object) => Array.from({ length: 5 }, (_, i) => row(0, { symbol: `X${i}`, ...o }));
-    const s = catchRefs(null, [row(0, ah(100)), ...others(ah(100))] as never, T);
-    const alone = catchRefs(null, [row(0, ah(100))] as never, T);
+    const s = catchRefs(evening(), [row(0, ah(100)), ...others(ah(100))] as never, T);
+    const alone = catchRefs(evening(), [row(0, ah(100))] as never, T);
     const night = Date.parse('2026-12-22T01:05:00Z');
     expect(nextGapAlerts(s, [row(0), ...others({ depthUsd: 10_000 })] as never, night)?.at).toBe(night);
     const some = nextGapAlerts(alone, [row(300), ...others({})] as never, night)!;
@@ -181,42 +194,48 @@ describe('recordGapAlerts (the cron)', () => {
     expect(await recordGapAlerts(tape, SAT + 5 * MIN)).toBe(0);
     expect([fx.gets, fx.sets]).toEqual([2, 2]);
   });
-  it('catches the prices from 7:40 pm, then checks the night against them; without them nothing is saved', async () => {
+  it('notes the multipliers from 7:40 pm, then measures the night against the last trades, asked for once the market shut', async () => {
+    const utc = (hhmm: string) => Date.parse(`2026-12-22T${hhmm}:00Z`); // 01:00 is 8 pm in New York
+    // The evening's own price is on the row and is never used: the stock moved after it.
+    const evening = { rows: [row(0, { cashLastUsd: 97, cashPriceType: 'after-hours', cashAsOfMs: utc('00:54') }), row(0, { symbol: 'NIOc', cashTicker: 'NIO', depthUsd: 10_000 })] } as never;
+    const night = { rows: [row(160), row(0, { symbol: 'NIOc', cashTicker: 'NIO', depthUsd: 10_000 })] } as never;
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     fx.saved = null;
-    const night = Date.parse('2026-12-22T01:05:00Z');
-    expect(await recordGapAlerts(tape, night)).toBeNull();
-    expect(fx.sets).toBe(0);
-    const evening = { rows: [row(0, { cashLastUsd: REF, cashPriceType: 'after-hours', cashAsOfMs: Date.parse('2026-12-22T00:44:00Z') })] } as never;
-    expect(await recordGapAlerts(evening, Date.parse('2026-12-22T00:30:00Z'))).toBeNull(); // too early
-    expect(await recordGapAlerts(evening, Date.parse('2026-12-22T00:45:00Z'))).toBe('prices');
-    expect((fx.saved as SavedGapAlerts).at).toBe(0);
-    expect(await recordGapAlerts(tape, night)).toBe(2);
+    expect(await recordGapAlerts(evening, utc('00:30'))).toBeNull(); // too early
+    expect(await recordGapAlerts(evening, utc('00:55'))).toBe('multipliers');
+    expect(fx.saved).toMatchObject({ at: 0, refs: { prices: {} } });
+    fx.bars = { NVDA: { usd: REF, at: utc('00:59') } };
+    expect(await recordGapAlerts(night, utc('01:00'))).toBeNull(); // its last minute may not be in yet
+    expect(fx.asked).toEqual([]);
+    // Yahoo fails for a run, then has only an older trade: no alert against the evening's price, and it asks again.
+    fx.bars = {};
+    expect(await recordGapAlerts(night, utc('01:05'))).toBeNull();
+    fx.bars = { NVDA: { usd: REF, at: utc('00:40') } };
+    expect(await recordGapAlerts(night, utc('01:10'))).toBeNull();
+    fx.bars = { NVDA: { usd: REF, at: utc('00:59') } };
+    expect(await recordGapAlerts(night, utc('01:15'))).toBe(2);
+    expect((fx.saved as SavedGapAlerts).events[0]).toMatchObject({ refUsd: REF, refAt: utc('00:59') });
+    expect(await recordGapAlerts(night, utc('01:20'))).toBe(0);
+    expect(fx.asked).toEqual(['NVDA', 'NVDA', 'NVDA']); // never for a thin pool, nor once it has the price
     err.mockRestore();
   });
-  it('no price before the market shut: the runs after it ask for the last trade, for 4 hours', async () => {
+  it('one stock’s failed read doesn’t stop the others, and is asked for again, for 4 hours', async () => {
+    const at8 = Date.parse('2026-12-22T01:00:00Z');
+    const rows = { rows: [row(160), row(300, { symbol: 'MUc', cashTicker: 'MU' })] } as never;
+    const start = start0(at8, { multipliers: { NVDAc: { open: '', value: 1 }, MUc: { open: '', value: 1 } }, refs: { open: '', prices: {} } });
+    fx.saved = start;
+    fx.bars = { NVDA: { usd: REF, at: at8 - MIN } };
+    expect(await recordGapAlerts(rows, at8 + 5 * MIN)).toBe(2);
+    expect((fx.saved as SavedGapAlerts).seen).toEqual({ NVDAc: at8 + 5 * MIN });
+    fx.bars.MU = { usd: 103, at: at8 - MIN };
+    expect(await recordGapAlerts(rows, at8 + 10 * MIN)).toBe(0); // it had moved with its token
+    expect((fx.saved as SavedGapAlerts).seen.MUc).toBe(at8 + 10 * MIN);
+    fx.saved = start;
+    fx.asked = [];
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const night = Date.parse('2026-12-22T01:05:00Z');
-    const rows = { rows: [row(160), row(0, { symbol: 'NIOc', cashTicker: 'NIO', depthUsd: 10_000 })] } as never;
-    fx.saved = null;
-    fx.bars = { NVDA: { usd: REF, at: Date.parse('2026-12-22T00:40:00Z') } }; // too old
-    expect(await recordGapAlerts(rows, night)).toBeNull();
-    expect(fx.asked).toEqual(['NVDA']); // never for a thin pool
-    fx.bars = { NVDA: { usd: REF, at: Date.parse('2026-12-22T00:59:00Z') } };
-    expect(await recordGapAlerts(rows, night + 5 * MIN)).toBe(2);
-    await recordGapAlerts(rows, night + 10 * MIN);
-    expect(fx.asked).toHaveLength(2); // it has the price now
-    fx.saved = null;
-    expect(await recordGapAlerts(rows, night + 5 * 60 * MIN)).toBeNull();
-    expect(fx.asked).toHaveLength(2); // too late
+    expect(await recordGapAlerts(rows, at8 + 5 * 60 * MIN)).toBeNull();
+    expect(fx.asked).toEqual([]);
     err.mockRestore();
-  });
-  it('the first run of the night takes a later trade than the one caught before', async () => {
-    const night = Date.parse('2026-12-22T01:05:00Z');
-    fx.saved = start0(night);
-    fx.bars = { NVDA: { usd: 101.6, at: Date.parse('2026-12-22T00:59:00Z') } };
-    expect(await recordGapAlerts(tape, night)).toBe(0);
-    expect((fx.saved as SavedGapAlerts).refs.prices.NVDAc.usd).toBe(101.6);
   });
   it('a failed read never overwrites the saved alerts', async () => {
     fx.fail = true;
@@ -277,7 +296,7 @@ describe('/api/v1/x402/gap-alerts', () => {
     vi.useFakeTimers({ now: SAT, toFake: ['Date'] });
     fx.rows = [{ symbol: 'NVDAc', basisBp: 90.04, onchainMidUsd: 101, multiplier: 1, cashPriceType: 'regular', cashStale: false, thinPool: false }];
     fx.opens = { stocks: { NVDAc: { summary: { all: { opens: 21 } } } } };
-    fx.saved = { at: Date.now(), open: 'x', state: {}, seen: { NVDAc: Date.now() }, refs: refsAt(Date.now()), missed: {}, events: [event({ levelBp: 100 }), event(), event({ symbol: 'ANTc' }), event({ ts: Date.now() - 48 * 60 * MIN })] };
+    fx.saved = { at: Date.now(), open: 'x', state: {}, seen: { NVDAc: Date.now() }, multipliers: {}, refs: refsAt(Date.now()), missed: {}, events: [event({ levelBp: 100 }), event(), event({ symbol: 'ANTc' }), event({ ts: Date.now() - 48 * 60 * MIN })] };
   });
   afterAll(() => vi.useRealTimers());
   it('gives the new alerts at this level, the gap now, the past opens, and where to start next time', async () => {
