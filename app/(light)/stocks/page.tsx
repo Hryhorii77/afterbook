@@ -10,8 +10,8 @@ import { usdCompact } from '@/lib/format';
 import { shareMetadata } from '@/lib/share/shareMeta';
 
 // Rendered per request (the tape's live depth for tracked rows, cached 20 s underneath). Coinbase's
-// list and the daily pool snapshot are each cached an hour, so a page view costs no chain reads for
-// untracked tokens and at most one Redis request an hour.
+// list and the daily pool snapshot are each cached an hour and the market data five minutes, so the page costs
+// one chain multicall every five minutes for untracked tokens and at most one Redis request an hour.
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = shareMetadata({
@@ -60,9 +60,11 @@ export default async function StocksPage() {
             <p className="geo-note">
               Depth is the real value held in the stock&apos;s USDC pool (Aero or Aerodrome): live for tracked stocks (under{' '}
               {usdCompact(LIQUID_DEPTH_THRESHOLD_USD)} shows as a thin book on the tape), checked once a day for the rest
-              {checked && <> (last {checked})</>}. Price, 24h move and volume are from each token&apos;s deepest pool on Base (any
-              exchange, via Dexscreener, refreshed every few minutes); &ldquo;On Base&rdquo; is that price times the tokens in
-              circulation on Base, not the company&apos;s market cap. Memes are the verified ones on{' '}
+              {checked && <> (last {checked})</>}. Price is for one share, like the rest of the site; if we
+              can&apos;t read how many shares a token stands for, it is marked &ldquo;per token&rdquo;. Price and 24h move are from
+              one of the token&apos;s pools on Base, and the volume adds up its pools on every exchange there (up to 30; via
+              Dexscreener, refreshed every few minutes). &ldquo;On Base&rdquo; is the value of all its tokens in circulation on
+              Base, not the company&apos;s market cap. Memes are the verified ones on{' '}
               <Link prefetch={false} href="/memes" className="emph-link">
                 Memestocks
               </Link>

@@ -1,15 +1,18 @@
 // /stocks: every tokenized stock Coinbase lists, not only the ones the tape tracks. The list comes
 // from Coinbase (cached an hour); each untracked token's Aerodrome pool and depth come from the daily
 // discover-tokens job, which already measures them and saves one snapshot (`saveDirectoryPools`).
-// Price, 24h move, volume and value on Base come from Dexscreener's batch token endpoint (cached five
-// minutes), and each tracked stock's memes from the /memes board. Nothing here reads the chain or
-// writes Redis on a page view, and the snapshot read is cached an hour.
+// Price, 24h move and value on Base come from Dexscreener's batch token endpoint, which answers one pool per
+// token; 24h volume adds up all the token's pools from its per-token endpoint; and each token's multiplier()
+// turns the price of a token into the price of a share, as the tape does (SNDKc is 8 shares; 2026-12-23). All
+// three are read together and cached five minutes (one chain multicall). Memes come from the /memes board.
+// Nothing here writes Redis on a page view, and the snapshot read is cached an hour.
 import { unstable_cache } from 'next/cache';
 import { splitListedTokens } from './coinbaseStockList';
 import { getCoinbaseStockList } from './coinbaseListGuard';
 import { trustedIconUrl } from './coinbaseIcons';
 import { getMemeBoard } from '../memes/memestocks';
 import { redis } from '../server/redis';
+import { getClient, MULTIPLIER_ONE, TOKEN_ABI } from '../market/quote';
 import { STOCKS } from './tokens';
 
 const POOLS_KEY = 'directory:pools';
@@ -31,11 +34,14 @@ export interface DirectoryRow {
   status: DirectoryStatus;
   /** Real pool depth in USD: the tape's for tracked rows, the daily job's for the rest. */
   depthUsd: number | null;
-  /** From the token's deepest pool on Base (any venue), via Dexscreener. Null when it has none. */
+  /** From one of the token's pools on Base (any venue; Dexscreener picks it). Null when it has none. See `priceUnit`. */
   priceUsd: number | null;
+  /** 'share' as everywhere on the site; 'token' when the multiplier couldn't be read, and the page says so. */
+  priceUnit: PriceUnit;
   change24Pct: number | null;
+  /** All the token's pools together. */
   volume24Usd: number | null;
-  /** Price x tokens in circulation on Base: what exists onchain, not the company's market cap. */
+  /** A token's price x tokens in circulation on Base: what exists onchain, not the company's market cap. */
   onBaseUsd: number | null;
   /** Verified memes priced in this stock (/memes), busiest first. */
   memes: DirectoryMeme[];
@@ -45,6 +51,8 @@ export interface DirectoryPools {
   checkedAt: number;
   pools: Record<string, { pool: string | null; depthUsd: number | null }>;
 }
+
+export type PriceUnit = 'share' | 'token';
 
 /** Called by the daily discover-tokens job with what it just measured. Never throws. */
 export async function saveDirectoryPools(snapshot: DirectoryPools): Promise<void> {
@@ -77,6 +85,7 @@ async function readDirectoryPools(): Promise<DirectoryPools | null> {
 }
 
 interface DexTokenPair {
+  pairAddress?: string;
   priceUsd?: string;
   priceNative?: string;
   priceChange?: { h24?: number };
@@ -89,6 +98,7 @@ interface DexTokenPair {
 
 export interface StockMarket {
   priceUsd: number | null;
+  priceUnit: PriceUnit;
   change24Pct: number | null;
   volume24Usd: number | null;
   onBaseUsd: number | null;
@@ -96,8 +106,66 @@ export interface StockMarket {
 
 const finite = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
 
-/** Dexscreener's best pair per token, 30 tokens a request. Keyed by lowercase address. */
-async function fetchStockMarkets(addresses: string[]): Promise<Record<string, StockMarket>> {
+/** Requests at once for the per-token volumes (Dexscreener allows 300 a minute; about one per token with a pool). */
+const VOLUME_CONCURRENCY = 10;
+/** For all the volumes together, so a slow Dexscreener can't hold the page. */
+const VOLUME_BUDGET_MS = 10_000;
+
+/** 24h volume of every pool holding the token, each pool once. Pure. */
+export function sumPoolVolumes(pairs: DexTokenPair[], address: string): number | null {
+  const byPool = new Map<string, number>();
+  for (const p of pairs) {
+    const vol = finite(p.volume?.h24);
+    if (!p.pairAddress || vol == null) continue;
+    if (p.baseToken.address.toLowerCase() !== address && p.quoteToken.address.toLowerCase() !== address) continue;
+    byPool.set(p.pairAddress.toLowerCase(), vol);
+  }
+  return byPool.size ? [...byPool.values()].reduce((a, b) => a + b, 0) : null;
+}
+
+/** Each token's volume over all its pools (Dexscreener answers at most 30 a token). A token whose read fails is left
+ *  out and shows "—": one pool's volume in its place could be a tiny part of it (TSLAc: $10k of $6M). */
+async function fetchVolumes(addresses: string[]): Promise<Record<string, number | null>> {
+  const out: Record<string, number | null> = {};
+  const signal = AbortSignal.timeout(VOLUME_BUDGET_MS);
+  let failed = 0;
+  for (let i = 0; i < addresses.length; i += VOLUME_CONCURRENCY) {
+    await Promise.all(
+      addresses.slice(i, i + VOLUME_CONCURRENCY).map(async (a) => {
+        try {
+          const res = await fetch(`https://api.dexscreener.com/token-pairs/v1/base/${a}`, { cache: 'no-store', signal });
+          if (!res.ok) throw new Error(`Dexscreener ${res.status}`);
+          out[a] = sumPoolVolumes((await res.json()) as DexTokenPair[], a);
+        } catch {
+          failed++;
+        }
+      }),
+    );
+  }
+  if (failed) console.error(`[directory] 24h volume unreadable for ${failed} of ${addresses.length} tokens`);
+  return out;
+}
+
+/** Shares per token, for the tokens whose multiplier() could be read. Never assumes 1. */
+async function fetchShareRatios(addresses: string[]): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  try {
+    const results = await getClient().multicall({
+      contracts: addresses.map((address) => ({ address: address as `0x${string}`, abi: TOKEN_ABI, functionName: 'multiplier' as const })),
+      allowFailure: true,
+    });
+    results.forEach((r, i) => {
+      const ratio = r.status === 'success' ? Number(r.result) / MULTIPLIER_ONE : 0;
+      if (Number.isFinite(ratio) && ratio > 0) out[addresses[i]] = ratio;
+    });
+  } catch (err) {
+    console.error('[directory] multipliers unreadable', err);
+  }
+  return out;
+}
+
+/** Each token's market data, keyed by lowercase address (which `addresses` already are). */
+export async function fetchStockMarkets(addresses: string[]): Promise<Record<string, StockMarket>> {
   const out: Record<string, StockMarket> = {};
   const best: Record<string, { liq: number; pair: DexTokenPair; isBase: boolean }> = {};
   for (let i = 0; i < addresses.length; i += 30) {
@@ -115,22 +183,26 @@ async function fetchStockMarkets(addresses: string[]): Promise<Record<string, St
       }
     }
   }
+  const withPool = Object.keys(best);
+  const [volumes, ratios] = await Promise.all([fetchVolumes(withPool), fetchShareRatios(withPool)]);
   for (const [a, { pair, isBase }] of Object.entries(best)) {
     const price = Number(pair.priceUsd);
     const native = Number(pair.priceNative);
     // Dexscreener prices the base token; a stock quoted the other way is worth price / priceNative.
-    const priceUsd = isBase ? finite(price) : native > 0 ? finite(price / native) : null;
+    const tokenUsd = isBase ? finite(price) : native > 0 ? finite(price / native) : null;
+    const ratio = ratios[a];
     out[a] = {
-      priceUsd,
+      priceUsd: tokenUsd != null && ratio ? tokenUsd / ratio : tokenUsd,
+      priceUnit: ratio ? 'share' : 'token',
       change24Pct: isBase ? finite(pair.priceChange?.h24) : null,
-      volume24Usd: finite(pair.volume?.h24),
+      volume24Usd: volumes[a] ?? null,
       onBaseUsd: isBase ? finite(pair.marketCap) : null,
     };
   }
   return out;
 }
 
-const cachedStockMarkets = unstable_cache(fetchStockMarkets, ['stock-markets'], { revalidate: 300 });
+const cachedStockMarkets = unstable_cache(fetchStockMarkets, ['stock-markets-v2'], { revalidate: 300 });
 
 const RANK: Record<DirectoryStatus, number> = { tracked: 0, pool: 1, unchecked: 2, none: 3 };
 
@@ -171,7 +243,7 @@ export async function getStockDirectory(trackedDepth: Record<string, number | nu
     const address = t.contract_address as string;
     const iconUrl = trustedIconUrl(t.icon_url, symbol);
     const name = typeof t.name === 'string' ? t.name : '';
-    const market = markets[address.toLowerCase()] ?? { priceUsd: null, change24Pct: null, volume24Usd: null, onBaseUsd: null };
+    const market = markets[address.toLowerCase()] ?? { priceUsd: null, priceUnit: 'share', change24Pct: null, volume24Usd: null, onBaseUsd: null };
     // Tracked means the same contract as lib/stocks/tokens.ts, not just the same ticker.
     const stock = tracked.get(address.toLowerCase());
     if (stock) {
