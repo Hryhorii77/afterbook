@@ -60,6 +60,8 @@ export interface TapeRow {
    *  own B20 spec has cash dividends reinvested by raising this too, net of
    *  withholding tax and a Coinbase fee. All ten read exactly 1.0 today. */
   multiplier: number | null;
+  /** False when the multiplier couldn't be read and 1.0x was assumed: the onchain price may be off by a split. */
+  multiplierRead?: boolean;
   /** ISO date (YYYY-MM-DD) of the next earnings report the company has announced, or null when none is known
    *  (not "none soon"). From lib/stocks/earningsDates.ts. */
   nextEarningsDate: string | null;
@@ -240,6 +242,7 @@ async function buildTape(): Promise<TapeRow[]> {
         thinPool: isThinPool({ depthUsd, usdcDepthUsd, stockDepthUsd }),
         depthShares: depth?.stockShares ?? null,
         multiplier: poolState ? Number(poolState.multiplier) / MULTIPLIER_ONE : null,
+        multiplierRead: poolState?.multiplierRead,
         nextEarningsDate: earnings.date,
         earningsCheckedOn: earnings.checkedOn,
       };

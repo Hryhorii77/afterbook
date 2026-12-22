@@ -5,6 +5,7 @@
 // and basket's through the routes' own parsers.
 import { SECTORS, THEMES } from '../stocks/sectors';
 import type { SessionState } from '../market/marketClock';
+import { GAP_ALERT_DEFAULT_BP, GAP_ALERT_LEVELS } from '../market/gapAlertLevels';
 import { BRIEF_DEFAULTS, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from '../agent/limits';
 
 export interface ParamSchema {
@@ -119,6 +120,26 @@ export const X402_DISCOVERY = {
     },
     required: ['symbol'],
     output: { symbol: 'NVDAc', aeroMidUsd: 153.4, sellCurve: [{ usd: 10000, discountBp: 12 }], markets: [{ venue: 'aave', marketId: 'aave:3' }], position: null },
+  },
+  'gap-alerts': {
+    tags: ['market-data', 'alerts', 'gaps', 'weekend'],
+    input: { minBp: '150' },
+    properties: {
+      symbols: { type: 'string', description: 'Comma-separated tracked stocks, up to 10 (default: every stock; a new listing on hold, ANTc today, only when named)' },
+      minBp: { type: 'string', enum: GAP_ALERT_LEVELS.map(String), description: `The gap level, in bp: alerts for each time a gap passed it (default ${GAP_ALERT_DEFAULT_BP})` },
+      since: { type: 'integer', description: 'Only alerts after this time, in epoch milliseconds: pass back nextSince from the last answer (default 24 hours ago, earliest 7 days ago)' },
+    },
+    required: [],
+    output: {
+      session: { state: 'closed-weekend', nextOpen: '2026-12-21T14:30:00.000Z' },
+      minBp: 150,
+      since: 1797620000000,
+      nextSince: 1797706400000,
+      notChecked: { NIOc: [{ from: 1797627600000, to: 1797631200000 }] },
+      note: 'Each alert is one time a stock’s gap on Base passed the level …',
+      alerts: [{ ts: 1797699900000, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, refUsd: 141.4, refAt: 1797641940000, depthUsd: 4340000, after: 'weekend' }],
+      stocks: { NVDAc: { now: { gapBp: 141.8, against: 'after-hours', stale: false, thinPool: false }, past: { weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 } } } },
+    },
   },
   plan: {
     tags: ['trading', 'agents', 'plan'],
@@ -253,6 +274,8 @@ export function exampleUrl(route: X402Route, origin = 'https://afterbook.app'): 
 export function unknownParam(route: X402Route, params: URLSearchParams): string | null {
   const allowed = Object.keys(X402_DISCOVERY[route].properties);
   for (const k of params.keys()) {
+    // Every route reads the first value only, so a list sent as symbols=A&symbols=B would answer for A alone.
+    if (params.getAll(k).length > 1) return `${k.slice(0, 30)} was given more than once: send it once (a list goes in one value, separated by commas)`;
     if (allowed.includes(k)) continue;
     if (route === 'quote' && k === 'direction') return 'quote is a buy quote only (USDC in, shares out); for a sell, call /api/v1/x402/execute-link with direction=sell';
     return `unknown parameter: ${k.slice(0, 30)} (allowed: ${allowed.join(', ') || 'none'})`;

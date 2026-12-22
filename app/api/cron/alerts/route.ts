@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTape, recordTapeSamples } from '@/lib/market/tape';
+import { recordGapAlerts } from '@/lib/market/gapAlertsStore';
 import { recordDepthSample } from '@/lib/market/depthSamples';
 import { isDustPool, splitByLiquidity } from '@/lib/market/liquidity';
 import { getAllChatIds, getRulesOrNull, getRulesMany, rotate, setRules, nextBasisState, stateAfterSend, type AlertRule } from '@/lib/alerts/alerts';
@@ -48,8 +49,16 @@ export async function GET(request: NextRequest) {
   try {
     // Agent swaps from the chain (lib/swap/agentSwapIndex.ts), alongside the alerts and apart from them: it never throws,
     // and it only adds records logSwap would add for a reported hash. Under the lock, so a double-invoked cron reads once.
-    const [result, agentSwaps] = await Promise.all([evaluateRules(tape, marketClosed, closeDigest), indexAgentSwaps().catch(() => null)]);
-    return NextResponse.json({ ...result, agentSwaps });
+    // The agents' gap alerts (lib/market/gapAlertsStore.ts) are under it too: two runs would overwrite each other's state.
+    const [result, agentSwaps, gapAlerts] = await Promise.all([
+      evaluateRules(tape, marketClosed, closeDigest),
+      indexAgentSwaps().catch(() => null),
+      recordGapAlerts(tape).catch((err) => {
+        console.error('[alerts] gap alerts not saved', err instanceof Error ? err.message : err);
+        return null;
+      }),
+    ]);
+    return NextResponse.json({ ...result, agentSwaps, gapAlerts });
   } finally {
     if (redis) await redis.eval(RELEASE_LOCK, [ALERTS_LOCK], [lockToken]).catch(() => {});
   }

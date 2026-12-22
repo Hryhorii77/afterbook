@@ -50,7 +50,7 @@ const FOLLOWED_MIN_BP = 5;
 
 /** Sent with every answer (the paid route), so the numbers are never read as a forecast. */
 export const OPEN_GAPS_NOTE =
-  'Past behaviour over the last 30 days of 5-minute samples, not a forecast or advice. call is the gap at the last sample while the US market was fully shut, against the stock’s last after-hours or closing price; stockMove is how far the real stock then moved from that price by 30 and 90 minutes after the 9:30 ET open. Summaries count calls of at least ' +
+  'Past behaviour over the last 30 days of 5-minute samples, not a forecast or advice. call is the gap at the last sample while the US market was fully shut, against the stock’s last 4 pm close (so a move the stock itself made after hours is part of it); stockMove is how far the real stock then moved from that price by 30 and 90 minutes after the 9:30 ET open. Summaries count calls of at least ' +
   `${CALL_MIN_BP} bp made while the pool held at least $250k. Trading a gap is a bet that it closes, not arbitrage: nothing can be hedged until the market opens.`;
 
 /** How far back from the open the last closed-market sample may be (a long weekend is three days, plus margin). */
