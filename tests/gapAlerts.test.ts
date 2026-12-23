@@ -409,6 +409,7 @@ describe('/api/v1/x402/gap-alerts', () => {
   });
   it('while the market is open, now is the live gap', async () => {
     vi.setSystemTime(Date.parse('2026-12-21T16:00:00Z'));
+    fx.rows = [{ ...(fx.rows as object[])[0], cashLastUsd: 100.1, cashAsOfMs: Date.now() - MIN }];
     fx.saved = { ...(fx.saved as object), at: Date.parse('2026-12-21T08:55:00Z') };
     expect((await (await call(`?since=${SAT - 2 * 3_600_000}`)).json()).stocks.NVDAc.now).toEqual({ gapBp: 90, against: 'regular', stale: false, thinPool: false });
   });
@@ -425,6 +426,22 @@ describe('/api/v1/x402/gap-alerts', () => {
     const refAt = Date.now() - 2 * 60 * MIN;
     fx.saved = { ...(fx.saved as object), events: [event({ ts: refAt - 60 * MIN }), event({ refAt, widestBp: 290 })] };
     expect((await (await call(`?since=${refAt}`)).json()).alerts.map((a: { widestBp: number }) => a.widestBp)).toEqual([290]);
+  });
+  it('from 4 am to the first pre-market trade, now is against the last after-hours price, not the 4 pm close', async () => {
+    vi.setSystemTime(Date.parse('2026-12-21T09:01:00Z'));
+    // The stock closed at 103.1, fell to 100 after hours, and the token sits at 100: no gap.
+    const quiet = { ...(fx.rows as object[])[0], basisBp: -300, onchainMidUsd: 100, cashLastUsd: 103.1, cashAsOfMs: SAT - 4 * 3_600_000, cashPriceType: 'regular' };
+    fx.saved = { ...(fx.saved as object), at: Date.parse('2026-12-21T08:55:00Z') };
+    const ask = async (r: object) => {
+      fx.rows = [r];
+      return (await (await call(`?since=${SAT - 2 * 3_600_000}`)).json()).stocks.NVDAc;
+    };
+    expect(await ask(quiet)).toMatchObject({ now: { gapBp: 0, against: 'after-hours', stale: false }, sinceShut: { stockBp: null, tokenBp: 0 } });
+    // Traded: its own price. A stale price keeps its flag. No price from the shut: the close, and it says so.
+    expect((await ask({ ...quiet, basisBp: 7, cashLastUsd: 99.93, cashAsOfMs: Date.now(), cashPriceType: 'pre-market' })).now).toMatchObject({ gapBp: 7, against: 'pre-market' });
+    expect((await ask({ ...quiet, cashStale: true })).now).toMatchObject({ gapBp: -300, stale: true });
+    fx.saved = { ...(fx.saved as object), refs: { open: '', prices: {} } };
+    expect(await ask(quiet)).toMatchObject({ now: { gapBp: -300, against: 'regular' }, sinceShut: null });
   });
   it('a held new listing only when named', async () => {
     expect((await (await call('?symbols=ANTc')).json()).alerts.map((a: { symbol: string }) => a.symbol)).toEqual(['ANTc']);

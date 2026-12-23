@@ -55,11 +55,14 @@ async function handler(request: NextRequest) {
   const stocks = Object.fromEntries(
     [...new Set(alerts.map((a) => a.symbol))].map((symbol) => {
       const r = rows?.find((x) => x.symbol === symbol);
-      // Shut: against the same price as the alerts (the tape's own gap is against the 4 pm close then).
-      const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : r.basisBp;
-      const against = shut ? 'after-hours' : r?.cashPriceType;
-      const gapNow = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut ? false : r.cashStale, thinPool: r.thinPool ?? null };
-      return [symbol, { now: gapNow, sinceShut: sinceShut(r, saved.refs, now), past: opens?.stocks[symbol]?.summary ?? null }];
+      const moves = sinceShut(r, saved.refs, now);
+      // Shut, or not traded again yet (4 am to its first pre-market trade): against the same price as the alerts. The
+      // tape's own gap is against the 4 pm close then, and shows every after-hours move of the stock as a gap.
+      const untraded = !shut && !!moves && moves.stockBp == null && !r?.cashStale;
+      const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : untraded ? moves.tokenBp : r.basisBp;
+      const against = shut || untraded ? 'after-hours' : r?.cashPriceType;
+      const gapNow = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut || untraded ? false : r.cashStale, thinPool: r.thinPool ?? null };
+      return [symbol, { now: gapNow, sinceShut: moves, past: opens?.stocks[symbol]?.summary ?? null }];
     }),
   );
   return NextResponse.json({ ...base, alerts: alerts.map((a) => ({ ...a, widestBp: a.widestBp ?? null })), stocks }, { headers: NO_STORE });
