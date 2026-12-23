@@ -3,7 +3,7 @@
 // Afterbook's own test wallets are left out and the page says how many. Numbers come from the data cache,
 // refreshed at most hourly (lib/swap/traction.ts).
 import Link from 'next/link';
-import { getTraction } from '@/lib/swap/traction';
+import { getTraction, type WalletCounts } from '@/lib/swap/traction';
 import type { SwapSource, SwapStats } from '@/lib/swap/swapLog';
 import { usd } from '@/lib/format';
 import { shareMetadata } from '@/lib/share/shareMeta';
@@ -43,6 +43,15 @@ const PAID_ROUTES: { key: PaidCall['route']; label: string }[] = [
   { key: 'execute-link', label: 'Trade link' },
   { key: 'trade', label: 'Agent trade' },
   { key: 'other', label: 'Other' },
+];
+
+// Definitions sit under each label, shown on phones too.
+const WALLET_ROWS: { label: string; note: string; value: (w: WalletCounts) => number }[] = [
+  { label: 'Wallets, 30 days', note: 'Signed at least one swap', value: (w) => w.month.wallets },
+  { label: 'New', note: 'First swap in the last 30 days', value: (w) => w.month.new },
+  { label: 'Returning', note: 'First swap more than 30 days ago', value: (w) => w.month.returning },
+  { label: 'Wallets, all time', note: 'Signed at least one swap', value: (w) => w.all.wallets },
+  { label: 'Came back, all time', note: 'Signed on two or more days', value: (w) => w.all.cameBack },
 ];
 
 const date = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -93,6 +102,35 @@ export default async function TractionPage() {
           </section>
           <section className="panel">
             <Totals s={t.all} title={t.sinceMs ? `Since ${date(t.sinceMs)}` : 'All time'} />
+          </section>
+
+          <section className="panel">
+            <h2>New and returning wallets</h2>
+            <p className="geo-note" style={{ marginTop: 0 }}>
+              Agents are wallets that signed a trade from Afterbook&apos;s paid trade route themselves. Everyone else is counted under people,
+              including a person who signed from an agent&apos;s plan link. A wallet that did both is counted once in each.
+            </p>
+            <table className="traction-table traction-wallets">
+              <thead>
+                <tr>
+                  <th scope="col">Count</th>
+                  <th scope="col">People</th>
+                  <th scope="col">Agents</th>
+                </tr>
+              </thead>
+              <tbody>
+                {WALLET_ROWS.map((row) => (
+                  <tr key={row.label}>
+                    <th scope="row">
+                      {row.label}
+                      <span className="traction-when">{row.note}</span>
+                    </th>
+                    <td>{num(row.value(t.wallets.people))}</td>
+                    <td>{num(row.value(t.wallets.agents))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
 
           <section className="panel">
