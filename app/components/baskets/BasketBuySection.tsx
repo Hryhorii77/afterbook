@@ -54,7 +54,7 @@ export function BasketBuySection({ legs, stocks, geo, emptySymbols }: { legs: Ba
       {/* Both stay mounted once unlocked (hidden, not removed), so a run's progress is never lost. */}
       {geo.nonUs === true && (
         // Another basket is loading and will replace these panels: nothing new can be started in them.
-        <div inert={loading && !busy}>
+        <div className="basket-panels" inert={loading && !busy} aria-busy={loading && !busy}>
           <div hidden={!unlocked || side !== 'buy'}>
             {emptySymbols.length > 0 && (
               <p className="geo-note">{noMarketText(emptySymbols[0])}. This basket can&apos;t be bought with it: pick another stock below.</p>

@@ -11,17 +11,18 @@ interface BasketRun {
   setLoading: (loading: boolean) => void;
 }
 
-const Context = createContext<BasketRun | null>(null);
+/** Exported for the test only; components use the provider and `useBasketRun`. */
+export const BasketRunContext = createContext<BasketRun | null>(null);
 
 export function BasketRunProvider({ children }: { children: ReactNode }) {
   const [running, setRunning] = useState(false);
   const [loading, setLoading] = useState(false);
   const value = useMemo(() => ({ running, setRunning, loading, setLoading }), [running, loading]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <BasketRunContext.Provider value={value}>{children}</BasketRunContext.Provider>;
 }
 
 export function useBasketRun(): BasketRun {
-  const run = useContext(Context);
+  const run = useContext(BasketRunContext);
   if (!run) throw new Error('useBasketRun needs a BasketRunProvider');
   return run;
 }
