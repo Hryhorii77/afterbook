@@ -78,6 +78,15 @@ describe('nextGapAlerts', () => {
     for (const [t, bp] of [['2026-12-19T09:05:00Z', 200], ['2026-12-20T17:00:00Z', 450], ['2026-12-21T08:55:00Z', 170]] as const) s = nextGapAlerts(s, [row(bp)] as never, Date.parse(t))!;
     expect(at(s, 150).map((e) => e.widestBp)).toEqual([450]);
   });
+  it('an alert dropped from the saved list while its level is still past: no crash, no repeat, and no other alert grows', () => {
+    const s = walk([160]);
+    const other = { ...s.events[0], symbol: 'AAPLc' };
+    for (const events of [[], [other]]) expect(walk([400], SAT + 5 * MIN, { ...s, events }).events.filter((e) => e.levelBp <= 150)).toEqual(events);
+    // By the cap: 1,500 newer alerts push it out, and the next run goes on without it.
+    const full = walk([170], SAT + 5 * MIN, { ...s, events: [...s.events, ...Array.from({ length: 1500 }, () => other)] });
+    expect(full.events).toHaveLength(1500);
+    expect(at(walk([180], SAT + 10 * MIN, full), 150).some((e) => e.symbol === 'NVDAc')).toBe(false);
+  });
   it('the widest gap: an older night’s alert never grows, nor one saved without it', () => {
     const s = walk([160]);
     const monday = Date.parse('2026-12-22T02:00:00Z');
