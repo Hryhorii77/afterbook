@@ -59,7 +59,7 @@ async function handler(request: NextRequest) {
       const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : r.basisBp;
       const against = shut ? 'after-hours' : r?.cashPriceType;
       const gapNow = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut ? false : r.cashStale, thinPool: r.thinPool ?? null };
-      return [symbol, { now: gapNow, sinceShut: sinceShut(r, saved.refs), past: opens?.stocks[symbol]?.summary ?? null }];
+      return [symbol, { now: gapNow, sinceShut: sinceShut(r, saved.refs, now), past: opens?.stocks[symbol]?.summary ?? null }];
     }),
   );
   return NextResponse.json({ ...base, alerts: alerts.map((a) => ({ ...a, widestBp: a.widestBp ?? null })), stocks }, { headers: NO_STORE });
@@ -71,7 +71,7 @@ export const GET: (request: NextRequest) => Promise<NextResponse> = x402Configur
       x402Route('gap-alerts', {
         ...bazaarListing('gap-alerts'),
         accepts: { scheme: 'exact', price: X402_PRICE, network: X402_NETWORK, payTo: X402_PAYOUT_ADDRESS! },
-        description: 'Which tokenized stocks’ Base prices moved far from the real stock while the US market was shut, since your last check: each alert with its gap, the widest it got, time and pool depth, the gap now, how far stock and token have each moved since, and how the stock behaved at past opens. Not charged when nothing is new.',
+        description: 'Which tokenized stocks’ Base prices moved far from the real stock while the US market was shut, since your last check: each alert with its gap, the widest it got so far, time and pool depth, the gap now, how far stock and token have each moved since, and how the stock behaved at past opens. Not charged when nothing is new.',
       }),
       getX402Server(),
     ))

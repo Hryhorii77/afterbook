@@ -300,17 +300,30 @@ describe('sinceShut', () => {
   const refs = refsAt(SAT);
   const later = { cashAsOfMs: SAT + 60 * MIN, cashPriceType: 'pre-market' };
   it('the stock fell to meet its token: the gap is gone, both moved', () => {
-    expect(sinceShut(row(-160, { cashLastUsd: 98.2, ...later }) as never, refs)).toEqual({ refUsd: REF, refAt: SAT, stockBp: -180, tokenBp: -160 });
+    expect(sinceShut(row(-160, { cashLastUsd: 98.2, ...later }) as never, refs, SAT + 60 * MIN)).toEqual({ refUsd: REF, refAt: SAT, stockBp: -180, tokenBp: -160 });
   });
   it('no stock move until it trades again, or from a stale price', () => {
     for (const o of [{ cashLastUsd: 98, cashAsOfMs: SAT }, { cashLastUsd: 98, cashAsOfMs: null }, { cashLastUsd: null, cashAsOfMs: SAT + MIN }, { cashLastUsd: 98, ...later, cashStale: true }]) {
-      expect(sinceShut(row(-160, o) as never, refs)).toMatchObject({ stockBp: null, tokenBp: -160 });
+      expect(sinceShut(row(-160, o) as never, refs, SAT + 60 * MIN)).toMatchObject({ stockBp: null, tokenBp: -160 });
     }
   });
   it('null without a price from the shut, an unread token or multiplier, or a split since', () => {
-    expect(sinceShut(undefined, refs)).toBeNull();
-    expect(sinceShut(row(1, { symbol: 'AAPLc' }) as never, refs)).toBeNull();
-    for (const bad of [row(null), row(1, { multiplierRead: false }), row(1, { multiplier: 8 })]) expect(sinceShut({ ...bad, ...later } as never, refs)).toBeNull();
+    expect(sinceShut(undefined, refs, SAT)).toBeNull();
+    expect(sinceShut(row(1, { symbol: 'AAPLc' }) as never, refs, SAT + 60 * MIN)).toBeNull();
+    for (const bad of [row(null), row(1, { multiplierRead: false }), row(1, { multiplier: 8 })]) expect(sinceShut({ ...bad, ...later } as never, refs, SAT + 60 * MIN)).toBeNull();
+  });
+  it('only from the latest shut: last night’s price is not tonight’s, before the new one is caught or if it never is', () => {
+    // Monday 8 pm's price, read by day on Tuesday (fine) and after Tuesday's shut (not).
+    const mon = { open: '2026-12-22T14:30:00.000Z', prices: { NVDAc: { usd: REF, at: Date.parse('2026-12-22T00:59:00Z'), multiplier: 1 } } };
+    const r = (t: string) => row(-160, { cashLastUsd: 98, cashAsOfMs: Date.parse(t) }) as never;
+    for (const t of ['2026-12-22T01:06:00Z', '2026-12-22T09:30:00Z', '2026-12-22T16:00:00Z', '2026-12-23T00:58:00Z']) expect(sinceShut(r('2026-12-22T09:01:00Z'), mon, Date.parse(t)), t).not.toBeNull();
+    for (const t of ['2026-12-23T01:03:00Z', '2026-12-23T08:00:00Z', '2026-12-23T12:00:00Z']) expect(sinceShut(r('2026-12-22T21:00:00Z'), mon, Date.parse(t)), t).toBeNull();
+  });
+  it('null when the stock’s price has counted a split and the token’s multiplier has not, or the other way round', () => {
+    expect(sinceShut(row(0, { cashLastUsd: 12.5, ...later }) as never, refs, SAT + 60 * MIN)).toBeNull();
+    expect(sinceShut(row(0, { cashLastUsd: 1000, ...later }) as never, refs, SAT + 60 * MIN)).toBeNull();
+    // A real fall that both show is not a split.
+    expect(sinceShut(row(-4_000, { cashLastUsd: 61, ...later }) as never, refs, SAT + 60 * MIN)).toMatchObject({ stockBp: -3900, tokenBp: -4000 });
   });
 });
 
@@ -392,6 +405,11 @@ describe('/api/v1/x402/gap-alerts', () => {
     const b = await (await call(`?since=${SAT - MIN}`)).json();
     expect(b.alerts[0].widestBp).toBe(-229);
     expect(b.stocks.NVDAc).toMatchObject({ now: { gapBp: 5, against: 'pre-market' }, sinceShut: { refUsd: REF, stockBp: -200, tokenBp: -195 } });
+  });
+  it('since at an alert’s refAt gives that night’s alerts again, as the docs tell agents to ask', async () => {
+    const refAt = Date.now() - 2 * 60 * MIN;
+    fx.saved = { ...(fx.saved as object), events: [event({ ts: refAt - 60 * MIN }), event({ refAt, widestBp: 290 })] };
+    expect((await (await call(`?since=${refAt}`)).json()).alerts.map((a: { widestBp: number }) => a.widestBp)).toEqual([290]);
   });
   it('a held new listing only when named', async () => {
     expect((await (await call('?symbols=ANTc')).json()).alerts.map((a: { symbol: string }) => a.symbol)).toEqual(['ANTc']);

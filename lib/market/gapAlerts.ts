@@ -278,15 +278,19 @@ export interface SinceShut {
 
 /** How far the stock and its token have each moved from the last price caught before a shut. By day the gap is against the
  *  stock's price now, so a gap that closed doesn't say which of the two moved: a caller read "the gaps compressed" as Base
- *  recovering when the stocks had fallen to meet it (2026-12-23). Null with no such price, or when the token's price or
- *  multiplier can't be read or the multiplier has changed since. */
-export function sinceShut(r: Row | undefined, refs: SavedGapAlerts['refs']): SinceShut | null {
+ *  recovering when the stocks had fallen to meet it (2026-12-23). Null without a price from the latest shut (the saved one is
+ *  the night before's until the new one is caught, and all night if none is), when the token's price or multiplier can't be
+ *  read, when the multiplier has changed since, or when token and stock are a split apart (one side has counted it). */
+export function sinceShut(r: Row | undefined, refs: SavedGapAlerts['refs'], now: number): SinceShut | null {
   const ref = refs.prices[r?.symbol ?? ''];
   const tokenBp = r && gapFromRef(r, refs, refs.open);
-  if (!r || !ref || tokenBp == null) return null;
+  const shutAt = shutTimes(now).at(-1)?.from;
+  if (!r || !ref || tokenBp == null || shutAt == null || ref.at < shutAt - REF_MAX_AGE_MS) return null;
   const traded = !r.cashStale && r.cashLastUsd != null && r.cashLastUsd > 0 && r.cashAsOfMs != null && r.cashAsOfMs > ref.at;
+  const ratio = traded ? r.onchainMidUsd! / r.cashLastUsd! : 1;
+  if (ratio >= SPLIT_RATIO || ratio <= 1 / SPLIT_RATIO) return null;
   return { refUsd: ref.usd, refAt: ref.at, stockBp: traded ? round1((r.cashLastUsd! / ref.usd - 1) * 10_000) : null, tokenBp: round1(tokenBp) };
 }
 
 export const GAP_ALERTS_NOTE =
-  'Each alert is one time a stock’s gap on Base passed the level while the US market was fully shut, seen by a check every 5 minutes, in a pool of at least $250k. The gap is against refUsd, the real stock’s last after-hours trade before the market shut (refAt is its time, in the last 10 minutes); without one the stock is not checked that night. The same level alerts again only after the gap falls to 80% of it, changes side, or a new break begins. gapBp is the gap when the level was passed; widestBp is the widest it got before that level could alert again, still growing while the market is shut (null on alerts from before Dec 23, 2026). now is the gap at this moment, against the price named in now.against: the same last after-hours price while the market is shut, the stock’s own current price once it trades again. So a small gap now can mean the stock moved to the token, not the token back: sinceShut gives how far each has moved from its own refUsd, the price from the latest shut (stockBp is null until the stock trades again). past is what the stock did at earlier opens, measured from the 4 pm close: past behaviour, not a forecast or advice. notChecked lists, per stock, the times after since when it could not be checked: no alert then does not mean no gap. Trading a gap is a bet that it closes, not arbitrage.';
+  'Each alert is one time a stock’s gap on Base passed the level while the US market was fully shut, seen by a check every 5 minutes, in a pool of at least $250k. The gap is against refUsd, the real stock’s last after-hours trade before the market shut (refAt is its time, in the last 10 minutes); without one the stock is not checked that night. The same level alerts again only after the gap falls to 80% of it, changes side, or a new break begins. gapBp is the gap when the level was passed; widestBp is the widest it has got so far, until that level can alert again; it can grow after this answer while the market is shut, so for the night’s final figures ask again after 4 am New York with since set to an alert’s refAt (null on alerts from before Dec 23, 2026). now is the gap at this moment, against the price named in now.against: the same last after-hours price while the market is shut, the stock’s own current price once it trades again. So a small gap now can mean the stock moved to the token, not the token back: sinceShut gives how far each has moved from its own refUsd, the price from the latest shut (stockBp is null until the stock trades again; the whole of it is null without a price from that shut, or around a split or dividend). past is what the stock did at earlier opens, measured from the 4 pm close: past behaviour, not a forecast or advice. notChecked lists, per stock, the times after since when it could not be checked: no alert then does not mean no gap. Trading a gap is a bet that it closes, not arbitrage.';
