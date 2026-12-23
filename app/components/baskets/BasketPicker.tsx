@@ -89,7 +89,7 @@ export function BasketPicker({ symbols, initial }: Props) {
 
       <p className="geo-note">
         {running
-          ? 'The trade panel above is working. You can change the basket once it finishes. If your wallet shows nothing, reload the page.'
+          ? 'The trade panel above is working. You can change the basket once it finishes.'
           : legs.length < MIN_LEGS
           ? `Pick ${MIN_LEGS} to ${MAX_LEGS} stocks.`
           : total === 100

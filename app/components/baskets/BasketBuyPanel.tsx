@@ -72,6 +72,7 @@ export function BasketBuyPanel({
   noRest,
   source = 'basket',
   planId,
+  emptySymbol,
 }: {
   legs: BasketLeg[];
   stocks: StockInfo[];
@@ -96,6 +97,9 @@ export function BasketBuyPanel({
   source?: 'basket' | 'agent' | 'telegram';
   /** A plan link's id (/plan/<id>): sent with each leg's build so the fills show on that plan's receipts. Label only. */
   planId?: string;
+  /** A stock of this basket that lost its real market after the panel was used: nothing that includes it can be reviewed
+   *  or bought any more. A run already going is left alone (the server refuses that stock's swap). */
+  emptySymbol?: string;
 }) {
   const { notify } = useNotify();
   const wallet = useSwapWallet();
@@ -123,6 +127,12 @@ export function BasketBuyPanel({
   useEffect(() => setReview(null), [slippageBps]);
   // ...and for the account it was built for (each swap pays that account).
   useEffect(() => setReview(null), [address]);
+  // A card reviewed before one of its stocks lost its market must not be signed: the first legs would be bought, the rest refused.
+  const hasEmpty = (l: BasketLegAmount[]) => l.some((x) => x.symbol === emptySymbol);
+  const reviewOff = busy === null && !!review && hasEmpty(review.legs.map((l) => l.plan));
+  useEffect(() => {
+    if (reviewOff) setReview(null);
+  }, [reviewOff]);
 
   const decimalsOf = (symbol: string) => stocks.find((s) => s.symbol === symbol)?.decimals ?? 8;
 
@@ -372,7 +382,7 @@ export function BasketBuyPanel({
           Max
         </button>
         {!review && (
-          <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax}>
+          <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax || !!emptySymbol}>
             {label ?? 'Review'}
           </button>
         )}
@@ -433,7 +443,7 @@ export function BasketBuyPanel({
             </p>
           )}
           <div className="basket-row">
-            <button type="button" className="btn" onClick={oneSignature ? confirmBatch : confirm} disabled={busy !== null}>
+            <button type="button" className="btn" onClick={oneSignature ? confirmBatch : confirm} disabled={busy !== null || reviewOff}>
               {label ?? `Buy ${legCount} ${legCount === 1 ? 'stock' : 'stocks'}`}
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={busy !== null}>
@@ -505,7 +515,7 @@ export function BasketBuyPanel({
             <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
           </p>
           <div className="basket-row">
-            <button type="button" className="btn" onClick={() => startReview(rest)} disabled={busy !== null}>
+            <button type="button" className="btn" onClick={() => startReview(rest)} disabled={busy !== null || hasEmpty(rest)}>
               {label ?? 'Review the rest'}
             </button>
           </div>

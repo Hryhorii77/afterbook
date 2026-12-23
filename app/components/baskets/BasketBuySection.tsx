@@ -17,7 +17,8 @@ export function BasketBuySection({ legs, stocks, geo, emptySymbol }: { legs: Bas
   // While either panel is asking the wallet, the switch and the box are locked: a run must stay on
   // screen until it ends, so what it signs and any stop are always visible.
   const [busy, setBusy] = useState(false);
-  // Once the buy panel has been used it stays on screen, whatever its stocks do: it holds the progress and the result.
+  // Once the buy panel has been used it stays on screen, whatever its stocks do: it holds the progress and the result
+  // (it takes no new buy of a stock without a real market, `emptySymbol`).
   const [buyUsed, setBuyUsed] = useState(false);
   useEffect(() => {
     if (busy && side === 'buy') setBuyUsed(true);
@@ -58,7 +59,9 @@ export function BasketBuySection({ legs, stocks, geo, emptySymbol }: { legs: Bas
             {emptySymbol && (
               <p className="geo-note">{noMarketText(emptySymbol)}. This basket can&apos;t be bought with it: pick another stock below.</p>
             )}
-            {(!emptySymbol || buyUsed || (busy && side === 'buy')) && <BasketBuyPanel legs={legs} stocks={stocks} onBusy={setBusy} />}
+            {(!emptySymbol || buyUsed || (busy && side === 'buy')) && (
+              <BasketBuyPanel legs={legs} stocks={stocks} onBusy={setBusy} emptySymbol={emptySymbol} />
+            )}
           </div>
           <div hidden={!unlocked || side !== 'sell'}>
             <BasketSellPanel stocks={stocks} onBusy={setBusy} />
