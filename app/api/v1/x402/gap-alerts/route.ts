@@ -57,8 +57,9 @@ async function handler(request: NextRequest) {
       const r = rows?.find((x) => x.symbol === symbol);
       const moves = sinceShut(r, saved.refs, now);
       // Shut, or not traded again yet (4 am to its first pre-market trade): against the same price as the alerts. The
-      // tape's own gap is against the 4 pm close then, and shows every after-hours move of the stock as a gap.
-      const untraded = !shut && !!moves && moves.stockBp == null && !r?.cashStale;
+      // tape's own gap is against the 4 pm close then, and shows every after-hours move of the stock as a gap. Only a price
+      // really read, from before the shut, says it hasn't traded: a failed read leaves now null, by day too.
+      const untraded = !shut && !!moves && !!r && !r.cashStale && r.cashLastUsd != null && r.cashAsOfMs != null && r.cashAsOfMs <= moves.refAt;
       const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : untraded ? moves.tokenBp : r.basisBp;
       const against = shut || untraded ? 'after-hours' : r?.cashPriceType;
       const gapNow = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut || untraded ? false : r.cashStale, thinPool: r.thinPool ?? null };

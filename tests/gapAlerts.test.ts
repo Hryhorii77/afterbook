@@ -443,6 +443,18 @@ describe('/api/v1/x402/gap-alerts', () => {
     fx.saved = { ...(fx.saved as object), refs: { open: '', prices: {} } };
     expect(await ask(quiet)).toMatchObject({ now: { gapBp: -300, against: 'regular' }, sinceShut: null });
   });
+  it('the stock’s price unreadable, by day or before the open: now is null, never "not traded yet"', async () => {
+    const failed = { ...(fx.rows as object[])[0], basisBp: null, onchainMidUsd: 98, cashLastUsd: null, cashAsOfMs: null };
+    fx.saved = { ...(fx.saved as object), at: Date.parse('2026-12-21T08:55:00Z') };
+    for (const t of ['2026-12-21T09:01:00Z', '2026-12-21T16:00:00Z', '2026-12-21T22:00:00Z']) {
+      vi.setSystemTime(Date.parse(t));
+      fx.rows = [failed];
+      expect((await (await call(`?since=${SAT - 2 * 3_600_000}`)).json()).stocks.NVDAc, t).toMatchObject({ now: null, sinceShut: { stockBp: null, tokenBp: -200 } });
+    }
+    // Shut: the stock's price isn't needed.
+    vi.setSystemTime(SAT);
+    expect((await (await call()).json()).stocks.NVDAc.now).toMatchObject({ gapBp: -200, against: 'after-hours' });
+  });
   it('a held new listing only when named', async () => {
     expect((await (await call('?symbols=ANTc')).json()).alerts.map((a: { symbol: string }) => a.symbol)).toEqual(['ANTc']);
     expect(selectGapAlerts(fx.saved as never, { symbols: [], minBp: 150, since: 0 }, (s) => s === 'ANTc').every((a) => a.symbol !== 'ANTc')).toBe(true);
