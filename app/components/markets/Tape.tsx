@@ -93,9 +93,12 @@ export function ageText(ms: number): string {
   return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`;
 }
 
-export function TapeFreshness({ tape, refreshFailed }: { tape: TapeResult; refreshFailed: boolean }) {
-  const [now, setNow] = useState(() => Date.now());
+// The first render uses the server's own clock (`renderedAt`), so the browser starts from the text the server sent; its
+// clock takes over right after. Reading Date.now() here made the two differ on a slow load (React error 418).
+export function TapeFreshness({ tape, refreshFailed, renderedAt }: { tape: TapeResult; refreshFailed: boolean; renderedAt: number }) {
+  const [now, setNow] = useState(renderedAt);
   useEffect(() => {
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(id);
   }, []);

@@ -29,6 +29,8 @@ function formatLogTime(ts: number): string {
 
 interface HomeClientProps {
   initialTape: TapeResult;
+  /** The server's clock when it rendered the page, for the tape's "updated … ago". */
+  renderedAt: number;
   initialGeo: GeoInfo;
   initialSymbol?: string;
   /** A stock's own page (/NVDAc): the heading names that stock. /markets also passes initialSymbol, but keeps its own heading. */
@@ -39,7 +41,7 @@ interface HomeClientProps {
   corporateActions?: { actions: CorporateAction[]; scanned: boolean };
 }
 
-export default function HomeClient({ initialTape, initialGeo, initialSymbol, corporateActions, stockPage = false, initialUsdc = null }: HomeClientProps) {
+export default function HomeClient({ initialTape, renderedAt, initialGeo, initialSymbol, corporateActions, stockPage = false, initialUsdc = null }: HomeClientProps) {
   const { tape, refreshFailed, eventLog } = useTapePoll(initialTape);
   const trend = useTrend();
   const now = useNow();
@@ -182,6 +184,7 @@ export default function HomeClient({ initialTape, initialGeo, initialSymbol, cor
         thinRows={thinRows}
         symbol={symbol}
         selectSymbol={selectSymbol}
+        renderedAt={renderedAt}
       />
 
       {eventLog.length > 0 && (

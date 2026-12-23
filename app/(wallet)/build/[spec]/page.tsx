@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { SymbolTile } from '@/app/components/ui/SymbolTile';
 import { SessionPill } from '@/app/components/ui/SessionPill';
 import { ShareButton } from '@/app/components/ui/ShareButton';
+import { BasketRunProvider } from '@/app/components/baskets/BasketRun';
 import { BasketPicker } from '@/app/components/baskets/BasketPicker';
 import { getTape } from '@/lib/market/tape';
 import { isLiquid, NO_MARKET_LABEL, noMarketText } from '@/lib/market/liquidity';
@@ -64,6 +65,7 @@ export default async function BuildPage({ params }: PageProps) {
   const shareText = basketShareText(legs, gap, reference);
 
   return (
+    <BasketRunProvider>
     <main>
       <header className="top">
         <h1>Build a basket</h1>
@@ -243,5 +245,6 @@ export default async function BuildPage({ params }: PageProps) {
         </ul>
       </section>
     </main>
+    </BasketRunProvider>
   );
 }

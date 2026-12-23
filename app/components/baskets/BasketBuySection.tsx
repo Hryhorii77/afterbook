@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { GeoInfo } from '@/lib/server/geo';
 import type { BasketLeg } from '@/lib/build/customBasket';
 import { BasketBuyPanel } from './BasketBuyPanel';
+import { useBasketRun } from './BasketRun';
 import { BasketSellPanel, type SellStock } from './BasketSellPanel';
 import { noMarketText } from '@/lib/market/liquidity';
 import { EligibilityText } from '../ui/EligibilityText';
@@ -16,6 +17,17 @@ export function BasketBuySection({ legs, stocks, geo, emptySymbol }: { legs: Bas
   // While either panel is asking the wallet, the switch and the box are locked: a run must stay on
   // screen until it ends, so what it signs and any stop are always visible.
   const [busy, setBusy] = useState(false);
+  // Once the buy panel has been used it stays on screen, whatever its stocks do: it holds the progress and the result.
+  const [buyUsed, setBuyUsed] = useState(false);
+  useEffect(() => {
+    if (busy && side === 'buy') setBuyUsed(true);
+  }, [busy, side]);
+  // The picker below is locked for as long, and freed again if this section goes away mid-run (Back, another page).
+  const { setRunning, loading } = useBasketRun();
+  useEffect(() => {
+    setRunning(busy);
+    return () => setRunning(false);
+  }, [busy, setRunning]);
   const unlocked = geo.nonUs === true && eligible;
   return (
     <>
@@ -40,19 +52,18 @@ export function BasketBuySection({ legs, stocks, geo, emptySymbol }: { legs: Bas
       </div>
       {/* Both stay mounted once unlocked (hidden, not removed), so a run's progress is never lost. */}
       {geo.nonUs === true && (
-        <>
+        // Another basket is loading and will replace these panels: nothing new can be started in them.
+        <div inert={loading && !busy}>
           <div hidden={!unlocked || side !== 'buy'}>
-            {/* Never over a buy already running: its progress and result must stay on screen. */}
-            {emptySymbol && !(busy && side === 'buy') ? (
+            {emptySymbol && (
               <p className="geo-note">{noMarketText(emptySymbol)}. This basket can&apos;t be bought with it: pick another stock below.</p>
-            ) : (
-              <BasketBuyPanel legs={legs} stocks={stocks} onBusy={setBusy} />
             )}
+            {(!emptySymbol || buyUsed || (busy && side === 'buy')) && <BasketBuyPanel legs={legs} stocks={stocks} onBusy={setBusy} />}
           </div>
           <div hidden={!unlocked || side !== 'sell'}>
             <BasketSellPanel stocks={stocks} onBusy={setBusy} />
           </div>
-        </>
+        </div>
       )}
       {unlocked ? null : (
         <p className="geo-note">{geo.nonUs === true ? 'Confirm eligibility to trade.' : geo.us ? 'Not available in the US.' : 'Region could not be detected, so trading is off.'}</p>

@@ -54,6 +54,6 @@ export default async function SymbolPage({ params, searchParams }: PageProps) {
   // A link may arrive with a buy amount (`?side=buy&usdc=100#execute`, lib/swap/prefill.ts): it only fills the amount.
   const initialUsdc = parsePrefill({ side: firstParam(sp.side), usdc: firstParam(sp.usdc) });
   return (
-    <HomeClient initialTape={tape} initialGeo={geo} corporateActions={corporateActions} initialSymbol={stock.symbol} stockPage initialUsdc={initialUsdc} />
+    <HomeClient initialTape={tape} renderedAt={Date.now()} initialGeo={geo} corporateActions={corporateActions} initialSymbol={stock.symbol} stockPage initialUsdc={initialUsdc} />
   );
 }
