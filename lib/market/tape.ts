@@ -6,7 +6,8 @@ import { recordPriceSample } from './volatility';
 import { checkMultiplierChange } from '../stocks/corporateActions';
 import { nextEarnings } from '../stocks/earningsDates';
 import { sendTelegramMessage } from '../alerts/telegram';
-import { isThinPool } from './liquidity';
+import { isThinPool, withoutPrice } from './liquidity';
+import { poolSides, readMarkets } from './noMarket';
 
 const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const CACHE_TTL_MS = 20_000;
@@ -55,6 +56,10 @@ export interface TapeRow {
   stockDepthUsd?: number | null;
   /** `isThinPool`: its gap is not a price anyone can trade at. Same rule as the public tape's thinPool. */
   thinPool?: boolean;
+  /** The pool is too empty to have a price (lib/market/noMarket.ts): onchainMidUsd and basisBp are null. */
+  noMarket?: boolean;
+  /** noMarket was only a fallback this time; the depth sample must not record it as known. */
+  marketUndecided?: boolean;
   depthShares: number | null;
   /** B20 multiplier as a plain ratio (1.0 = no-op). Not split-only — Base's
    *  own B20 spec has cash dividends reinvested by raising this too, net of
@@ -199,14 +204,12 @@ async function buildTape(): Promise<TapeRow[]> {
       const basisBp =
         cashRefUsd !== null && onchainMid !== null ? ((onchainMid - cashRefUsd) / cashRefUsd) * 10_000 : null;
       const depth = poolState ? poolDepth(poolState, stock) : null;
-      // Both balances unread: the depth is unknown, not $0 (null, as the depth samples already treat a failed read).
-      // isLiquid reads null and 0 alike, so only the thin flag and Telegram's dust check see the difference.
-      const bothUnread = poolState?.reservesRead?.usdc === false && poolState.reservesRead.stock === false;
-      const depthUsd = bothUnread ? null : depth?.totalUsd ?? null;
-      // A failed balanceOf leaves its reserve at 0; null here so it doesn't read as an empty side.
-      const usdcDepthUsd = depth && poolState?.reservesRead?.usdc !== false ? depth.usdcUsd : null;
-      const stockDepthUsd =
-        depth && onchainMid !== null && poolState?.reservesRead?.stock !== false ? depth.stockShares * onchainMid : null;
+      // Unread balances are null, not $0: isLiquid reads null and 0 alike, but the thin flag, the no-market check and
+      // Telegram's dust check don't.
+      const sides = poolState ? poolSides(poolState, stock) : null;
+      const depthUsd = sides?.depthUsd ?? null;
+      const usdcDepthUsd = sides?.usdcDepthUsd ?? null;
+      const stockDepthUsd = sides?.stockDepthUsd ?? null;
 
       // Not gated on liquidity — a real split or dividend, and an upcoming
       // earnings date, matter for a thin pool exactly as much as a deep one.
@@ -248,13 +251,22 @@ async function buildTape(): Promise<TapeRow[]> {
       };
     }),
   );
-  return rows;
+  const { none, undecided } = await readMarkets(
+    rows
+      .filter((r) => r.onchainMidUsd != null)
+      .map((r) => ({ symbol: r.symbol, depthUsd: r.depthUsd, usdcDepthUsd: r.usdcDepthUsd ?? null, stockDepthUsd: r.stockDepthUsd ?? null })),
+  );
+  return rows.map((r) => ({
+    ...(none.has(r.symbol) ? withoutPrice(r) : { ...r, noMarket: false }),
+    ...(undecided.has(r.symbol) ? { marketUndecided: true } : {}),
+  }));
 }
 
 /** Writes this tape's gap and Aero price history samples. Called only by the 5-minute alerts cron,
  *  so it is one write per stock per 5 minutes however many serverless instances are warm (each
  *  instance sampling on its own traffic used up the Upstash monthly request cap on 2026-10-18).
- *  Not gated on liquidity: a thin pool's gap swings more, and its history matters as much. */
+ *  A thin pool is kept (its gap swings more, and its history matters as much); one without a real market has no price
+ *  or gap on its row, so nothing is written for it. */
 export async function recordTapeSamples(rows: TapeRow[], now = Date.now()): Promise<void> {
   await Promise.all(
     rows.flatMap((r) => [recordSample(r.symbol, r.cashStale ? null : r.basisBp, now, r.depthUsd), recordPriceSample(r.symbol, r.onchainMidUsd, now)]),

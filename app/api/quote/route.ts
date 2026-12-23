@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
+import { noMarketReason } from '@/lib/market/noMarket';
 import { limitRead } from '@/lib/server/readGuard';
 
 export async function GET(request: Request) {
@@ -25,6 +26,8 @@ export async function GET(request: Request) {
 
   try {
     const quoter = await getBuyQuoter(stock);
+    const noPriceReason = await noMarketReason(stock, quoter.state);
+    if (noPriceReason) return NextResponse.json({ error: noPriceReason, noPriceReason }, { status: 422 });
     const estimate = quoter.estimate(usdcIn);
     const curve = quoter.curve();
     return NextResponse.json({ symbol: stock.symbol, ...estimate, curve });

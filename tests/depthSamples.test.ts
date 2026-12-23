@@ -31,7 +31,7 @@ describe('sampleFromRows', () => {
       ],
       NOW,
     );
-    expect(s).toEqual({ ts: NOW, d: { NVDAc: 1_234_568, HIMSc: null, LLYc: null, AAPLc: null } });
+    expect(s).toEqual({ ts: NOW, d: { NVDAc: 1_234_568, HIMSc: null, LLYc: null, AAPLc: null }, n: [] });
   });
 });
 

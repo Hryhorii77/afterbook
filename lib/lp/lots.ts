@@ -246,6 +246,8 @@ export interface SpotHolding {
   symbol: string;
   shares: number;
   usdValue: number;
+  /** The stock has no real market, so these shares have no price (usdValue 0). */
+  noMarket: boolean;
 }
 
 export interface LpHolding {
@@ -294,6 +296,8 @@ export interface LpHolding {
   /** Most recent epoch's veAERO voting incentives (bribes) vs. real
    *  trading fee revenue for this pool — see lib/lp/gaugeYield.ts. null
    *  until an epoch with data is readable. */
+  /** The stock has no real market, so its shares have no price: usdValue counts only the USDC. */
+  noMarket: boolean;
   /** True for a position in the stock's old pool (lib/lp/lots.ts LEGACY_POOLS), before the Aero move. */
   oldPool: boolean;
   votingIncentiveFlag: {
@@ -350,7 +354,7 @@ export async function getMyLots(address: `0x${string}`, tapeRows: TapeRow[]): Pr
     const row = tapeRows.find((r) => r.symbol === stock.symbol);
     const usdValue = row?.onchainMidUsd != null ? shares * row.onchainMidUsd : 0;
 
-    return { symbol: stock.symbol, shares, usdValue };
+    return { symbol: stock.symbol, shares, usdValue, noMarket: row?.noMarket === true };
   }).filter((s): s is SpotHolding => s !== null);
 
   const lpResults = await Promise.all(
@@ -461,6 +465,7 @@ export async function getMyLots(address: `0x${string}`, tapeRows: TapeRow[]): Pr
         isStaked: pos.staked > 0n,
         oldPool: legacy,
         votingIncentiveFlag,
+        noMarket: row?.noMarket === true,
       };
     }),
   );

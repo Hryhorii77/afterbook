@@ -1,5 +1,6 @@
 import { redis } from '../server/redis';
 import type { TapeRow } from './tape';
+import { NO_MARKET_CLEAR_USD, NO_MARKET_DEPTH_USD } from './liquidity';
 
 // Pool depth over the last few hours, for ranking pools that must stay deep, not just read deep once
 // (the trade plan's "Describe a basket", lib/agent/brief.ts). One read can catch liquidity that keeps
@@ -24,6 +25,10 @@ export interface DepthSample {
   ts: number;
   /** Depth in USD per symbol; null = the read failed. */
   d: Record<string, number | null>;
+  /** The stocks that had no real market then (lib/market/noMarket.ts); missing on samples from before 2026-12-23. */
+  n?: string[];
+  /** The stocks whose state was only a fallback then: this sample says nothing about them. Left out when none. */
+  u?: string[];
 }
 
 export interface SteadyDepth {
@@ -41,10 +46,26 @@ const slotOf = (ms: number) => Math.floor(ms / DEPTH_SLOT_MS);
 const keyOf = (slot: number) => `depth:${slot}`;
 
 /** Pure: one sample from a tape. Non-finite or negative depths count as failed reads. */
-export function sampleFromRows(rows: Pick<TapeRow, 'symbol' | 'depthUsd'>[], ts: number): DepthSample {
+export function sampleFromRows(rows: Pick<TapeRow, 'symbol' | 'depthUsd' | 'noMarket' | 'marketUndecided'>[], ts: number): DepthSample {
   const d: Record<string, number | null> = {};
   for (const r of rows) d[r.symbol] = r.depthUsd != null && Number.isFinite(r.depthUsd) && r.depthUsd >= 0 ? Math.round(r.depthUsd) : null;
-  return { ts, d };
+  const u = rows.filter((r) => r.marketUndecided).map((r) => r.symbol);
+  return { ts, d, n: rows.filter((r) => r.noMarket && !r.marketUndecided).map((r) => r.symbol), ...(u.length ? { u } : {}) };
+}
+
+/** Pure: whether the stock had no real market at the newest sample that says; null when none does. */
+export function wasNoMarket(samples: DepthSample[], symbol: string): boolean | null {
+  for (const s of [...samples].sort((a, b) => b.ts - a.ts)) {
+    if (s.u?.includes(symbol)) continue;
+    if (s.n?.includes(symbol)) return true;
+    // An unread pool that wasn't listed proves nothing either way.
+    const depth = s.d?.[symbol];
+    if (typeof depth !== 'number') continue;
+    if (s.n) return false;
+    if (depth < NO_MARKET_DEPTH_USD) return true;
+    if (depth >= NO_MARKET_CLEAR_USD) return false;
+  }
+  return null;
 }
 
 /**
@@ -67,7 +88,7 @@ export function steadyDepth(samples: DepthSample[], symbol: string, now: number,
 }
 
 /** Called by the alerts cron only. Best effort: a dropped sample is a gap, never a failed cron. */
-export async function recordDepthSample(rows: Pick<TapeRow, 'symbol' | 'depthUsd'>[], now = Date.now()): Promise<void> {
+export async function recordDepthSample(rows: Pick<TapeRow, 'symbol' | 'depthUsd' | 'noMarket' | 'marketUndecided'>[], now = Date.now()): Promise<void> {
   if (!redis) return;
   try {
     await redis.set(keyOf(slotOf(now)), sampleFromRows(rows, now), { ex: TTL_S });
@@ -76,7 +97,9 @@ export async function recordDepthSample(rows: Pick<TapeRow, 'symbol' | 'depthUsd
   }
 }
 
-// One MGET per warm instance per minute at most, and only when someone asks for a brief.
+// One MGET per warm instance per minute at most, when someone asks for a brief or a pool is near the no-market line
+// (lib/market/noMarket.ts). A failed read keeps the last samples and is not asked again for a minute either; the
+// steady depth checks their age itself.
 let cache: { at: number; samples: DepthSample[] } | null = null;
 const CACHE_MS = 60_000;
 
@@ -91,7 +114,9 @@ export async function getRecentDepthSamples(now = Date.now()): Promise<DepthSamp
     cache = { at: now, samples };
     return samples;
   } catch {
-    return []; // every depth unknown: the brief says so rather than guessing
+    // Nothing read yet: every depth unknown, and the brief says so rather than guessing.
+    cache = { at: now, samples: cache?.samples.filter((s) => now - s.ts <= STEADY_WINDOW_MS) ?? [] };
+    return cache.samples;
   }
 }
 

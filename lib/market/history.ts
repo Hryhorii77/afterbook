@@ -1,4 +1,5 @@
 import { redis } from '../server/redis';
+import { NO_MARKET_DEPTH_USD } from './liquidity';
 import { getSessionInfo, nyDateKey, nyOpenInstant, isTradingDay } from './marketClock';
 
 // Basis-since-close history, sampled every 5 minutes by the alerts cron (recordTapeSamples in
@@ -66,6 +67,8 @@ export async function getHistory(symbol: string, sinceMs: number): Promise<Histo
         const basisBp = Number(parts[1]);
         if (!Number.isFinite(ts) || !Number.isFinite(basisBp)) return null;
         const depthUsd = parts.length === 3 ? Number(parts[2]) : NaN;
+        // Recorded before empty pools stopped being recorded (2026-12-23): not a price anyone could trade at.
+        if (depthUsd < NO_MARKET_DEPTH_USD) return null;
         return Number.isFinite(depthUsd) ? { ts, basisBp, depthUsd } : { ts, basisBp };
       })
       .filter((s): s is HistorySample => s !== null);

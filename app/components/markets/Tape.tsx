@@ -4,6 +4,7 @@
 // Moved out of HomeClient.tsx (2026-10-29) unchanged; HomeClient owns the state and passes it in.
 import { useEffect, useState } from 'react';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
+import { NO_MARKET_LABEL } from '@/lib/market/liquidity';
 import { bp, bpClass, usd, usdCompact } from '@/lib/format';
 import { SymbolTile } from '../ui/SymbolTile';
 import { MiniSpark, sparkSummary } from './MiniSpark';
@@ -72,6 +73,9 @@ export const MIN_TREND_DAYS = 3;
 
 // "NVIDIA Corporation" -> "NVIDIA (NVDA)". The ticker keeps names that are also plain words
 // ("Strategy") unambiguous; very long names fall back to the ticker alone.
+
+/** An almost empty pool's stored prices mean no more than its live one. */
+const change24h = (trend: TrendData | null, row: TapeRow) => (row.noMarket ? null : trend?.change24h[row.symbol]);
 
 export const pct = (n: number) => `${Math.abs(n).toFixed(2)}%`;
 
@@ -202,7 +206,7 @@ export function TapeRows({
             {usd(row.cashLastUsd)}
             {row.cashStale && <span className="stale-tag">STALE</span>}
           </td>
-          <td>{usd(row.onchainMidUsd)}</td>
+          <td>{row.noMarket ? <span className="no-market">{NO_MARKET_LABEL}</span> : usd(row.onchainMidUsd)}</td>
           <td className={`basis-cell ${bpClass(row.basisBp)}`}>
             {bp(row.basisBp)}
           </td>
@@ -213,11 +217,13 @@ export function TapeRows({
               <span className="depth-shares">{sharesCompact(row.depthShares)}</span>
             </div>
           </td>
-          <td className={`change-cell ${trend?.change24h[row.symbol] != null ? ((trend.change24h[row.symbol] as number) >= 0 ? 'basis-pos' : 'basis-neg') : ''}`}>
-            {trend?.change24h[row.symbol] != null ? `${(trend.change24h[row.symbol] as number) >= 0 ? '▲' : '▼'} ${pct(trend.change24h[row.symbol] as number)}` : '—'}
+          <td className={`change-cell ${change24h(trend, row) != null ? ((change24h(trend, row) as number) >= 0 ? 'basis-pos' : 'basis-neg') : ''}`}>
+            {change24h(trend, row) != null ? `${(change24h(trend, row) as number) >= 0 ? '▲' : '▼'} ${pct(change24h(trend, row) as number)}` : '—'}
           </td>
           <td className="spark-cell">
-            {trend && (trend.spanDays[row.symbol] ?? 0) < MIN_TREND_DAYS ? (
+            {row.noMarket ? (
+              '—'
+            ) : trend && (trend.spanDays[row.symbol] ?? 0) < MIN_TREND_DAYS ? (
               // Too little history for a meaningful line (it would be a few pixels wide): say so.
               <span className="mini-spark-new">New · {Math.max(1, Math.round(trend.spanDays[row.symbol] ?? 0))}d</span>
             ) : (
@@ -252,7 +258,7 @@ export function TapeCards({
   return (
     <div className="tape-cards">
       {rows.map((row) => {
-        const change = trend?.change24h[row.symbol];
+        const change = change24h(trend, row);
         const earningsSoon =
           row.nextEarningsDate != null && daysUntil(row.nextEarningsDate) <= EARNINGS_CAVEAT_WINDOW_DAYS && daysUntil(row.nextEarningsDate) >= 0;
         const detailsId = `tape-card-details-${row.symbol}`;
@@ -274,7 +280,7 @@ export function TapeCards({
                 {earningsSoon && <span className="earnings-tag">Earnings in {daysUntil(row.nextEarningsDate!)}d{row.earningsCheckedOn ? '' : ', unconfirmed'}</span>}
               </div>
               <div className="tape-card-prices">
-                {usd(row.cashLastUsd)} cash{row.cashStale && <span className="stale-tag">STALE</span>} → {usd(row.onchainMidUsd)} onchain
+                {usd(row.cashLastUsd)} cash{row.cashStale && <span className="stale-tag">STALE</span>} → {row.noMarket ? NO_MARKET_LABEL.toLowerCase() : `${usd(row.onchainMidUsd)} onchain`}
               </div>
               <div className="tape-card-depth">{usdCompact(row.depthUsd)} pool liquidity</div>
             </button>
@@ -302,7 +308,9 @@ export function TapeCards({
                 <div className="tape-card-details-wide">
                   <dt>{trend?.days ? `Past ${trend.days} days` : 'Trend'}</dt>
                   <dd>
-                    {trend && (trend.spanDays[row.symbol] ?? 0) < MIN_TREND_DAYS ? (
+                    {row.noMarket ? (
+                      '—'
+                    ) : trend && (trend.spanDays[row.symbol] ?? 0) < MIN_TREND_DAYS ? (
                       <span className="mini-spark-new">New · {Math.max(1, Math.round(trend.spanDays[row.symbol] ?? 0))}d</span>
                     ) : (
                       <>

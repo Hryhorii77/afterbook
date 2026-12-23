@@ -6,6 +6,7 @@ import { WalletLookup, type LookedUp } from '../wallet/WalletLookup';
 import { parseWalletInput } from '@/lib/wallet/walletInput';
 import { formatWindow } from '@/lib/format';
 import { getStock } from '@/lib/stocks/tokens';
+import { NO_MARKET_LABEL } from '@/lib/market/liquidity';
 import { SymbolTile } from '../ui/SymbolTile';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 
@@ -13,6 +14,7 @@ interface SpotHolding {
   symbol: string;
   shares: number;
   usdValue: number;
+  noMarket?: boolean;
 }
 
 interface LpHolding {
@@ -38,6 +40,7 @@ interface LpHolding {
   stakedRatioPct: number | null;
   isStaked: boolean;
   oldPool: boolean;
+  noMarket?: boolean;
   votingIncentiveFlag: {
     bribesUsd: number;
     hasUnpricedBribes: boolean;
@@ -151,13 +154,13 @@ export function MyLotsContent({
                   return (
                     <div className="weight-card" key={h.symbol}>
                       <Identity symbol={h.symbol} />
-                      <div className="weight-pct">{usd(h.usdValue)}</div>
+                      <div className="weight-pct">{h.noMarket ? NO_MARKET_LABEL : usd(h.usdValue)}</div>
                       <div className="weight-bar" aria-hidden="true">
                         <span style={{ width: `${Math.max(2, Math.min(100, share))}%` }} />
                       </div>
                       <div className="weight-meta">
                         <span>{shares(h.shares)} sh</span>
-                        <span>{share > 0 && share < 1 ? '<1' : share.toFixed(0)}% of holdings</span>
+                        <span>{h.noMarket ? 'not in the total' : `${share > 0 && share < 1 ? '<1' : share.toFixed(0)}% of holdings`}</span>
                       </div>
                     </div>
                   );
@@ -182,6 +185,7 @@ export function MyLotsContent({
                       <div className="geo-note">In the older Aerodrome pool. Afterbook now reads {h.symbol} from its deeper Aero pool.</div>
                     )}
                     <div className="weight-pct">{usd(h.usdValue)}</div>
+                    {h.noMarket && <div className="geo-note">{NO_MARKET_LABEL} for {h.symbol}: its shares have no price, so only the USDC is counted.</div>}
                     <div className="weight-meta" style={{ marginTop: 6 }}>
                       <span>
                         {usd(h.usdcAmount)} + {shares(h.shares)} sh
@@ -196,7 +200,7 @@ export function MyLotsContent({
                       </div>
                     )}
                     <RangeBar low={h.rangeLowUsd} high={h.rangeHighUsd} current={h.currentPriceUsd} />
-                    {h.inRange === false ? (
+                    {h.noMarket ? null : h.inRange === false ? (
                       <div className="geo-note">
                         Out of range: earning no fees or emissions until the price is back inside it. Currently{' '}
                         {h.isStaked ? 'staked' : 'unstaked'}.
@@ -210,7 +214,7 @@ export function MyLotsContent({
                     ) : (
                       <div className="geo-note">Fee APR: collecting data — check back in a day or two.</div>
                     )}
-                    {h.inRange === false ? null : h.gaugeAprPct != null ? (
+                    {h.noMarket || h.inRange === false ? null : h.gaugeAprPct != null ? (
                       <div className="geo-note">
                         Gauge APR for this range ≈ {h.gaugeAprPct.toFixed(1)}% if staked ({h.stakedRatioPct != null ? h.stakedRatioPct.toFixed(0) : '?'}%
                         of this pool&apos;s active liquidity is)
@@ -234,7 +238,7 @@ export function MyLotsContent({
                         gauge&apos;s APR may be governance-subsidized right now, not earned from organic trading volume.
                       </div>
                     )}
-                    {h.inRangeProbabilityPct != null ? (
+                    {h.noMarket ? null : h.inRangeProbabilityPct != null ? (
                       <div className="geo-note">
                         ≈{h.inRangeProbabilityPct.toFixed(0)}% chance still in range in {h.inRangeHorizonDays}d
                       </div>

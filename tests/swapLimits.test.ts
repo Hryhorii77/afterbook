@@ -2,13 +2,14 @@
 // MAX_BUY_DEPTH_SHARE of its live pool depth. KyberSwap and the pool read are mocked.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const depth = { usd: 50_000 as number | null };
+const depth = { usd: 50_000 as number | null, usdc: null as number | null };
 vi.mock('../lib/market/quote', () => ({
   getCachedPoolState: vi.fn(async () => {
     if (depth.usd == null) throw new Error('rpc down');
     return {};
   }),
-  poolDepth: vi.fn(() => ({ totalUsd: depth.usd })),
+  poolDepth: vi.fn(() => ({ totalUsd: depth.usd, usdcUsd: depth.usdc ?? depth.usd! / 2, stockShares: depth.usd! / 2 })),
+  midPriceUsd: () => 1,
 }));
 
 const { parseSwapRequest, KYBER_ROUTER, MAX_BUY_DEPTH_SHARE } = await import('../lib/swap/swap');
@@ -54,6 +55,7 @@ const req = (symbol: string, side: 'buy' | 'sell', usd: number) => {
 
 beforeEach(() => {
   depth.usd = 50_000;
+  depth.usdc = null;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -293,5 +295,33 @@ describe('lighter routes (2026-12-07)', () => {
     const { calls } = kyberWithMaker('999800');
     await expect(buildSwap(req('NVDAc', 'sell', 100), '0x00000000000000000000000000000000000000aa', { deadline: 1_800_000_000 })).rejects.toThrow('unexpected router');
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('a pool with no real market', () => {
+  it('refuses a buy under $10,000 without asking KyberSwap, however small', async () => {
+    depth.usd = 9_999;
+    mockKyber(5);
+    await expect(quoteSwap(req('SONYc', 'buy', 5))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^No real market yet: SONYc.*selling still works/) });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a buy from a one-sided pool, deep on paper', async () => {
+    depth.usd = 60_000;
+    depth.usdc = 0.27;
+    mockKyber(5);
+    await expect(quoteSwap(req('SONYc', 'buy', 5))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^No real market yet/) });
+  });
+
+  it('still sells there', async () => {
+    depth.usd = 40;
+    mockKyber(5);
+    expect(await quoteSwap(req('SONYc', 'sell', 5))).toMatchObject({ side: 'sell' });
+  });
+
+  it('allows a buy again from $15,000', async () => {
+    depth.usd = 15_000;
+    mockKyber(500);
+    expect(await quoteSwap(req('SONYc', 'buy', 500))).toMatchObject({ side: 'buy' });
   });
 });

@@ -99,6 +99,10 @@ export function planRebalance(
   const none = (legs: PlanLeg[], shortfall: string, notBought: RebalancePlan['notBought'] = []): RebalancePlan => ({
     drift, legs, picks: null, basket: null, investedUsd: 0, cashUsd: input.budgetUsd, cashWhy: null, firstRunNote: null, roundingUsd: 0, shortfall, unpriced, notBought,
   });
+  const empty = unpriced.filter((sym) => tape.rows.find((r) => r.symbol === sym)?.noMarket);
+  if (empty.length) {
+    return none([], `${empty.map(ticker).join(', ')} ${empty.length === 1 ? 'has' : 'have'} no real market on Base yet (an almost empty pool), so what you hold can’t be valued and this run can’t be worked out. Take ${empty.length === 1 ? 'it' : 'them'} out of the rule to go on.`);
+  }
   if (unpriced.length) {
     return none([], `The price of ${unpriced.map(ticker).join(', ')} couldn’t be read just now, so where your basket stands can’t be worked out. Check the run again in a moment.`);
   }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
 import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
+import { noMarketReason } from '@/lib/market/noMarket';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
 import { withPrecheck } from '@/lib/server/x402Precheck';
@@ -36,6 +37,8 @@ async function handler(request: NextRequest) {
 
   try {
     const quoter = await getBuyQuoter(stock);
+    const noPriceReason = await noMarketReason(stock, quoter.state);
+    if (noPriceReason) return NextResponse.json({ error: noPriceReason, noPriceReason }, { status: 422 });
     const estimate = quoter.estimate(usdcIn);
     const curve = quoter.curve();
     return NextResponse.json({ symbol: stock.symbol, ...estimate, curve });

@@ -3,6 +3,7 @@
 // cash is closed with a wide gap). Each tab is rendered only while open.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { poolVenue, type CbStock } from '@/lib/stocks/tokens';
+import { noMarketText } from '@/lib/market/liquidity';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import { bp, usd, usdCompact } from '@/lib/format';
 import { computeCashAndCarryEdge } from '@/lib/market/arb';
@@ -148,6 +149,10 @@ export function LotLab({ tape, symbol, setSymbolAndUrl, activeRow, activeStock, 
         </div>
       </div>
 
+      {activeRow?.noMarket ? (
+        <p className="geo-note">{noMarketText(activeStock.symbol)}. There is nothing to size a trade against.</p>
+      ) : (
+      <>
       <div className="size-presets">
         {SIZE_PRESETS_USDC.map((amt) => (
           <button
@@ -273,6 +278,8 @@ export function LotLab({ tape, symbol, setSymbolAndUrl, activeRow, activeStock, 
             />
           )}
         </>
+      )}
+      </>
       )}
     </section>
   );

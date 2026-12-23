@@ -13,6 +13,7 @@ import 'server-only';
 import { concat, decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, isAddress, keccak256, type Hex } from 'viem';
 import { decodePaymentSignatureHeader } from '@x402/core/http';
 import { getClient, midPriceUsd, MULTIPLIER_ONE, poolDepth, readPoolState, type PoolState } from '../market/quote';
+import { noMarketReason } from '../market/noMarket';
 import { USDC, type CbStock } from '../stocks/tokens';
 import { getLiquidityDistribution, type LiquidityDistribution } from '../market/depth';
 import { simulateBuy, simulateSell } from '../market/swapSim';
@@ -203,6 +204,12 @@ export async function agentPoolChecks(req: SwapRequest, maxCostBp: number, clien
     .then(async (state) => ({ state, dist: await getLiquidityDistribution(req.stock, state, client, true) }))
     .catch(() => null);
   if (!pool) throw new SwapError(`could not read ${req.stock.symbol}'s pool to check the trade; try again`, 503);
+  // A stock with no real market can't be bought (getRoute refuses it too, but only after the payment and KyberSwap's
+  // budget were counted). Sells are never touched by it.
+  if (req.side === 'buy') {
+    const reason = await noMarketReason(req.stock, pool.state);
+    if (reason) throw new SwapError(`${reason}, so it can't be bought; selling still works`, 422);
+  }
   // Before KyberSwap is asked (re-review of #267: a free refusal after it spends the shared budget, and enough of them
   // could fill the site-wide hour): a trade worth under the route's $1 minimum, and a trade the stock's own pool would
   // already fill over the cost limit, are refused here from the pool read alone.

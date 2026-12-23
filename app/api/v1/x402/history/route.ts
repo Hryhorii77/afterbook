@@ -3,6 +3,7 @@ import { withX402 } from '@x402/next';
 import { getStock } from '@/lib/stocks/tokens';
 import { getHistory } from '@/lib/market/history';
 import { getCachedPoolState } from '@/lib/market/quote';
+import { noMarketReason } from '@/lib/market/noMarket';
 import { getCachedLiquidityDistribution } from '@/lib/market/depth';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
@@ -46,7 +47,10 @@ async function handler(request: NextRequest) {
   try {
     const [samples, state] = await Promise.all([getHistory(stock.symbol, sinceMs), getCachedPoolState(stock)]);
     const distribution = await getCachedLiquidityDistribution(stock, state);
+    const noPriceReason = await noMarketReason(stock, state);
     const basisHistory = samples
+      // Without a real market now, an old sample that didn't record its depth proves nothing.
+      .filter((s) => !noPriceReason || s.depthUsd != null)
       .map((s) => ({
         ...s,
         session: sessionStateAt(new Date(s.ts)),
@@ -66,7 +70,8 @@ async function handler(request: NextRequest) {
       // Gap sizes per session group, over the samples below (owner, 2026-12-03).
       sessionSummary: sessionSummary(basisHistory),
       basisHistory,
-      tickDistribution: distribution,
+      tickDistribution: noPriceReason ? { ...distribution, currentPriceUsd: null } : distribution,
+      noPriceReason,
     });
   } catch (err) {
     // The cause goes to the server log, not the response (it can name RPC hosts, contract errors).

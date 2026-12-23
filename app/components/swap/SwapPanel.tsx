@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { formatUnits, type Hex } from 'viem';
 import { type SwapQuote, type SwapSide } from '@/lib/swap/swap';
 import { USDC, type CbStock } from '@/lib/stocks/tokens';
+import { NO_MARKET_LABEL, noMarketText } from '@/lib/market/liquidity';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { fmt, logSwapHash, usd, venueNames } from './swapClient';
 import { useNotify } from '../notifications/notify';
@@ -42,6 +43,7 @@ export function SwapPanel({
   onBuyFailed,
   oneSignature = true,
   planId,
+  noMarket = false,
 }: {
   stock: CbStock;
   defaultUsd?: number;
@@ -62,6 +64,9 @@ export function SwapPanel({
   oneSignature?: boolean;
   /** A plan link's id (/plan/<id>): sent with the build so the fill shows on that plan's receipts. Label only. */
   planId?: string;
+  /** The stock's pool is almost empty (lib/market/noMarket.ts): the buy side explains instead of taking an amount. The
+   *  server refuses such a buy itself; selling is unchanged. */
+  noMarket?: boolean;
 }) {
   const { notify } = useNotify();
   const [side, setSide] = useState<SwapSide>('buy');
@@ -97,7 +102,7 @@ export function SwapPanel({
   const maxRaw = maxUsd != null ? BigInt(Math.round(maxUsd * 100)) * BigInt(10 ** (USDC.decimals - 2)) : null;
   const overMax = side === 'buy' && maxRaw !== null && amountIn !== null && amountIn > maxRaw;
   const amountKey = amountIn?.toString() ?? '';
-  const { quote, quoteError, clearQuote } = useLiveQuote(amountKey ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}${payEth ? '&payWith=ETH' : ''}` : null);
+  const { quote, quoteError, clearQuote } = useLiveQuote(amountKey && !(noMarket && side === 'buy') ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}${payEth ? '&payWith=ETH' : ''}` : null);
   // What Max keeps back for the fee when paying with ETH, from this route's gas and today's fees.
   const ethReserve = useEthReserve(payEth, routeGasOf(quote?.routeGas));
   // Notes only, never a block: the dry run and the wallet decide. A Base Account wallet (`paysFeeInUsdc`, below) pays its
@@ -155,10 +160,15 @@ export function SwapPanel({
   // So does another account: a card is built to pay the account it was made for.
   useEffect(() => setReview(null), [amountKey, slippageBps, address, setReview]);
 
+  // A card reviewed before the pool emptied can't be bought any more: it must not come back later.
+  useEffect(() => {
+    if (noMarket && side === 'buy' && busy === null) setReview(null);
+  }, [noMarket, side, busy, setReview]);
+
   if (!address) {
     return (
       <>
-        <p className="geo-note" style={{ marginTop: 0 }}>Connect a wallet on Base to buy or sell {stock.symbol} here.</p>
+        <p className="geo-note" style={{ marginTop: 0 }}>{noMarket ? `${noMarketText(stock.symbol)}, and buying it is off. Connect a wallet on Base to sell it.` : `Connect a wallet on Base to buy or sell ${stock.symbol} here.`}</p>
         <WalletConnectButton />
       </>
     );
@@ -175,6 +185,9 @@ export function SwapPanel({
     swap: 'Confirm in wallet…',
     confirming: 'Confirming onchain…',
   };
+
+  // Never over a trade already with the wallet; its result (error or done) shows under the note.
+  const buyOff = noMarket && side === 'buy' && busy === null;
 
   return (
     <div className="swap-panel">
@@ -201,6 +214,10 @@ export function SwapPanel({
         ))}
       </div>
       )}
+      {buyOff ? (
+        <p className="geo-note">{noMarketText(stock.symbol)}. Buying it is off until the pool holds more. If you hold some, you can still sell it.</p>
+      ) : (
+      <>
       {ethAllowed && side === 'buy' && (
         <div className="carry-direction-toggle swap-side-toggle swap-pay-toggle" role="tablist" aria-label="Pay with">
           {(['USDC', 'ETH'] as const).map((p) => (
@@ -355,10 +372,15 @@ export function SwapPanel({
         // A size limit (the $25k cap, or a buy over 10% of a thin pool) is an answer, not an outage.
         /limited to/.test(quoteError) ? (
           <p className="geo-note geo-note-blocked">{quoteError}. Lower the amount.</p>
+        ) : quoteError.startsWith(NO_MARKET_LABEL) ? (
+          <p className="geo-note">{quoteError}.</p>
         ) : (
           <p className="geo-note">Price check failed: {quoteError}. Retrying every 15 s.</p>
         )
       )}
+      </>
+      )}
+      {/* Always shown: it may be the outcome of a buy sent just before buying went off. */}
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
       {done && (
         <p className="geo-note">

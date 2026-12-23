@@ -6,6 +6,7 @@ import 'server-only';
 import { getAddress, type Hex } from 'viem';
 import type { CbStock } from '../stocks/tokens';
 import { getCachedPoolState, getClient, poolDepth } from '../market/quote';
+import { noMarketReason } from '../market/noMarket';
 import { ETH_PRICE_QUOTE_CACHE_MS, ethToUsd, readEthUsd } from './ethPay';
 import { KYBER_SOURCE, kyberBase, kyberHeaders, logKyberFailure, redactKyber } from './kyberClient';
 import {
@@ -128,6 +129,14 @@ export function preferLighterRoute(first: { gas?: string; amountOut: string }, a
 }
 
 async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false, preview = false }: { lighter?: boolean; preview?: boolean } = {}): Promise<{ summary: RouteSummary; quote: SwapQuote }> {
+  // A pool with no real market can't be bought (sells stay open, so nobody is stuck holding). One that can't be read is
+  // refused too, like the depth cap below.
+  if (!req.meme && req.side === 'buy') {
+    const reason = await noMarketReason(req.stock).catch(() => {
+      throw new SwapError(`could not read ${req.stock.symbol}'s pool depth; try again in a moment`, 503);
+    });
+    if (reason) throw new SwapError(`${reason}. Buying it is off until the pool holds more; selling still works`, 400);
+  }
   const { tokenIn, tokenOut } = tokensFor(req);
   const params = new URLSearchParams({ tokenIn, tokenOut, amountIn: req.amountIn.toString() });
   if (fee) {

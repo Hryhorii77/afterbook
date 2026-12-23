@@ -6,7 +6,7 @@ import { SessionPill } from '@/app/components/ui/SessionPill';
 import { ShareButton } from '@/app/components/ui/ShareButton';
 import { BasketPicker } from '@/app/components/baskets/BasketPicker';
 import { getTape } from '@/lib/market/tape';
-import { isLiquid } from '@/lib/market/liquidity';
+import { isLiquid, NO_MARKET_LABEL, noMarketText } from '@/lib/market/liquidity';
 import { STOCKS, getStock } from '@/lib/stocks/tokens';
 import { parseSpec, formatSpec, basketLabel, basketGapBp, basketReferenceLabel, legGapBp } from '@/lib/build/customBasket';
 import { getBasketCost, MAX_COST_BP } from '@/lib/build/basketCost';
@@ -50,6 +50,8 @@ export default async function BuildPage({ params }: PageProps) {
   const gap = tape ? basketGapBp(legs, rows, state) : null;
   const reference = tape ? basketReferenceLabel(legs, rows, state) : 'the cash price';
   const marketOpen = state === 'open';
+  // A stock without a real market can't be bought, so the basket has no gap, no cost and no buy.
+  const emptyLeg = legs.find((l) => rows.find((r) => r.symbol === l.symbol)?.noMarket);
 
   const symbols = [...STOCKS]
     .map((s) => {
@@ -100,12 +102,12 @@ export default async function BuildPage({ params }: PageProps) {
             <div className={`today-stat-value ${bpClass(gap)}`}>{bp(gap)}</div>
             <div className="stat-label">
               {gap == null
-                ? 'One of these stocks has no reading yet.'
+                ? emptyLeg ? `${noMarketText(emptyLeg.symbol)}.` : 'One of these stocks has no reading yet.'
                 : `Onchain this basket is ${gapVsText(gap)} ${reference}.`}
               {!marketOpen && tape ? ` Cash reopens ${formatNextOpen(tape.session.nextOpenIso)}.` : ''} 100 bp = 1%.
             </div>
           </div>
-          {cost && (
+          {cost && !emptyLeg && (
             <>
               <div className="stat-card">
                 <div className="stat-value">{cost.points[1].costBp.toFixed(1)} bp</div>
@@ -139,6 +141,7 @@ export default async function BuildPage({ params }: PageProps) {
           legs={legs}
           stocks={legs.map((l) => { const st = getStock(l.symbol)!; return { symbol: st.symbol, decimals: st.decimals, tokenAddress: st.tokenAddress }; })}
           geo={geo}
+          emptySymbol={emptyLeg?.symbol}
         />
       </section>
 
@@ -180,9 +183,9 @@ export default async function BuildPage({ params }: PageProps) {
                 </div>
                 <div className="weight-meta">
                   <span>Onchain price</span>
-                  <span>{usd(row?.onchainMidUsd ?? null)}</span>
+                  <span>{row?.noMarket ? NO_MARKET_LABEL : usd(row?.onchainMidUsd ?? null)}</span>
                 </div>
-                {legCost && (
+                {legCost && !emptyLeg && (
                   <div className="weight-meta">
                     <span>Cost of its {usdCompact(legCost.usd)}</span>
                     <span>{legCost.costBp.toFixed(1)} bp</span>
@@ -199,7 +202,7 @@ export default async function BuildPage({ params }: PageProps) {
         </div>
       </section>
 
-      {cost && (
+      {cost && !emptyLeg && (
         <section className="panel">
           <h2>What it costs to buy</h2>
           <div className="stat-grid" style={{ marginTop: 0 }}>

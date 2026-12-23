@@ -5,11 +5,12 @@ import type { GeoInfo } from '@/lib/server/geo';
 import type { BasketLeg } from '@/lib/build/customBasket';
 import { BasketBuyPanel } from './BasketBuyPanel';
 import { BasketSellPanel, type SellStock } from './BasketSellPanel';
+import { noMarketText } from '@/lib/market/liquidity';
 import { EligibilityText } from '../ui/EligibilityText';
 
 // The /build page's Buy / Sell panel behind the same two gates as a stock's Execute panel: the
 // fail-closed non-US region check (the swap routes refuse anyone else anyway) and the eligibility box.
-export function BasketBuySection({ legs, stocks, geo }: { legs: BasketLeg[]; stocks: SellStock[]; geo: GeoInfo }) {
+export function BasketBuySection({ legs, stocks, geo, emptySymbol }: { legs: BasketLeg[]; stocks: SellStock[]; geo: GeoInfo; /** A leg without a real market: the basket can be sold, not bought. */ emptySymbol?: string }) {
   const [eligible, setEligible] = useState(false);
   const [side, setSide] = useState<'buy' | 'sell'>('buy');
   // While either panel is asking the wallet, the switch and the box are locked: a run must stay on
@@ -41,7 +42,12 @@ export function BasketBuySection({ legs, stocks, geo }: { legs: BasketLeg[]; sto
       {geo.nonUs === true && (
         <>
           <div hidden={!unlocked || side !== 'buy'}>
-            <BasketBuyPanel legs={legs} stocks={stocks} onBusy={setBusy} />
+            {/* Never over a buy already running: its progress and result must stay on screen. */}
+            {emptySymbol && !(busy && side === 'buy') ? (
+              <p className="geo-note">{noMarketText(emptySymbol)}. This basket can&apos;t be bought with it: pick another stock below.</p>
+            ) : (
+              <BasketBuyPanel legs={legs} stocks={stocks} onBusy={setBusy} />
+            )}
           </div>
           <div hidden={!unlocked || side !== 'sell'}>
             <BasketSellPanel stocks={stocks} onBusy={setBusy} />

@@ -39,6 +39,7 @@ export function heroReferenceLabel(row: TapeRow | null | undefined, tape: Pick<T
 }
 
 export function stockShareText(row: TapeRow | null | undefined, tape: Pick<TapeResult, 'rows' | 'session'>): string {
+  if (row?.noMarket) return `${shortName(row)} has no real market on Base yet: its pool is almost empty.`;
   const gap = heroGapBp(row, tape.session);
   return row && gap != null
     ? `On Base, ${shortName(row)} is trading ${gapVsText(gap)} ${heroReferenceLabel(row, tape)}.`

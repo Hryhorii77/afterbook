@@ -50,6 +50,9 @@ header.top {
    the full name is in the title attribute. */
 .sym-cell-text .symbol, .sym-cell-text .symbol-name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* "No real market yet", in place of a price (lib/market/liquidity.ts). */
+.no-market { color: var(--text-dim); }
+
 /* "Go to another page" links at the foot of a page. Same look as .emph-link
    (owner decision, 2026-10-12: one link style), plus an arrow that nudges on
    hover. */

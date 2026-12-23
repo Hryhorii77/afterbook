@@ -7,6 +7,7 @@ import { getStock } from '@/lib/stocks/tokens';
 import { getSessionInfo } from '@/lib/market/marketClock';
 import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
 import { OPEN_GAPS_NOTE } from '@/lib/market/openGaps';
+import { noMarketText } from '@/lib/market/liquidity';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
 import { withPrecheck } from '@/lib/server/x402Precheck';
@@ -37,16 +38,17 @@ async function handler(request: NextRequest) {
     if (!r || r.basisBp == null) return null;
     return { gapBp: Math.round(r.basisBp * 10) / 10, against: r.cashPriceType, stale: r.cashStale, thinPool: r.thinPool ?? null };
   };
+  const why = (symbol: string) => (rows?.find((x) => x.symbol === symbol)?.noMarket ? noMarketText(symbol) : null);
   const base = { since: saved.since, computedAt: saved.at, session: { state: session.state, nextOpen: session.nextOpenIso }, note: OPEN_GAPS_NOTE };
 
   if (stock) {
     const s = saved.stocks[stock.symbol];
-    return NextResponse.json({ ...base, symbol: stock.symbol, now: live(stock.symbol), summary: s?.summary ?? null, opens: s?.opens ?? [] }, NO_STORE);
+    return NextResponse.json({ ...base, symbol: stock.symbol, now: live(stock.symbol), noPriceReason: why(stock.symbol), summary: s?.summary ?? null, opens: s?.opens ?? [] }, NO_STORE);
   }
   return NextResponse.json({
     ...base,
     pooled: saved.pooled,
-    stocks: Object.entries(saved.stocks).map(([symbol, s]) => ({ symbol, now: live(symbol), summary: s.summary })),
+    stocks: Object.entries(saved.stocks).map(([symbol, s]) => ({ symbol, now: live(symbol), noPriceReason: why(symbol), summary: s.summary })),
   }, NO_STORE);
 }
 

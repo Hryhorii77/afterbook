@@ -8,6 +8,7 @@ import { type CbStock } from '@/lib/stocks/tokens';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import { bp, bpPct, usd, usdCompact, formatNextOpen, gapVsText, bpClass } from '@/lib/format';
 import { heroGapBp, heroReferenceLabel, shortName, stockShareText } from '@/lib/share/shareText';
+import { NO_MARKET_LABEL, noMarketText } from '@/lib/market/liquidity';
 import { SymbolTile } from '../ui/SymbolTile';
 import { ShareButton } from '../ui/ShareButton';
 import { SessionPill } from '../ui/SessionPill';
@@ -79,10 +80,17 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
           <div className="stat-card stat-card-hero">
             <div className="stat-label" style={{ marginTop: 0 }}>Onchain price vs cash price</div>
             {/* The percent is the headline (everyone reads %); bp, the trader's unit, sits beside it. */}
-            <div className={`today-stat-value ${bpClass(heroBp)}`}>
-              {bpPct(heroBp)}
-              {heroBp != null && <span className="today-stat-bp">{bp(heroBp)}</span>}
-            </div>
+            {activeRow.noMarket ? (
+              <>
+                <div className="today-stat-value no-market">{NO_MARKET_LABEL}</div>
+                <div className="hero-sentence">{noMarketText(activeRow.symbol).replace(`${NO_MARKET_LABEL}: `, '')}.</div>
+              </>
+            ) : (
+              <div className={`today-stat-value ${bpClass(heroBp)}`}>
+                {bpPct(heroBp)}
+                {heroBp != null && <span className="today-stat-bp">{bp(heroBp)}</span>}
+              </div>
+            )}
             {heroBp != null && (
               <div className="hero-sentence">
                 {/* One string per sentence: separate text pieces read as "4.1 bpbelowthe" to some

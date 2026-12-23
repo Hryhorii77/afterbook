@@ -4,6 +4,7 @@ import { getTape } from '@/lib/market/tape';
 import { toPublicTape } from '@/lib/market/publicTape';
 import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
+import { noMarketReason } from '@/lib/market/noMarket';
 import { getClosedPeriodStats } from '@/lib/market/history';
 import { parsePlanInput } from '@/lib/agent/plan';
 import { parseBriefInput } from '@/lib/agent/brief';
@@ -56,6 +57,8 @@ const handler = createMcpHandler((server) => {
         return { content: [{ type: 'text', text: JSON.stringify({ error: 'unknown symbol' }) }], isError: true };
       }
       const quoter = await getBuyQuoter(stock);
+      const noPriceReason = await noMarketReason(stock, quoter.state);
+      if (noPriceReason) return { content: [{ type: 'text', text: JSON.stringify({ error: noPriceReason, noPriceReason }) }], isError: true };
       const estimate = quoter.estimate(usdcIn);
       const curve = quoter.curve();
       return { content: [{ type: 'text', text: JSON.stringify({ symbol: stock.symbol, ...estimate, curve }) }] };
@@ -71,8 +74,10 @@ const handler = createMcpHandler((server) => {
       inputSchema: MCP_INPUTS.get_basis_stats,
     },
     async ({ symbol }) => {
-      const stats = await getClosedPeriodStats(symbol, Date.now() - HISTORY_LOOKBACK_MS);
-      return { content: [{ type: 'text', text: JSON.stringify({ symbol, stats }) }] };
+      const stock = getStock(symbol);
+      const noPriceReason = stock ? await noMarketReason(stock).catch(() => null) : null;
+      const stats = noPriceReason ? null : await getClosedPeriodStats(symbol, Date.now() - HISTORY_LOOKBACK_MS);
+      return { content: [{ type: 'text', text: JSON.stringify({ symbol, stats, noPriceReason }) }] };
     },
   );
 

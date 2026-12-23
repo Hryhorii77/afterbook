@@ -342,12 +342,14 @@ Response shape (frozen — internal-only fields like `cashTicker`/`name`/`cashSt
   "session": { "state": "after-hours", "label": "After-hours", "nyTime": "16:30" },
   "asOf": 1735000000000,
   "rows": [
-    { "symbol": "NVDAc", "cashUsd": 218.36, "midUsd": 218.65, "basisBp": 13.5, "depthUsd": 2500000, "thinPool": false }
+    { "symbol": "NVDAc", "cashUsd": 218.36, "midUsd": 218.65, "basisBp": 13.5, "depthUsd": 2500000, "thinPool": false, "noPriceReason": null }
   ]
 }
 ```
 
 `thinPool` (2026-12-02, agents' feedback: BILIc showed -232 bp on a $0 pool with nothing to mark it) is true when the pool holds under $250k (`TAPE_MAIN_DEPTH_USD`, the tape's main-list line), its depth couldn't be read, or (2026-12-09) it is one-sided, with under $1,000 on either the USDC or the stock side (`MIN_USDC_SIDE_USD`, `isOneSidedPool`; `depthUsd` counts the pool's unsold stock at its last price, so NIOc showed $13.8k on $0.27 of USDC; a side whose balance read failed is never counted as empty, and when both fail the row's `depthUsd` is null, not $0): a pool nobody trades keeps its last price, so its gap isn't a price anyone can trade at. Same field in `get_tape` and the x402 tape (`lib/market/publicTape.ts`). The site's own `/api/tape` rows carry the same `thinPool` plus `usdcDepthUsd` and `stockDepthUsd` (`isThinPool`); display and alerts only, `isLiquid` (the $1M line) is unchanged.
+
+**No real market** (2026-12-23; `marketState` in `lib/market/liquidity.ts`, `lib/market/noMarket.ts`): 18 of the 39 tracked pools held under $10,000, most of them $0, and their last tiny trade still showed as a price (WRDc +154%, NIOc -19%). A pool under $10,000 (`NO_MARKET_DEPTH_USD`), or with under $1,000 on either side, now has no price: the tape sets `onchainMidUsd` and `basisBp` to null and `noMarket`, so every page, card, alert and API follows, and nothing is written to its gap or price history. A hidden pool shows a price again only from $15,000 (`NO_MARKET_CLEAR_USD`, and $1,500 a side); in between, the last state in the 5-minute depth samples decides, so it can't flicker (Redis is read only when a pool is in between or a balance couldn't be read, at most once a minute per instance). An unread balance never hides a pool by itself. The site says "No real market yet" in place of the price and gap on the tape, stock pages, the Trade card, `/build`, Portfolio (such shares aren't in the total) and the share cards; the ticker leaves these stocks out. Buys are refused by the server (`getRoute` in `lib/swap/swapBuild.ts`) and explained in the panel; sells keep their checks, so nobody is stuck holding. In the API and MCP the fields stay and are null, with `noPriceReason`; `quote`, `lp-range` and a buy's `execute-link` answer 422, not charged. Saved gap samples taken under $10,000 are skipped when read, and share snapshots from before the change are drawn without the false gap.
 
 Rate limit: 1 request/second per key.
 

@@ -80,7 +80,9 @@ const getLeaderboard = unstable_cache(
 
 /** "Who mean-reverts at the open": its own server component so the page can stream it (the Suspense in TodayPage). */
 async function Leaderboard() {
-  const leaderboard = await getLeaderboard().catch(() => [] as LeaderboardRow[]);
+  const [saved, tape] = await Promise.all([getLeaderboard().catch(() => [] as LeaderboardRow[]), getTape().catch(() => null)]);
+  // Past gaps of a pool with no real market were not prices anyone could trade at.
+  const leaderboard = saved.filter((l) => !tape?.rows.find((r) => r.symbol === l.symbol)?.noMarket);
   if (leaderboard.length === 0) return null;
   return (
     <section className="panel">
