@@ -45,7 +45,7 @@ describe('/openapi.json', () => {
   it('describes an example answer by its shape', () => {
     expect(schemaOf({ a: 1, b: 1.5, c: 'x', d: [{ e: true }], f: null, g: [] })).toEqual({
       type: 'object',
-      properties: { a: { type: 'integer' }, b: { type: 'number' }, c: { type: 'string' }, d: { type: 'array', items: { type: 'object', properties: { e: { type: 'boolean' } } } }, f: { type: 'null' }, g: { type: 'array' } },
+      properties: { a: { type: 'number' }, b: { type: 'number' }, c: { type: 'string' }, d: { type: 'array', items: { type: 'object', properties: { e: { type: 'boolean' } } } }, f: {}, g: { type: 'array' } },
     });
   });
 });
