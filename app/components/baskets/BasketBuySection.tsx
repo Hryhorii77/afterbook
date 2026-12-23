@@ -42,7 +42,8 @@ export function BasketBuySection({ legs, stocks, geo, emptySymbol }: { legs: Bas
       {geo.nonUs === true && (
         <>
           <div hidden={!unlocked || side !== 'buy'}>
-            {emptySymbol ? (
+            {/* Never over a buy already running: its progress and result must stay on screen. */}
+            {emptySymbol && !(busy && side === 'buy') ? (
               <p className="geo-note">{noMarketText(emptySymbol)}. This basket can&apos;t be bought with it: pick another stock below.</p>
             ) : (
               <BasketBuyPanel legs={legs} stocks={stocks} onBusy={setBusy} />

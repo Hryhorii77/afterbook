@@ -84,8 +84,9 @@ export function marketState(row: HasSides): 'none' | 'real' | 'between' | 'unrea
   const unread = row.depthUsd == null || row.usdcDepthUsd === null || row.stockDepthUsd === null;
   const sides = [row.usdcDepthUsd, row.stockDepthUsd].filter((v): v is number => v != null);
   const depth = row.depthUsd ?? 0;
-  if (depth >= NO_MARKET_CLEAR_USD && sides.every((v) => v >= SIDE_CLEAR_USD)) return 'real';
+  // Before the depth: the side that was read can be deep while the other, unread, is empty (code review, 2026-12-23).
   if (unread) return 'unread';
+  if (depth >= NO_MARKET_CLEAR_USD && sides.every((v) => v >= SIDE_CLEAR_USD)) return 'real';
   return depth < NO_MARKET_DEPTH_USD ? 'none' : 'between';
 }
 

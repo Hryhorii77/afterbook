@@ -50,7 +50,8 @@ describe('marketState', () => {
   it('never calls a pool empty because a balance could not be read', () => {
     expect(marketState(pool(null))).toBe('unread');
     expect(marketState(pool(6_000, null, 6_000))).toBe('unread');
-    expect(marketState(pool(600_000, null, 600_000))).toBe('real');
+    // Nor real: the unread side may be the empty one.
+    expect(marketState(pool(600_000, null, 600_000))).toBe('unread');
   });
 });
 
@@ -73,6 +74,17 @@ describe('noMarketSymbols', () => {
     expect(await hidden(pool(null))).toBe(false);
     fx.samples = [sample(1, 100, ['NIOc'])];
     expect(await hidden(pool(null))).toBe(true);
+  });
+});
+
+describe('one balance read fails', () => {
+  it('a hidden one-sided pool stays hidden, and a deep one keeps its price', async () => {
+    fx.samples = [sample(1, 300_000, ['NIOc'])];
+    expect(await hidden(pool(300_000, null, 300_000))).toBe(true);
+    fx.samples = [sample(1, 300_000, [])];
+    expect(await hidden(pool(300_000, null, 300_000))).toBe(false);
+    fx.samples = [];
+    expect(await hidden(pool(300_000, null, 300_000))).toBe(false);
   });
 });
 
