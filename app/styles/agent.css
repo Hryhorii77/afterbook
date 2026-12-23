@@ -2,7 +2,7 @@
 .plan-intro { font-size: 14px; color: var(--text-dim); margin: 0 0 16px; max-width: 72ch; }
 .plan-form { display: grid; gap: 16px; }
 .plan-field { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.plan-field > span, .plan-field legend { font-size: 14px; font-weight: 600; color: var(--text); padding: 0; margin-bottom: 6px; }
+.plan-field > span, .plan-field legend { font-size: 14px; font-weight: 700; color: var(--text); padding: 0; margin-bottom: 6px; }
 .plan-field small, .plan-hint { font-size: 12px; color: var(--text-dim); }
 .plan-field input, .plan-field select, .plan-field textarea { width: 100%; box-sizing: border-box; min-height: 44px; }
 .plan-field textarea { resize: vertical; font: inherit; }
@@ -19,11 +19,11 @@
 .plan-leg-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .plan-leg-name { display: flex; flex-direction: column; min-width: 0; flex: 1 1 180px; }
 .plan-leg-name span { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
-.plan-verdict { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; color: var(--info); border: 1px solid var(--panel-border); white-space: nowrap; }
+.plan-verdict { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; color: var(--info); border: 1px solid var(--panel-border); white-space: nowrap; }
 .plan-leg-buy .plan-verdict { color: var(--accent); border-color: var(--accent); }
 .plan-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px 16px; margin: 12px 0 0; }
 .plan-figures dt { font-size: 12px; color: var(--text-dim); }
-.plan-figures dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.plan-figures dd { margin: 2px 0 0; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .plan-reasons { margin: 12px 0 0; padding-left: 18px; font-size: 14px; color: var(--text-dim); display: grid; gap: 4px; }
 .plan-leg .basket-row { margin-top: 12px; }
 .plan-swap { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--panel-border); scroll-margin-top: 80px; }
@@ -69,7 +69,7 @@
 .agent-code code { white-space: pre; }
 .agent-table-wrap { overflow-x: auto; }
 .agent-table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-.agent-table th { font-size: 12px; font-weight: 600; color: var(--text-dim); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--panel-border); }
+.agent-table th { font-size: 12px; font-weight: 700; color: var(--text-dim); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--panel-border); }
 .agent-table td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--panel-border); font-size: 14px; line-height: 1.5; vertical-align: top; color: var(--text); }
 .agent-table .num { text-align: right; white-space: nowrap; }
 .agent-table td:first-child { white-space: nowrap; }
@@ -80,7 +80,7 @@
   .agent-table, .agent-table tbody, .agent-table tr, .agent-table td { display: block; width: 100%; }
   .agent-table tr { padding: 10px 0; border-bottom: 1px solid var(--panel-border); }
   .agent-table td { padding: 2px 0; border: 0; text-align: left; }
-  .agent-table td:first-child { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
+  .agent-table td:first-child { white-space: normal; overflow-wrap: anywhere; font-weight: 700; }
   .agent-table .num { text-align: left; color: var(--text-dim); }
 }
 .agent-steps { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 8px; font-size: 14px; line-height: 1.55; color: var(--text); }

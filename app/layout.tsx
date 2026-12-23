@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Poppins } from 'next/font/google';
+import { Manrope } from 'next/font/google';
 import { headers } from 'next/headers';
 import '@rainbow-me/rainbowkit/styles.css';
 import './globals.css';
@@ -16,8 +16,9 @@ import { cardPath } from '@/lib/share/cardUrl';
 import { OG_ALT, OG_SIZE } from '@/lib/share/ogImage';
 
 // Self-hosted at build time by next/font, so the CSP needs no extra font host.
-const poppins = Poppins({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-poppins', display: 'swap' });
-
+// One variable file per script. `subsets` only picks what is preloaded: the Cyrillic file (Ukrainian) is in the CSS too,
+// and a browser downloads it only when a page has Cyrillic text.
+const manrope = Manrope({ subsets: ['latin'], variable: '--font-manrope', display: 'swap' });
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -58,7 +59,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     // suppressHydrationWarning: the init script sets data-theme on <html>
     // before React hydrates, which would otherwise read as a mismatch.
-    <html lang="en" className={poppins.variable} suppressHydrationWarning>
+    <html lang="en" className={manrope.variable} suppressHydrationWarning>
       <head>
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         {/* For agents: the "read me first" and the short index (lib/agent/agentsMd.ts). In the head, not in

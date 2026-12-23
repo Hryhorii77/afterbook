@@ -43,7 +43,7 @@
   display: inline-flex;
   align-items: center;
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--text);
   text-decoration: none;
@@ -188,8 +188,8 @@
 @media (hover: hover) and (pointer: fine) {
   .ticker:hover:not(.ticker-resumed) .ticker-track { animation-play-state: paused; }
 }
-.ticker-symbol { font-size: 12.5px; font-weight: 600; color: var(--text-dim); }
-.ticker-price { font-weight: 600; }
+.ticker-symbol { font-size: 12.5px; font-weight: 700; color: var(--text-dim); }
+.ticker-price { font-weight: 700; }
 .ticker-change { font-size: 12.5px; font-weight: 500; }
 @keyframes ticker-scroll { to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) {
@@ -232,7 +232,7 @@
     gap: 3px;
     border-radius: 12px;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-dim);
     text-decoration: none;
   }
@@ -259,7 +259,7 @@
   padding: 8px 18px;
   border-radius: 999px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   border: 1px solid var(--primary-bg);
   color: var(--primary-text);
   background: var(--primary-bg);
@@ -297,7 +297,7 @@
   font-weight: 500;
   color: var(--text-dim);
 }
-.wallet-connect-btn-wrong { border-color: var(--amber); color: var(--amber); font-family: inherit; font-weight: 600; }
+.wallet-connect-btn-wrong { border-color: var(--amber); color: var(--amber); font-family: inherit; font-weight: 700; }
 .wallet-panel {
   position: absolute;
   top: calc(100% + 10px);
@@ -330,7 +330,7 @@
   color: var(--text);
   font: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: none;
   cursor: pointer;
   gap: 8px;
@@ -358,7 +358,7 @@
   color: var(--primary-text);
   font: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 .wallet-switch:disabled { opacity: 0.6; cursor: default; }
@@ -400,7 +400,7 @@ footer {
 
 .footer-brand-name {
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text);
 }
 
@@ -437,7 +437,7 @@ footer {
 .footer-links a,
 .footer-onchain a {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
@@ -484,7 +484,7 @@ footer {
 /* Emphasised links (Glider, risks and terms) look the same here as on /baskets. */
 .footer-legal a.emph-link,
 .footer-legal a.emph-link:hover { color: var(--accent); }
-.footer-legal a.emph-link { font-weight: 600; text-underline-offset: 3px; }
+.footer-legal a.emph-link { font-weight: 700; text-underline-offset: 3px; }
 
 .footer-meta {
   margin-top: 16px;
@@ -509,5 +509,5 @@ footer {
 .more-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .more-list a { display: flex; flex-direction: column; gap: 2px; min-height: 56px; justify-content: center; padding: 8px 12px; margin: 0 -12px; border-radius: 12px; color: var(--text); text-decoration: none; }
 .more-list a:hover, .more-list a:focus-visible { background: var(--overlay-2); }
-.more-label { font-size: 16px; font-weight: 600; }
+.more-label { font-size: 16px; font-weight: 700; }
 .more-note { font-size: 14px; color: var(--text-dim); }
