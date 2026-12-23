@@ -135,7 +135,7 @@ async function getRoute(req: SwapRequest, fee: SwapFee | null, { lighter = false
     const reason = await noMarketReason(req.stock).catch(() => {
       throw new SwapError(`could not read ${req.stock.symbol}'s pool depth; try again in a moment`, 503);
     });
-    if (reason) throw new SwapError(`${reason}. Buying it is off until the pool holds more; selling still works`, 400);
+    if (reason) throw new SwapError(`${reason}. Buying it is off until the pool holds more; a sell is still checked as usual`, 400);
   }
   const { tokenIn, tokenOut } = tokensFor(req);
   const params = new URLSearchParams({ tokenIn, tokenOut, amountIn: req.amountIn.toString() });

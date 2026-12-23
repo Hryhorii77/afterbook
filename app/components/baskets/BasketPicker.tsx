@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatSpec, normalizeLegs, MAX_LEGS, MIN_LEGS, type BasketLeg } from '@/lib/build/customBasket';
+import { useBasketRun } from './BasketRun';
 
 interface Props {
   /** Every tracked symbol, liquid ones first. */
@@ -20,6 +21,12 @@ export function BasketPicker({ symbols, initial }: Props) {
   // is ready (app/(wallet)/build/[spec] has no loading.tsx on purpose; its full-page
   // placeholder replaced the page on every change and the view jumped).
   const [pending, startTransition] = useTransition();
+  // Loading another basket replaces the buy and sell panels: never while one of them is asking the wallet.
+  const { running, setLoading } = useBasketRun();
+  useEffect(() => {
+    setLoading(pending);
+    return () => setLoading(false);
+  }, [pending, setLoading]);
   const [legs, setLegs] = useState(() => initial.map((l) => ({ symbol: l.symbol, weight: String(l.weightPct) })));
   const picked = new Set(legs.map((l) => l.symbol));
 
@@ -50,7 +57,7 @@ export function BasketPicker({ symbols, initial }: Props) {
             type="button"
             className={picked.has(symbol) ? 'preset-btn preset-btn-active' : 'preset-btn'}
             aria-pressed={picked.has(symbol)}
-            disabled={!picked.has(symbol) && legs.length >= MAX_LEGS}
+            disabled={running || (!picked.has(symbol) && legs.length >= MAX_LEGS)}
             onClick={() => toggle(symbol)}
             title={thin ? 'Thin pool: small trades move its price a lot' : undefined}
           >
@@ -72,6 +79,7 @@ export function BasketPicker({ symbols, initial }: Props) {
                 max={100}
                 step={1}
                 value={l.weight}
+                disabled={running}
                 onChange={(e) => setLegs(legs.map((x, j) => (j === i ? { ...x, weight: e.target.value } : x)))}
               />
             </div>
@@ -80,7 +88,9 @@ export function BasketPicker({ symbols, initial }: Props) {
       )}
 
       <p className="geo-note">
-        {legs.length < MIN_LEGS
+        {running
+          ? 'The trade panel above is working. You can change the basket once it finishes.'
+          : legs.length < MIN_LEGS
           ? `Pick ${MIN_LEGS} to ${MAX_LEGS} stocks.`
           : total === 100
             ? `${legs.length} stocks, weights add up to 100%.`
@@ -88,10 +98,10 @@ export function BasketPicker({ symbols, initial }: Props) {
       </p>
 
       <div className="basket-row">
-        <button type="button" className="btn" disabled={!canShow || pending} onClick={show}>
+        <button type="button" className="btn" disabled={!canShow || pending || running} onClick={show}>
           {pending ? 'Updating…' : 'Show this basket'}
         </button>
-        <button type="button" className="btn btn-secondary" disabled={legs.length < MIN_LEGS} onClick={equalize}>
+        <button type="button" className="btn btn-secondary" disabled={legs.length < MIN_LEGS || running} onClick={equalize}>
           Equal weights
         </button>
       </div>

@@ -302,7 +302,7 @@ describe('a pool with no real market', () => {
   it('refuses a buy under $10,000 without asking KyberSwap, however small', async () => {
     depth.usd = 9_999;
     mockKyber(5);
-    await expect(quoteSwap(req('SONYc', 'buy', 5))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^No real market yet: SONYc.*selling still works/) });
+    await expect(quoteSwap(req('SONYc', 'buy', 5))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^No real market yet: SONYc.*a sell is still checked as usual/) });
     expect(fetch).not.toHaveBeenCalled();
   });
 

@@ -14,9 +14,10 @@ interface Props {
   thinRows: TapeRow[];
   symbol: string;
   selectSymbol: (sym: string) => void;
+  renderedAt: number;
 }
 
-export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, symbol, selectSymbol }: Props) {
+export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, symbol, selectSymbol, renderedAt }: Props) {
   const [sort, setSort] = useState<SortState>(null);
   const [showThin, setShowThin] = useState(false);
   const sortedLiquidRows = useMemo(() => sortRows(liquidRows, sort), [liquidRows, sort]);
@@ -44,7 +45,7 @@ export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, 
   return (
     <section className="panel" id="tape">
       <h2>Tape</h2>
-      <TapeFreshness tape={tape} refreshFailed={refreshFailed} />
+      <TapeFreshness tape={tape} refreshFailed={refreshFailed} renderedAt={renderedAt} />
       {extendedState && (
         <p className="geo-note" style={{ marginTop: 0 }}>
           {rowsOnPrint === 0

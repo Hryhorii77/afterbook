@@ -21,5 +21,5 @@ export default async function Page() {
   const [tape, geo, corporateActions] = await Promise.all([getTape(), getGeoInfo(), getMultiplierHistory()]);
   // Lead with the biggest liquid gap (the pick /today uses), not whichever stock is listed first.
   const initialSymbol = buildTodaySnapshot(tape).headline?.symbol;
-  return <HomeClient initialTape={tape} initialGeo={geo} corporateActions={corporateActions} initialSymbol={initialSymbol} />;
+  return <HomeClient initialTape={tape} renderedAt={Date.now()} initialGeo={geo} corporateActions={corporateActions} initialSymbol={initialSymbol} />;
 }

@@ -52,3 +52,8 @@
 /* /build's hero line lists every leg: wrap it on phones instead of cutting it off (review, 2026-11-26). */
 .sym-cell-text .symbol.basket-legs { white-space: normal; overflow: visible; text-overflow: clip; }
 .basket-leg { display: inline-block; white-space: nowrap; }
+
+/* /build's buy and sell panels while another basket loads: they can't be used, and look it. */
+.basket-panels[inert] {
+  opacity: 0.5;
+}

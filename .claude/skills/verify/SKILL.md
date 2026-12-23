@@ -171,6 +171,7 @@ await p.goto('http://localhost:3000/baskets', { waitUntil: 'networkidle2' });
   twice a second apart; unchanged means paused. It must move when idle,
   pause while a mouse hovers an item, and keep moving after a click and on
   touch.
+- **Text that differs between server and browser** (React error 418): it shows only on slow loads, so hold every `script` request for 12 s (`setRequestInterception`), wait ~25 s after `domcontentloaded`, and expect no `pageerror`. Anything read from the clock must come from a prop the server sent on the first render (2026-12-24: the tape's "updated … ago" on `/markets` and stock pages).
 - **Layout shift**: compare an element's *document* position
   (`getBoundingClientRect().top + scrollY`) before and after the thing
   that should not move the page. Let the page settle first (several

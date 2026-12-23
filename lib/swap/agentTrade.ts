@@ -208,7 +208,7 @@ export async function agentPoolChecks(req: SwapRequest, maxCostBp: number, clien
   // budget were counted). Sells are never touched by it.
   if (req.side === 'buy') {
     const reason = await noMarketReason(req.stock, pool.state);
-    if (reason) throw new SwapError(`${reason}, so it can't be bought; selling still works`, 422);
+    if (reason) throw new SwapError(`${reason}, so it can't be bought here; a sell is still checked as usual, against what the pool can pay`, 422);
   }
   // Before KyberSwap is asked (re-review of #267: a free refusal after it spends the shared budget, and enough of them
   // could fill the site-wide hour): a trade worth under the route's $1 minimum, and a trade the stock's own pool would

@@ -274,7 +274,7 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     fx.depthUsd = 9_000;
     const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
     expect(res.status).toBe(422);
-    expect((await res.json()).error).toMatch(/^No real market yet: NVDAc.*selling still works/);
+    expect((await res.json()).error).toMatch(/^No real market yet: NVDAc.*a sell is still checked as usual/);
     expect(fx.kyberCalls).toBe(0);
     expect((await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true')).status).toBe(200);
   });
