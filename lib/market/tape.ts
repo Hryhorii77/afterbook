@@ -109,7 +109,7 @@ function numOrNull(x: unknown): number | null {
 /** The newest trade after `afterSec` in Yahoo's minute bars (extended hours included), or null.
  *  Only trades from the last 4 hours count: an after-hours session lasts 4 hours, and 8 hours separate
  *  it from the next pre-market, so early pre-market never relabels last night's trade as today's. */
-const EXTENDED_BAR_MAX_AGE_SEC = 4 * 60 * 60;
+export const EXTENDED_BAR_MAX_AGE_SEC = 4 * 60 * 60;
 export function lastBarAfter(result: unknown, afterSec: number, nowSec = Date.now() / 1000): { price: number; asOfMs: number } | null {
   afterSec = Math.max(afterSec, nowSec - EXTENDED_BAR_MAX_AGE_SEC);
   const r = result as { timestamp?: unknown; indicators?: { quote?: { close?: unknown }[] } } | undefined;

@@ -4,8 +4,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
 import { getStock, STOCKS } from '@/lib/stocks/tokens';
-import { getSessionInfo } from '@/lib/market/marketClock';
+import { getSessionInfo, sessionStateAt } from '@/lib/market/marketClock';
 import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
+import { EXTENDED_BAR_MAX_AGE_SEC } from '@/lib/market/tape';
 import { getGapAlerts } from '@/lib/market/gapAlertsStore';
 import { gapAlertsBehind, gapFromRef, GAP_ALERTS_NOTE, notChecked, parseGapAlerts, selectGapAlerts, sinceShut } from '@/lib/market/gapAlerts';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
@@ -38,6 +39,9 @@ async function handler(request: NextRequest) {
   }
   const session = getSessionInfo();
   const shut = session.state.startsWith('closed');
+  // Only then does an old price prove a stock hasn't traded since the shut: later its first trades are out of the bars'
+  // reach, and at the open Yahoo's regular price can still be yesterday's for a moment.
+  const earlyPreMarket = session.state === 'pre-market' && sessionStateAt(new Date(now - EXTENDED_BAR_MAX_AGE_SEC * 1000)).startsWith('closed');
   const base = {
     session: { state: session.state, nextOpen: session.nextOpenIso },
     minBp: q.minBp,
@@ -56,11 +60,12 @@ async function handler(request: NextRequest) {
     [...new Set(alerts.map((a) => a.symbol))].map((symbol) => {
       const r = rows?.find((x) => x.symbol === symbol);
       const moves = sinceShut(r, saved.refs, now);
-      // Shut, or not traded again yet (4 am to its first pre-market trade): against the same price as the alerts. The
-      // tape's own gap is against the 4 pm close then, and shows every after-hours move of the stock as a gap. Only a price
-      // really read, from before the shut, says it hasn't traded: a failed read leaves now null, by day too.
-      const untraded = !shut && !!moves && !!r && !r.cashStale && r.cashLastUsd != null && r.cashAsOfMs != null && r.cashAsOfMs <= moves.refAt;
-      const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : untraded ? moves.tokenBp : r.basisBp;
+      // Shut, or not traded again yet (early pre-market): against the same price as the alerts. The tape's own gap is
+      // against the 4 pm close then, and shows every after-hours move of the stock as a gap. A price from before the shut at
+      // any other time, like one that couldn't be read, says nothing about now: null.
+      const old = !shut && !!moves && !!r && !r.cashStale && r.cashLastUsd != null && r.cashAsOfMs != null && r.cashAsOfMs <= moves.refAt;
+      const untraded = old && earlyPreMarket;
+      const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : old ? (untraded ? moves.tokenBp : null) : r.basisBp;
       const against = shut || untraded ? 'after-hours' : r?.cashPriceType;
       const gapNow = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut || untraded ? false : r.cashStale, thinPool: r.thinPool ?? null };
       return [symbol, { now: gapNow, sinceShut: moves, past: opens?.stocks[symbol]?.summary ?? null }];
