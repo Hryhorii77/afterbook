@@ -9,7 +9,7 @@ header.top {
 }
 
 /* An inline link inside body text that must read as a link at a glance
-   (accent colour, semibold, underlined). .page-link, the end-of-page "go to"
+   (accent colour, bold, underlined). .page-link, the end-of-page "go to"
    link, has the same look plus an arrow. */
 .emph-link {
   color: var(--accent);
