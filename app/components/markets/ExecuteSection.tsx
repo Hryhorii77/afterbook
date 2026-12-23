@@ -80,7 +80,7 @@ export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, g
         <EligibilityText />
       </label>
       {unlocked ? (
-        <SwapPanel key={activeStock.symbol} stock={activeStock} defaultUsd={quote?.usdcIn} />
+        <SwapPanel key={activeStock.symbol} stock={activeStock} defaultUsd={quote?.usdcIn} noMarket={activeRow?.noMarket} />
       ) : (
         // Same Buy / Sell switch the panel opens with, greyed out until eligibility is confirmed, so
         // both directions are visible up front and nothing moves when the box is ticked.
@@ -93,7 +93,7 @@ export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, g
           </button>
         </div>
       )}
-      {unlocked && (
+      {unlocked && !activeRow?.noMarket && (
         <details className="geo-more">
           <summary className="emph-link">Or trade on Aerodrome&apos;s own site</summary>
           <div className="actions">

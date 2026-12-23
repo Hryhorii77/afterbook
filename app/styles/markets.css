@@ -80,6 +80,7 @@ td.change-cell { font-size: 14px; font-weight: 700; white-space: nowrap; }
 .stat-card-hero { display: flex; flex-direction: column; justify-content: center; }
 .stat-card-hero .today-stat-value { margin-top: 6px; font-size: 56px; }
 .stat-card-hero .stat-label { margin-top: 8px; }
+.stat-card-hero .today-stat-value.no-market { font-size: 34px; }
 @media (max-width: 760px) { .today-stats { grid-template-columns: 1fr; } .stat-card-hero .today-stat-value { font-size: 44px; } }
 
 .clock-badge {

@@ -2,11 +2,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const fx = vi.hoisted(() => ({ next: { date: null, checkedOn: null } as { date: string | null; checkedOn: string | null } }));
+const fx = vi.hoisted(() => ({ usdc: 500_000, next: { date: null, checkedOn: null } as { date: string | null; checkedOn: string | null } }));
 vi.mock('@x402/next', () => ({ withX402: (h: unknown) => h }));
 vi.mock('../lib/server/x402', () => ({ x402Configured: true, getX402Server: () => ({}), X402_PAYOUT_ADDRESS: '0x0000000000000000000000000000000000000001', X402_NETWORK: 'eip155:8453', X402_PRICE_PREMIUM: '$0.05' }));
 vi.mock('../lib/stocks/earningsDates', () => ({ nextEarnings: () => fx.next }));
-vi.mock('../lib/market/quote', () => ({ getCachedPoolState: async () => ({ multiplier: 1n }), midPriceUsd: () => 100, tickForPriceUsd: (p: number) => Math.round(p) }));
+vi.mock('../lib/market/quote', () => ({ getCachedPoolState: async () => ({ multiplier: 1n }), midPriceUsd: () => 100, poolDepth: () => ({ usdcUsd: fx.usdc, stockShares: fx.usdc / 100, totalUsd: fx.usdc * 2 }), tickForPriceUsd: (p: number) => Math.round(p) }));
 vi.mock('../lib/market/volatility', () => ({ getPriceHistory: async () => [], computeInRangeBounds: () => ({ lowUsd: 90, highUsd: 110, sigma: 0.3 }) }));
 
 import { GET } from '../app/api/v1/x402/lp-range/route';
@@ -61,5 +61,15 @@ describe('the order agents see the paid routes in', () => {
     const routes = PAID.map((p) => p.route);
     expect(routes.slice(0, 3)).toEqual(['open-gaps', 'lp-range', 'liquidation-capacity'].map((r) => `/api/v1/x402/${r}`));
     expect((Object.keys(X402_DISCOVERY) as X402Route[]).map(x402Path)).toEqual(routes);
+  });
+});
+
+describe('/api/v1/x402/lp-range without a real market', () => {
+  it('refuses with 422 (not charged) and says why', async () => {
+    fx.usdc = 4_000;
+    const res = await GET(new NextRequest('https://afterbook.app/api/v1/x402/lp-range?symbol=NVDAc', { headers: { 'x-forwarded-for': '198.18.2.1' } }));
+    fx.usdc = 500_000;
+    expect(res.status).toBe(422);
+    expect((await res.json()).noPriceReason).toMatch(/^No real market yet: NVDAc/);
   });
 });

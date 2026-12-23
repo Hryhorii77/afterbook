@@ -117,6 +117,7 @@ check passes, say so in one short line; do not pad.
   price again (it refused normal thin-pool trades), or widening the 1% without a new
   38-stock sweep, is a finding. Known, accepted gap: meme buys get no pool
   price check (their pool comes from the server-written allowlist; $1,000 cap).
+- A stock buy is refused while the stock has no real market (`noMarketReason`, `lib/market/noMarket.ts`, 2026-12-23: a pool under $10,000 or almost empty on one side) in `getRoute`, before KyberSwap is asked, and in `agentPoolChecks`; an unread pool refuses with 503. Sells and meme buys must never be touched by it.
 - A stock buy is refused above the lower of `MAX_SWAP_USD` and `MAX_BUY_DEPTH_SHARE` of its live pool depth (`poolDepthUsd` checked in `getRoute`, so quote, build and basket legs all hit it; it refuses when the depth can't be read). Raising or removing it is a finding.
 - Tokens come only from `STOCKS` (`parseSwapRequest`), or for a meme buy from
   `parseMemeSwapRequest` (`lib/swap/memeSwap.ts`): the meme must be on the verified

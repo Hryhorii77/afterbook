@@ -382,7 +382,7 @@ describe('/api/v1/x402/gap-alerts', () => {
     const b = await res.json();
     expect(b.alerts).toHaveLength(1);
     expect(b.alerts[0]).toMatchObject({ symbol: 'NVDAc', levelBp: 150, widestBp: null }); // saved before widestBp existed
-    expect(b.stocks).toEqual({ NVDAc: { now: { gapBp: 100, against: 'after-hours', stale: false, thinPool: false }, sinceShut: { refUsd: REF, refAt: SAT, stockBp: null, tokenBp: 100 }, past: { all: { opens: 21 } } } });
+    expect(b.stocks).toEqual({ NVDAc: { now: { gapBp: 100, against: 'after-hours', stale: false, thinPool: false }, noPriceReason: null, sinceShut: { refUsd: REF, refAt: SAT, stockBp: null, tokenBp: 100 }, past: { all: { opens: 21 } } } });
     expect(b.nextSince).toBe((fx.saved as { at: number }).at);
     expect(b.note).toMatch(/not a forecast/);
     expect(b.notChecked.NIOc.length).toBeGreaterThan(0);
@@ -494,6 +494,6 @@ describe('/api/v1/x402/gap-alerts', () => {
   it('the live gap or the past opens missing leaves them null, with the alerts still there', async () => {
     fx.rows = null;
     fx.opens = null;
-    expect((await (await call()).json()).stocks).toEqual({ NVDAc: { now: null, sinceShut: null, past: null } });
+    expect((await (await call()).json()).stocks).toEqual({ NVDAc: { now: null, noPriceReason: null, sinceShut: null, past: null } });
   });
 });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
 import { getStock } from '@/lib/stocks/tokens';
 import { getCachedPoolState, midPriceUsd, tickForPriceUsd } from '@/lib/market/quote';
+import { noMarketReason } from '@/lib/market/noMarket';
 import { getPriceHistory, computeInRangeBounds } from '@/lib/market/volatility';
 import { nextEarnings } from '@/lib/stocks/earningsDates';
 import { computeDivergenceLossAtBoundary } from '@/lib/lp/lpRange';
@@ -58,6 +59,10 @@ async function handler(request: NextRequest) {
       getCachedPoolState(stock),
       getPriceHistory(stock.symbol, Date.now() - PRICE_HISTORY_LOOKBACK_MS),
     ]);
+
+    // No range around a price that means nothing. Not charged.
+    const noPriceReason = await noMarketReason(stock, state);
+    if (noPriceReason) return NextResponse.json({ error: noPriceReason, noPriceReason }, { status: 422 });
 
     const currentPriceUsd = midPriceUsd(state, stock);
 

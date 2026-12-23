@@ -3,6 +3,7 @@ import { prefillPath } from '@/lib/swap/prefill';
 import { withX402 } from '@x402/next';
 import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
+import { noMarketReason } from '@/lib/market/noMarket';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
 import { withPrecheck } from '@/lib/server/x402Precheck';
@@ -43,6 +44,9 @@ async function handler(request: NextRequest) {
 
   try {
     const quoter = await getBuyQuoter(stock);
+    // Buys of a stock without a real market are off (lib/swap/swapBuild.ts), so there is no buy to link to. Not charged.
+    const noPriceReason = direction === 'buy' ? await noMarketReason(stock, quoter.state) : null;
+    if (noPriceReason) return NextResponse.json({ error: noPriceReason, noPriceReason }, { status: 422 });
     // The stock's page on Afterbook, at its swap (2026-11-21; Aerodrome's app until then): a person signs
     // there through the checked swap, with the Builder Code, behind the region gate and eligibility box.
     // A buy's link arrives with its amount filled in (2026-11-26, lib/swap/prefill.ts): the page quotes it live and

@@ -147,12 +147,12 @@ export default function HomeClient({ initialTape, initialGeo, initialSymbol, cor
         setSymbolAndUrl={setSymbolAndUrl}
       />
 
-      {activeRow && !isLiquid(activeRow) && (
+      {activeRow && !activeRow.noMarket && !isLiquid(activeRow) && (
         <div className="thin-chip">thin book · {usdCompact(activeRow.depthUsd)} depth</div>
       )}
 
       {/* Hidden until there is something to draw: an empty "not enough history" panel read as broken. */}
-      {(history.length >= 2 || basisStats || openSnap) && (
+      {!activeRow?.noMarket && (history.length >= 2 || basisStats || openSnap) && (
       <section className="panel">
         <h2>Basis since close · {activeStock.symbol}</h2>
         {history.length >= 2 && <Sparkline samples={history} />}

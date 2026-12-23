@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import type { GeoInfo } from '@/lib/server/geo';
 import { STOCKS, getStock } from '@/lib/stocks/tokens';
-import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
+import { NO_MARKET_LABEL, TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { bpClass, bpPct, formatNextOpen, usd } from '@/lib/format';
 import { heroGapBp } from '@/lib/share/shareText';
 import { SwapPanel } from '../swap/SwapPanel';
@@ -264,7 +264,7 @@ export default function TradeHome({
                   {/* "On Base", like the table beside it (owner, 2026-12-20: "On Aero"/"On Aerodrome" per pool read as two
                       names for one price here; stock pages, Lot Lab and share cards still name the pool's venue). */}
                   <dt>On Base</dt>
-                  <dd>{usd(row.onchainMidUsd)}</dd>
+                  <dd>{row.noMarket ? NO_MARKET_LABEL : usd(row.onchainMidUsd)}</dd>
                 </div>
                 <div>
                   <dt>{ref?.label}</dt>
@@ -283,9 +283,9 @@ export default function TradeHome({
                     <EligibilityText />
                   </label>
                   {unlocked ? (
-                    <SwapPanel key={stock.symbol} stock={stock} />
+                    <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} />
                   ) : (
-                    <p className="geo-note">Tick the box above to buy or sell {row.cashTicker}.</p>
+                    <p className="geo-note">Tick the box above to {row.noMarket ? 'sell' : 'buy or sell'} {row.cashTicker}.</p>
                   )}
                 </>
               ) : (

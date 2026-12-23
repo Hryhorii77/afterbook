@@ -7,7 +7,7 @@
 import { earningsCaveat } from './earningsCaveat';
 import type { TapeResult, TapeRow } from '../market/tape';
 import { todayReference } from '../market/todaySnapshot';
-import { TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
+import { noMarketText, TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
 import { MAX_SWAP_USD, MAX_BUY_DEPTH_SHARE } from '../swap/swap';
 import { gapSizeText, gapVsText, usd, formatNextOpen } from '../format';
 import { AUTO_PICK_HOLD, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
@@ -144,6 +144,10 @@ export function screen(
       priceUsd: row.onchainMidUsd,
       depthUsd: row.depthUsd,
     };
+    if (row.noMarket) {
+      block(leg, 'skip', `${noMarketText(row.symbol)}.`);
+      return leg;
+    }
     if (row.onchainMidUsd == null || ref.bp == null || row.cashStale) {
       block(leg, 'skip', NO_FRESH_PRICE);
       return leg;

@@ -3,6 +3,7 @@
 // 422 with the whole answer, so it isn't charged (only a status under 400 settles, as with a basket that has no basket).
 import { NextRequest, NextResponse } from 'next/server';
 import { withX402 } from '@x402/next';
+import { noMarketText } from '@/lib/market/liquidity';
 import { getStock, STOCKS } from '@/lib/stocks/tokens';
 import { getSessionInfo, sessionStateAt } from '@/lib/market/marketClock';
 import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
@@ -68,7 +69,7 @@ async function handler(request: NextRequest) {
       const gap = !r || r.multiplierRead === false ? null : shut ? gapFromRef(r, saved.refs, session.nextOpenIso) : old ? (untraded ? moves.tokenBp : null) : r.basisBp;
       const against = shut || untraded ? 'after-hours' : r?.cashPriceType;
       const gapNow = !r || gap == null ? null : { gapBp: Math.round(gap * 10) / 10, against, stale: shut || untraded ? false : r.cashStale, thinPool: r.thinPool ?? null };
-      return [symbol, { now: gapNow, sinceShut: moves, past: opens?.stocks[symbol]?.summary ?? null }];
+      return [symbol, { now: gapNow, noPriceReason: r?.noMarket ? noMarketText(symbol) : null, sinceShut: moves, past: opens?.stocks[symbol]?.summary ?? null }];
     }),
   );
   return NextResponse.json({ ...base, alerts: alerts.map((a) => ({ ...a, widestBp: a.widestBp ?? null })), stocks }, { headers: NO_STORE });

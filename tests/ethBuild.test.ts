@@ -8,7 +8,8 @@ import { encodeFunctionData, getAddress, parseAbi } from 'viem';
 const chain = vi.hoisted(() => ({ ethUsd: 1500, poolUsd: 1500, depth: 1_000_000, reads: 0 }));
 vi.mock('../lib/market/quote', () => ({
   getCachedPoolState: vi.fn(async () => ({})),
-  poolDepth: vi.fn(() => ({ totalUsd: chain.depth })),
+  midPriceUsd: () => 1,
+  poolDepth: vi.fn(() => ({ totalUsd: chain.depth, usdcUsd: 1_000_000, stockShares: 1_000_000 })),
   getClient: () => ({
     readContract: async ({ address, functionName }: { address: string; functionName: string }) => {
       chain.reads += 1;
@@ -88,9 +89,9 @@ describe('building an ETH buy', () => {
     await expect(quoteSwap(ethReq(16))).rejects.toThrow(/\$25,000/);
   });
   it('caps at 10% of the stock’s pool, on the same value', async () => {
-    chain.depth = 10_000;
+    chain.depth = 15_000;
     mockKyber(1_400);
-    await expect(quoteSwap(ethReq(1))).rejects.toThrow(/limited to \$1,000/);
+    await expect(quoteSwap(ethReq(1.1))).rejects.toThrow(/limited to \$1,500/);
   });
   it('refuses while the feed and the pool disagree, with a 503 and no "try again" of its own', async () => {
     chain.poolUsd = 1600;

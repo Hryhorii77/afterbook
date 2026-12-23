@@ -42,7 +42,7 @@ describe('/api/v1/x402/open-gaps', () => {
   it('no symbol: every stock’s summary and the pooled one, no opens list', async () => {
     const b = await (await call('')).json();
     expect(b.pooled).toEqual(summary);
-    expect(b.stocks).toEqual([{ symbol: 'NVDAc', now: expect.objectContaining({ gapBp: 142.3 }), summary }]);
+    expect(b.stocks).toEqual([{ symbol: 'NVDAc', now: expect.objectContaining({ gapBp: 142.3 }), noPriceReason: null, summary }]);
     expect(b.opens).toBeUndefined();
   });
   it('a stock with no opens yet answers an empty list; the tape failing leaves now null', async () => {

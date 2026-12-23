@@ -5,7 +5,7 @@ import { getOpenSnapStats, MIN_DAYS_FOR_OPEN_SNAP, STATS_LOOKBACK_MS } from '../
 import { getTokenIcons } from '../stocks/coinbaseIcons';
 import { tileHue } from '../stocks/symbolStyle';
 import { getTape } from '../market/tape';
-import { splitByLiquidity } from '../market/liquidity';
+import { NO_MARKET_LABEL, splitByLiquidity } from '../market/liquidity';
 import { buildTodaySnapshot, closeBasisBp, todayReference } from '../market/todaySnapshot';
 import { getStock, poolVenue } from '../stocks/tokens';
 import { parseSpec, basketGapBp, basketReferenceLabel } from '../build/customBasket';
@@ -134,7 +134,7 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
       const byAbsBasis = (a: (typeof tape.rows)[number], b: (typeof tape.rows)[number]) =>
         Math.abs(b.basisBp ?? 0) - Math.abs(a.basisBp ?? 0);
       // New listings held out of automatic picks (AUTO_PICK_HOLD) stay off the card.
-      const { liquid, thin } = splitByLiquidity(tape.rows.filter((r) => !AUTO_PICK_HOLD[r.symbol]));
+      const { liquid, thin } = splitByLiquidity(tape.rows.filter((r) => !AUTO_PICK_HOLD[r.symbol] && !r.noMarket));
       rows = [...liquid.sort(byAbsBasis), ...thin.sort(byAbsBasis)].slice(0, 6);
     }
   } catch {
@@ -143,7 +143,7 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
 
   let fade: string | null = null;
   let icon: string | null = null;
-  if (symbol && focusRow) [fade, icon] = await Promise.all([openFadeLine(focusRow.symbol), iconDataUri(focusRow.cashTicker)]);
+  if (symbol && focusRow) [fade, icon] = await Promise.all([focusRow.noMarket ? null : openFadeLine(focusRow.symbol), iconDataUri(focusRow.cashTicker)]);
 
   if (symbol && focusRow) {
     return new ImageResponse(
@@ -165,11 +165,15 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
             </div>
           </div>
 
-          <GapFigure c={c} gapBp={focusBp} marginTop={8} />
+          {focusRow.noMarket ? (
+            <span style={{ fontSize: 72, fontWeight: 700, color: c.dim, marginTop: 20 }}>{NO_MARKET_LABEL}</span>
+          ) : (
+            <GapFigure c={c} gapBp={focusBp} marginTop={8} />
+          )}
 
           <div style={{ display: 'flex', gap: 32, marginTop: 12, fontSize: 28, color: c.dim }}>
             <span>Cash {usd(focusCashUsd)}</span>
-            <span>{poolVenue(getStock(focusRow.symbol))} {usd(focusRow.onchainMidUsd)}</span>
+            <span>{focusRow.noMarket ? 'Its pool on Base is almost empty' : `${poolVenue(getStock(focusRow.symbol))} ${usd(focusRow.onchainMidUsd)}`}</span>
           </div>
 
           {fade && (

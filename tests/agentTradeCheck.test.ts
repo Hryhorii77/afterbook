@@ -25,7 +25,7 @@ vi.mock('../lib/swap/swapBuild', () => ({ buildSwap: async () => { fx.kyberCalls
 vi.mock('../lib/market/quote', () => ({
   MULTIPLIER_ONE: 10 ** 18,
   midPriceUsd: () => 100,
-  poolDepth: () => ({ totalUsd: fx.depthUsd }),
+  poolDepth: () => ({ totalUsd: fx.depthUsd, usdcUsd: fx.depthUsd / 2, stockShares: fx.depthUsd / 200 }),
   readPoolState: async () => {
     if (fx.poolFails) throw new Error('rpc down');
     return { multiplier: fx.mult };

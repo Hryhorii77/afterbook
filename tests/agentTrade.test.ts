@@ -155,7 +155,7 @@ vi.mock('../lib/swap/swapBuild', async () => {
 vi.mock('../lib/market/quote', () => ({
   MULTIPLIER_ONE: 10 ** 18,
   midPriceUsd: () => 100,
-  poolDepth: () => ({ totalUsd: fx.depthUsd }),
+  poolDepth: () => ({ totalUsd: fx.depthUsd, usdcUsd: fx.depthUsd / 2, stockShares: fx.depthUsd / 200 }),
   readPoolState: async () => {
     if (fx.poolFails) throw new Error('rpc down');
     return { multiplier: BigInt(10) ** BigInt(18) };
@@ -268,6 +268,15 @@ describe('GET /api/v1/x402/trade (payment stubbed)', () => {
     expect(res.status).toBe(200);
     expect(fx.built).toEqual([{ side: 'sell', amountIn: BigInt(50_000_000), account: PAYER }]); // stock tokens have 8 decimals
     expect((await res.json()).plan).toBeNull();
+  });
+
+  it('a buy without a real market is refused before KyberSwap; a sell there still builds', async () => {
+    fx.depthUsd = 9_000;
+    const res = await call('symbol=NVDAc&side=buy&usdcIn=100&notUsPerson=true');
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/^No real market yet: NVDAc.*selling still works/);
+    expect(fx.kyberCalls).toBe(0);
+    expect((await call('symbol=NVDAc&side=sell&tokensIn=0.5&notUsPerson=true')).status).toBe(200);
   });
 
   it('one build per payment; a quote over 1% worse than the stock’s own pool is refused', async () => {

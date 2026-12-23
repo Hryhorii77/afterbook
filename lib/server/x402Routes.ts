@@ -91,6 +91,7 @@ export const X402_DISCOVERY = {
       note: 'Past behaviour over the last 30 days …',
       symbol: 'NVDAc',
       now: { gapBp: 142.3, against: 'after-hours', stale: false, thinPool: false },
+      noPriceReason: null,
       summary: {
         all: { opens: 21, calls: 20, sameDirectionPct: 75, medianFollowedPct30: 170.4, medianAbsCallBp: 162.4, medianAbsGapAt30Bp: 5.7 },
         weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 },
@@ -138,7 +139,7 @@ export const X402_DISCOVERY = {
       notChecked: { NIOc: [{ from: 1797627600000, to: 1797631200000 }] },
       note: 'Each alert is one time a stock’s gap on Base passed the level …',
       alerts: [{ ts: 1797699900000, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, widestBp: 187.2, refUsd: 141.4, refAt: 1797641940000, depthUsd: 4340000, after: 'weekend' }],
-      stocks: { NVDAc: { now: { gapBp: 141.8, against: 'after-hours', stale: false, thinPool: false }, sinceShut: { refUsd: 141.4, refAt: 1797641940000, stockBp: null, tokenBp: 141.8 }, past: { weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 } } } },
+      stocks: { NVDAc: { now: { gapBp: 141.8, against: 'after-hours', stale: false, thinPool: false }, noPriceReason: null, sinceShut: { refUsd: 141.4, refAt: 1797641940000, stockBp: null, tokenBp: 141.8 }, past: { weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 } } } },
     },
   },
   plan: {
@@ -203,6 +204,7 @@ export const X402_DISCOVERY = {
       sessionSummary: { open: { samples: 1950, medianAbsGapBp: 6.1, p90AbsGapBp: 19.4, thinPoolSamples: 0 }, closed: { samples: 5200, medianAbsGapBp: 48.2, p90AbsGapBp: 160.3, thinPoolSamples: 0 } },
       basisHistory: [{ ts: 1764000000000, basisBp: 4.4, depthUsd: 1790160, session: 'open' as const, thinPool: false }],
       tickDistribution: { currentTick: 50210, currentPriceUsd: 153.4, buckets: [] },
+      noPriceReason: null,
     },
   },
   tape: {
@@ -210,7 +212,7 @@ export const X402_DISCOVERY = {
     input: {},
     properties: {},
     required: [],
-    output: { session: { state: 'open', label: 'Cash market open', nyTime: '14:25' }, asOf: 1764012300000, rows: [{ symbol: 'NVDAc', cashUsd: 153.4, midUsd: 153.37, basisBp: -2.2, depthUsd: 1790160, thinPool: false }] },
+    output: { session: { state: 'open', label: 'Cash market open', nyTime: '14:25' }, asOf: 1764012300000, rows: [{ symbol: 'NVDAc', cashUsd: 153.4, midUsd: 153.37, basisBp: -2.2, depthUsd: 1790160, thinPool: false, noPriceReason: null }] },
   },
   quote: {
     tags: ['market-data', 'quote'],

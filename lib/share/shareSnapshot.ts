@@ -3,6 +3,7 @@ import { redis } from '../server/redis';
 import { SHARE_SNAPSHOT_TTL_S } from '../legal/retention';
 import { getTape, type TapeResult } from '../market/tape';
 import { getStock } from '../stocks/tokens';
+import { marketState, withoutPrice } from '../market/liquidity';
 import { parseSpec, formatSpec, basketGapBp, basketReferenceLabel } from '../build/customBasket';
 import { getBasketCost } from '../build/basketCost';
 import { buildTodaySnapshot, todayReference } from '../market/todaySnapshot';
@@ -113,7 +114,11 @@ export async function createShareSnapshot(card: CardSpec): Promise<{ id: string;
 export async function getShareSnapshot(id: string): Promise<ShareSnapshot | null> {
   if (!redis || !/^[a-f0-9]{16}$/.test(id)) return null;
   try {
-    return (await redis.get<ShareSnapshot>(key(id))) ?? null;
+    const snap = await redis.get<ShareSnapshot>(key(id));
+    if (!snap) return null;
+    // Shared before empty pools lost their price (2026-12-23): its card must not keep showing the false gap.
+    const rows = snap.tape.rows.map((r) => (r.noMarket === undefined && marketState(r) === 'none' ? withoutPrice(r) : r));
+    return { ...snap, tape: { ...snap.tape, rows } };
   } catch {
     return null;
   }

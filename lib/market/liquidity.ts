@@ -62,6 +62,38 @@ export function isThinPool(row: HasSides): boolean {
   return row.depthUsd == null || row.depthUsd < TAPE_MAIN_DEPTH_USD || isOneSidedPool(row);
 }
 
+/** Under this a pool is no market at all: its price is whatever the last tiny trade left, so no price or gap is shown
+ *  and it can't be bought (2026-12-23: 18 of 39 pools were under it; WRDc read +154% on a pool of $0). */
+export const NO_MARKET_DEPTH_USD = 10_000;
+/** Once hidden, a pool needs this much to show a price again, so one sitting near the line doesn't flicker. */
+export const NO_MARKET_CLEAR_USD = 15_000;
+/** The same margin for a one-sided pool (`MIN_USDC_SIDE_USD`). */
+const SIDE_CLEAR_USD = 1_500;
+
+export const NO_MARKET_LABEL = 'No real market yet';
+
+/** Why there is no price, in one sentence. The same words on the site, in refusals and in the API. */
+export const noMarketText = (symbol: string) =>
+  `No real market yet: ${symbol}’s pool on Base holds under ${dollars(NO_MARKET_DEPTH_USD)}, or almost nothing on one side, so its price and gap would mean nothing`;
+const dollars = (n: number) => `$${n.toLocaleString('en-US')}`;
+
+/** 'between' (inside the margin) and 'unread' (a balance couldn't be read) don't decide alone: the last recorded state
+ *  does (lib/market/noMarket.ts). An unread balance never makes a pool look empty. */
+export function marketState(row: HasSides): 'none' | 'real' | 'between' | 'unread' {
+  if (isOneSidedPool(row)) return 'none';
+  const unread = row.depthUsd == null || row.usdcDepthUsd === null || row.stockDepthUsd === null;
+  const sides = [row.usdcDepthUsd, row.stockDepthUsd].filter((v): v is number => v != null);
+  const depth = row.depthUsd ?? 0;
+  if (depth >= NO_MARKET_CLEAR_USD && sides.every((v) => v >= SIDE_CLEAR_USD)) return 'real';
+  if (unread) return 'unread';
+  return depth < NO_MARKET_DEPTH_USD ? 'none' : 'between';
+}
+
+/** A row without its price and gap. Done where the tape is built, so every page, card and API gets it. */
+export function withoutPrice<T extends { onchainMidUsd: number | null; basisBp: number | null }>(row: T): T & { noMarket: true } {
+  return { ...row, onchainMidUsd: null, basisBp: null, noMarket: true };
+}
+
 export function splitByLiquidity<T extends HasDepth>(rows: T[]): { liquid: T[]; thin: T[] } {
   const liquid: T[] = [];
   const thin: T[] = [];
