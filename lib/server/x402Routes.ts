@@ -137,8 +137,8 @@ export const X402_DISCOVERY = {
       nextSince: 1797706400000,
       notChecked: { NIOc: [{ from: 1797627600000, to: 1797631200000 }] },
       note: 'Each alert is one time a stock’s gap on Base passed the level …',
-      alerts: [{ ts: 1797699900000, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, refUsd: 141.4, refAt: 1797641940000, depthUsd: 4340000, after: 'weekend' }],
-      stocks: { NVDAc: { now: { gapBp: 141.8, against: 'after-hours', stale: false, thinPool: false }, past: { weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 } } } },
+      alerts: [{ ts: 1797699900000, symbol: 'NVDAc', levelBp: 150, gapBp: 162.4, widestBp: 187.2, refUsd: 141.4, refAt: 1797641940000, depthUsd: 4340000, after: 'weekend' }],
+      stocks: { NVDAc: { now: { gapBp: 141.8, against: 'after-hours', stale: false, thinPool: false }, sinceShut: { refUsd: 141.4, refAt: 1797641940000, stockBp: null, tokenBp: 141.8 }, past: { weekend: { opens: 4, calls: 4, sameDirectionPct: 75, medianFollowedPct30: 214.3, medianAbsCallBp: 89.1, medianAbsGapAt30Bp: 5.3 } } } },
     },
   },
   plan: {

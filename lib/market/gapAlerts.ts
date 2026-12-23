@@ -23,6 +23,10 @@ export interface GapAlert {
   levelBp: number;
   /** The gap then: positive = the token above `refUsd`. */
   gapBp: number;
+  /** The widest gap seen from this alert until its level could alert again (signed, like gapBp), growing while the market
+   *  is shut: `gapBp` alone says how the alert began, and a caller read it as the night's worst (2026-12-23). Missing on
+   *  alerts saved before then. */
+  widestBp?: number;
   /** The real stock's last after-hours trade before the market shut, and when it was (epoch ms). */
   refUsd: number;
   refAt: number;
@@ -59,6 +63,7 @@ export interface SavedGapAlerts {
 type Row = Pick<TapeRow, 'symbol' | 'onchainMidUsd' | 'multiplier' | 'multiplierRead' | 'cashLastUsd' | 'cashAsOfMs' | 'cashPriceType' | 'cashStale' | 'depthUsd' | 'usdcDepthUsd' | 'stockDepthUsd'>;
 
 const EMPTY: SavedGapAlerts = { at: 0, open: '', state: {}, seen: {}, multipliers: {}, refs: { open: '', prices: {} }, missed: {}, events: [] };
+const round1 = (n: number) => Math.round(n * 10) / 10;
 const nextOpenIso = (now: number) => getNextOpen(new Date(now)).toISOString();
 
 /** Just before the market shuts, a token this many times the stock's price (or its inverse) is a split one side hasn't
@@ -137,7 +142,7 @@ export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: num
     const kept = list.filter((m) => now - m.to < GAP_ALERT_KEEP_MS);
     if (kept.length) missed[s] = kept;
   }
-  const fresh: GapAlert[] = [];
+  const events = base.events.filter((e) => now - e.ts < GAP_ALERT_KEEP_MS);
   let due = 0;
   let moved = 0;
   let read = 0;
@@ -165,13 +170,19 @@ export function nextGapAlerts(prev: SavedGapAlerts | null, rows: Row[], now: num
       if (past[level] && (past[level] !== side || abs <= level * GAP_REARM)) delete past[level];
       if (past[level] || abs <= level) continue;
       past[level] = side;
-      fresh.push({ ts: now, symbol: r.symbol, levelBp: level, gapBp: Math.round(gap * 10) / 10, refUsd: ref.usd, refAt: ref.at, depthUsd: Math.round(r.depthUsd), after });
+      const gapBp = round1(gap);
+      events.push({ ts: now, symbol: r.symbol, levelBp: level, gapBp, widestBp: gapBp, refUsd: ref.usd, refAt: ref.at, depthUsd: Math.round(r.depthUsd), after });
+    }
+    // Each level still past: its newest alert (this break's, as `state` starts afresh with one) keeps the widest gap.
+    for (const level of Object.keys(past).map(Number)) {
+      const i = events.findLastIndex((e) => e.symbol === r.symbol && e.levelBp === level);
+      const widest = events[i]?.widestBp;
+      if (widest != null && abs > Math.abs(widest)) events[i] = { ...events[i], widestBp: round1(gap) };
     }
     if (!Object.keys(past).length) delete state[r.symbol];
   }
   if (!(due + moved) || read * 2 < due) return null;
-  const events = [...base.events.filter((e) => now - e.ts < GAP_ALERT_KEEP_MS), ...fresh].slice(-MAX_EVENTS);
-  return { at: now, open, state, seen, multipliers: base.multipliers, refs: base.refs, missed, events };
+  return { at: now, open, state, seen, multipliers: base.multipliers, refs: base.refs, missed, events: events.slice(-MAX_EVENTS) };
 }
 
 const LATE_MS = 20 * 60_000;
@@ -256,5 +267,26 @@ export function selectGapAlerts(saved: SavedGapAlerts, q: GapAlertsQuery, held: 
   return saved.events.filter((e) => e.levelBp === q.minBp && e.ts > q.since && (q.symbols.length ? q.symbols.includes(e.symbol) : !held(e.symbol)));
 }
 
+export interface SinceShut {
+  refUsd: number;
+  refAt: number;
+  /** The real stock's move since `refAt`; null until it has traded again (all night, and until its first pre-market trade). */
+  stockBp: number | null;
+  /** The token's move against the same price. */
+  tokenBp: number;
+}
+
+/** How far the stock and its token have each moved from the last price caught before a shut. By day the gap is against the
+ *  stock's price now, so a gap that closed doesn't say which of the two moved: a caller read "the gaps compressed" as Base
+ *  recovering when the stocks had fallen to meet it (2026-12-23). Null with no such price, or when the token's price or
+ *  multiplier can't be read or the multiplier has changed since. */
+export function sinceShut(r: Row | undefined, refs: SavedGapAlerts['refs']): SinceShut | null {
+  const ref = refs.prices[r?.symbol ?? ''];
+  const tokenBp = r && gapFromRef(r, refs, refs.open);
+  if (!r || !ref || tokenBp == null) return null;
+  const traded = !r.cashStale && r.cashLastUsd != null && r.cashLastUsd > 0 && r.cashAsOfMs != null && r.cashAsOfMs > ref.at;
+  return { refUsd: ref.usd, refAt: ref.at, stockBp: traded ? round1((r.cashLastUsd! / ref.usd - 1) * 10_000) : null, tokenBp: round1(tokenBp) };
+}
+
 export const GAP_ALERTS_NOTE =
-  'Each alert is one time a stock’s gap on Base passed the level while the US market was fully shut, seen by a check every 5 minutes, in a pool of at least $250k. The gap is against refUsd, the real stock’s last after-hours trade before the market shut (refAt is its time, in the last 10 minutes); without one the stock is not checked that night. The same level alerts again only after the gap falls to 80% of it, changes side, or a new break begins. now is the gap at this moment and may be far from the alert’s. past is what the stock did at earlier opens, measured from the 4 pm close: past behaviour, not a forecast or advice. notChecked lists, per stock, the times after since when it could not be checked: no alert then does not mean no gap. Trading a gap is a bet that it closes, not arbitrage.';
+  'Each alert is one time a stock’s gap on Base passed the level while the US market was fully shut, seen by a check every 5 minutes, in a pool of at least $250k. The gap is against refUsd, the real stock’s last after-hours trade before the market shut (refAt is its time, in the last 10 minutes); without one the stock is not checked that night. The same level alerts again only after the gap falls to 80% of it, changes side, or a new break begins. gapBp is the gap when the level was passed; widestBp is the widest it got before that level could alert again, still growing while the market is shut (null on alerts from before Dec 23, 2026). now is the gap at this moment, against the price named in now.against: the same last after-hours price while the market is shut, the stock’s own current price once it trades again. So a small gap now can mean the stock moved to the token, not the token back: sinceShut gives how far each has moved from its own refUsd, the price from the latest shut (stockBp is null until the stock trades again). past is what the stock did at earlier opens, measured from the 4 pm close: past behaviour, not a forecast or advice. notChecked lists, per stock, the times after since when it could not be checked: no alert then does not mean no gap. Trading a gap is a bet that it closes, not arbitrage.';
