@@ -52,7 +52,8 @@ export default async function BuildPage({ params }: PageProps) {
   const reference = tape ? basketReferenceLabel(legs, rows, state) : 'the cash price';
   const marketOpen = state === 'open';
   // A stock without a real market can't be bought, so the basket has no gap, no cost and no buy.
-  const emptyLeg = legs.find((l) => rows.find((r) => r.symbol === l.symbol)?.noMarket);
+  const emptyLegs = legs.filter((l) => rows.find((r) => r.symbol === l.symbol)?.noMarket);
+  const emptyLeg = emptyLegs[0];
 
   const symbols = [...STOCKS]
     .map((s) => {
@@ -143,7 +144,7 @@ export default async function BuildPage({ params }: PageProps) {
           legs={legs}
           stocks={legs.map((l) => { const st = getStock(l.symbol)!; return { symbol: st.symbol, decimals: st.decimals, tokenAddress: st.tokenAddress }; })}
           geo={geo}
-          emptySymbol={emptyLeg?.symbol}
+          emptySymbols={emptyLegs.map((l) => l.symbol)}
         />
       </section>
 

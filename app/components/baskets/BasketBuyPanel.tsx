@@ -72,7 +72,7 @@ export function BasketBuyPanel({
   noRest,
   source = 'basket',
   planId,
-  emptySymbol,
+  emptySymbols = [],
 }: {
   legs: BasketLeg[];
   stocks: StockInfo[];
@@ -97,9 +97,9 @@ export function BasketBuyPanel({
   source?: 'basket' | 'agent' | 'telegram';
   /** A plan link's id (/plan/<id>): sent with each leg's build so the fills show on that plan's receipts. Label only. */
   planId?: string;
-  /** A stock of this basket that lost its real market after the panel was used: nothing that includes it can be reviewed
+  /** Stocks of this basket that lost their real market after the panel was used: nothing that includes one can be reviewed
    *  or bought any more. A run already going is left alone (the server refuses that stock's swap). */
-  emptySymbol?: string;
+  emptySymbols?: string[];
 }) {
   const { notify } = useNotify();
   const wallet = useSwapWallet();
@@ -128,7 +128,7 @@ export function BasketBuyPanel({
   // ...and for the account it was built for (each swap pays that account).
   useEffect(() => setReview(null), [address]);
   // A card reviewed before one of its stocks lost its market must not be signed: the first legs would be bought, the rest refused.
-  const hasEmpty = (l: BasketLegAmount[]) => l.some((x) => x.symbol === emptySymbol);
+  const hasEmpty = (l: BasketLegAmount[]) => l.some((x) => emptySymbols.includes(x.symbol));
   const reviewOff = busy === null && !!review && hasEmpty(review.legs.map((l) => l.plan));
   useEffect(() => {
     if (reviewOff) setReview(null);
@@ -382,7 +382,7 @@ export function BasketBuyPanel({
           Max
         </button>
         {!review && (
-          <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax || !!emptySymbol}>
+          <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax || emptySymbols.length > 0}>
             {label ?? 'Review'}
           </button>
         )}
