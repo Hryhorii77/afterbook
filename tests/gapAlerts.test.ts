@@ -72,6 +72,12 @@ describe('nextGapAlerts', () => {
     expect(widest([160, row(900, { depthUsd: 200_000 }), row(900, { multiplierRead: false })], 150)).toEqual([160]);
     expect(widest([600, 2_000], 500)).toEqual([2000]);
   });
+  it('the widest gap keeps growing over a whole weekend, past 4 am on Saturday, to pre-market on Monday', () => {
+    const fri = Date.parse('2026-12-19T02:00:00Z');
+    let s = walk([160], fri);
+    for (const [t, bp] of [['2026-12-19T09:05:00Z', 200], ['2026-12-20T17:00:00Z', 450], ['2026-12-21T08:55:00Z', 170]] as const) s = nextGapAlerts(s, [row(bp)] as never, Date.parse(t))!;
+    expect(at(s, 150).map((e) => e.widestBp)).toEqual([450]);
+  });
   it('the widest gap: an older night’s alert never grows, nor one saved without it', () => {
     const s = walk([160]);
     const monday = Date.parse('2026-12-22T02:00:00Z');
