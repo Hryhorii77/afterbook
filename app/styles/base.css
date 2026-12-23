@@ -14,7 +14,7 @@ body {
 }
 
 /* Form controls don't inherit the page font by default (they fall back to the
-   system UI font), which would leave every button in Arial next to Poppins text. */
+   system UI font), which would leave every button in Arial next to Manrope text. */
 button, input, select, textarea {
   font-family: inherit;
 }
@@ -27,7 +27,7 @@ main {
 
 h1 {
   font-size: 22px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
   margin: 0;
 }

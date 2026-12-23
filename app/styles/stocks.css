@@ -71,7 +71,7 @@ a.directory-main:hover .directory-symbol {
   min-width: 0;
 }
 .directory-symbol {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 14px;
 }
 .directory-company {
@@ -91,7 +91,7 @@ a.directory-main:hover .directory-symbol {
 }
 .directory-status-tracked {
   color: var(--text);
-  font-weight: 600;
+  font-weight: 700;
 }
 .directory-depth {
   font-size: 12px;
@@ -138,7 +138,7 @@ a.directory-main:hover .directory-symbol {
   white-space: nowrap;
 }
 .stock-price {
-  font-weight: 600;
+  font-weight: 700;
 }
 /* "per token", under the price. */
 .stock-price .directory-depth {
@@ -168,7 +168,7 @@ a.directory-main:hover .directory-symbol {
 .stock-memes-more {
   margin-left: 6px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
 }
 .stock-memes:hover .stock-memes-more {
   color: var(--accent);

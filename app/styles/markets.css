@@ -25,7 +25,7 @@ td.spark-cell { text-align: right; }
 .mini-spark-up { color: var(--green); }
 .mini-spark-down { color: var(--red); }
 /* On phone cards the 24h change sits at the end of the depth line. */
-td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
+td.change-cell { font-size: 14px; font-weight: 700; white-space: nowrap; }
 .mini-spark-empty { color: var(--text-dimmer); }
 .mini-spark-new { display: inline-block; padding: 3px 10px; border: 1px solid var(--panel-border); border-radius: 999px; font-size: 12px; color: var(--text-dimmer); }
 
@@ -34,7 +34,7 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .today-id-label { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dimmer); }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 16px; }
 .stat-card { padding: 18px 20px; background: var(--inset); border: 1px solid var(--panel-border); border-radius: 14px; }
-.stat-value { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; }
+.stat-value { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; }
 .stat-label { margin-top: 8px; font-size: 13px; color: var(--text-dim); }
 /* The hero's onchain price: what you can trade at, so a firmer edge and a heavier number than the
    cash price beside it (existing tokens only). */
@@ -65,10 +65,10 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .tape-freshness-delayed { color: var(--amber); }
 
 /* My Lots: wallet chip, LP card extras. */
-.my-lots-wallet { display: inline-flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; }
+.my-lots-wallet { display: inline-flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; }
 .lp-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .lp-grid .weight-card .geo-note { font-size: 12.5px; }
-.range-badge { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.range-badge { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
 .range-badge-in { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
 .range-badge-out { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
 
@@ -178,13 +178,13 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
   min-height: 0;
   font-family: var(--font-ui);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
 .sticky-symbol-basis {
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -205,7 +205,7 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
   border: 0;
   background-color: transparent;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.02em;
   cursor: pointer;
 }
@@ -240,7 +240,7 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
 
 .gap-hero-title {
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--amber);
 }
@@ -336,7 +336,7 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
   border-top: 1px solid var(--panel-border);
 }
 .tape-card-details dt { font-size: 11.5px; color: var(--text-dimmer); }
-.tape-card-details dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; }
+.tape-card-details dd { margin: 2px 0 0; font-size: 14px; font-weight: 700; }
 .tape-card-details-wide { grid-column: 1 / -1; }
 .tape-card-details-wide dd { display: flex; align-items: center; gap: 10px; font-weight: 500; }
 .tape-card-details .mini-spark { width: 120px; height: 36px; }
@@ -346,7 +346,7 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .tape-legend summary, .explain summary { cursor: pointer; width: fit-content; color: var(--info); }
 .tape-legend dl, .explain dl { display: grid; gap: 6px; margin: 8px 0 0; }
 .tape-legend dl > div, .explain dl > div { display: flex; gap: 8px; }
-.tape-legend dt, .explain dt { flex: 0 0 120px; font-weight: 600; color: var(--text); }
+.tape-legend dt, .explain dt { flex: 0 0 120px; font-weight: 700; color: var(--text); }
 .tape-legend dd, .explain dd { margin: 0; line-height: 1.5; }
 .hero-intro { margin: 10px 0 0; }
 .explain-foot { margin: 10px 0 0; color: var(--text-dimmer); }
@@ -367,7 +367,7 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .tape-card-basis {
   font-family: var(--font-ui);
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .tape-card-name {
@@ -461,7 +461,7 @@ td.change-cell { font-size: 14px; font-weight: 600; white-space: nowrap; }
    the surrounding cells. Depth is useful context, not the headline. */
 td.basis-cell {
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 700;
 }
 td.depth-cell {
   color: var(--text-dimmer);
@@ -587,7 +587,7 @@ td.depth-cell {
   font-family: var(--font-ui);
   letter-spacing: -0.02em;
   font-size: 32px;
-  font-weight: 600;
+  font-weight: 700;
   margin-top: 4px;
   font-variant-numeric: tabular-nums;
 }
@@ -813,7 +813,7 @@ td.depth-cell {
   font-family: var(--font-ui);
   letter-spacing: -0.02em;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -931,7 +931,7 @@ td.depth-cell {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-dim);
-  font-weight: 600;
+  font-weight: 700;
 }
 .carry-hedge-note p.geo-note:last-child {
   margin-bottom: 0;
@@ -1027,8 +1027,8 @@ td.depth-cell {
 .today-stat-bp { margin-left: 12px; font-size: 0.34em; font-weight: 500; letter-spacing: 0; color: var(--text-dim); white-space: nowrap; }
 .how-steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .how-steps li { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--inset); font-size: 14px; line-height: 1.45; color: var(--text-dim); }
-.how-steps strong { color: var(--text); font-weight: 600; }
-.how-step-n { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 13px; font-weight: 600; }
+.how-steps strong { color: var(--text); font-weight: 700; }
+.how-step-n { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 13px; font-weight: 700; }
 @media (max-width: 760px) {
   .how-steps { grid-template-columns: 1fr; }
 }
@@ -1045,7 +1045,7 @@ td.depth-cell {
 .traction-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .traction-table th, .traction-table td { padding: 10px 8px; border-bottom: 1px solid var(--panel-border); text-align: right; vertical-align: top; }
 .traction-table th[scope='row'], .traction-table thead th:first-child { text-align: left; }
-.traction-table thead th { font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.traction-table thead th { font-size: 12px; font-weight: 700; color: var(--text-dim); }
 .traction-note { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--text-dim); }
 .traction-hashes { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .traction-hashes li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 14px; }

@@ -37,7 +37,7 @@
 
 /* ---- Newcomer layer (external review, owner OK 2026-10-28) --------------------------------------- */
 .home-intro { margin: 8px 0 18px; }
-.home-intro h1 { margin: 0; font-size: clamp(24px, 4.2vw, 34px); line-height: 1.2; letter-spacing: -0.02em; font-weight: 600; }
+.home-intro h1 { margin: 0; font-size: clamp(24px, 4.2vw, 34px); line-height: 1.2; letter-spacing: -0.02em; font-weight: 700; }
 .home-intro p { margin: 8px 0 0; font-size: 16px; line-height: 1.5; color: var(--text-dim); max-width: 44em; }
 
 /* ---------------------------------------------------------------- Home (Trade tab)
@@ -62,12 +62,12 @@
 .action-tabs .carry-direction-tab { flex: 1 1 0; min-height: 44px; }
 .action-title { font-size: 18px; margin: 0 0 8px; }
 .action-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.action-field-label { font-size: 13px; font-weight: 600; color: var(--text-dim); }
+.action-field-label { font-size: 13px; font-weight: 700; color: var(--text-dim); }
 .action-field select { min-height: 44px; border-radius: 12px; padding: 0 12px; border: 1px solid var(--panel-border); background: var(--inset); color: var(--text); font-size: 15px; }
 .action-prices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 4px; }
 .action-prices div { padding: 10px 12px; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--inset); min-width: 0; }
 .action-prices dt { font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }
-.action-prices dd { margin: 0; font-size: 16px; font-weight: 600; }
+.action-prices dd { margin: 0; font-size: 16px; font-weight: 700; }
 .action-card .eligibility { font-size: 14px; margin: 12px 0 12px -8px; }
 .action-foot { font-size: 14px; color: var(--info); line-height: 1.5; margin: 14px 0 0; }
 /* A secondary destination under the card's note (Morpho on Borrow): a link, 44px tall to tap. */
@@ -77,14 +77,14 @@
 .trade-top-head h2 { margin: 0; }
 .trade-top-note { font-size: 13px; color: var(--text-dim); }
 .trade-top-table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-.trade-top-table th { font-size: 12px; font-weight: 600; color: var(--text-dim); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--panel-border); }
+.trade-top-table th { font-size: 12px; font-weight: 700; color: var(--text-dim); text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--panel-border); }
 .trade-top-table td { padding: 8px; border-bottom: 1px solid var(--panel-border); font-size: 15px; vertical-align: middle; }
 .trade-top-table .num { text-align: right; white-space: nowrap; }
 .trade-top-table tr[data-selected] td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .trade-top-stock { display: flex; min-width: 0; align-items: center; gap: 10px; color: var(--text); text-decoration: none; min-height: 44px; }
 .trade-top-stock > span { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
 .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { flex: none; }
-.trade-top-sym { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trade-top-sym { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trade-top-name { font-size: 13px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A recent listing held out of automatic picks (AUTO_PICK_HOLD): ranked by pool like any stock, tagged so a
    day-two IPO doesn't look as settled as the rest (owner, 2026-11-20). Neutral --info, not a market colour. */
@@ -96,7 +96,7 @@
   border: 1px solid currentColor;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 18px;
   white-space: nowrap;
   color: var(--info);
@@ -130,7 +130,7 @@
 /* One link a row up to 1199px: on phones, and beside the card where the stocks column is narrow (never 2 + 1). */
 @media (max-width: 1199px) { .trade-tools-list { grid-template-columns: minmax(0, 1fr); } }
 .trade-tools-list li { display: flex; flex-direction: column; min-width: 0; padding-bottom: 4px; }
-.trade-tools-list .page-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+.trade-tools-list .page-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
 .trade-tools-list li > span { font-size: 14px; line-height: 1.5; color: var(--text-dim); }
 .trade-home-steps { margin-top: 24px; }
 .trade-home-footer .footer-links { margin-bottom: 12px; }

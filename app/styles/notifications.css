@@ -28,7 +28,7 @@
   box-shadow: var(--shadow-pill);
 }
 .bell-head { display: flex; align-items: center; justify-content: space-between; }
-.bell-head h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.bell-head h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
 .bell-sub { margin: 6px 0 14px; font-size: 13px; color: var(--text-dim); }
 .bell-row {
   display: flex;
@@ -38,7 +38,7 @@
   padding: 14px 0;
   border-top: 1px solid var(--panel-border);
 }
-.bell-row-title { font-size: 14px; font-weight: 600; }
+.bell-row-title { font-size: 14px; font-weight: 700; }
 .bell-row-body { margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: var(--text-dim); }
 .bell-always { flex-shrink: 0; font-size: 12.5px; font-weight: 500; color: var(--green); }
 .switch {
@@ -100,7 +100,7 @@
 .toast-success .toast-dot { background: var(--green); }
 .toast-error .toast-dot { background: var(--red); }
 .toast-text { flex: 1; min-width: 0; }
-.toast-title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+.toast-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; }
 .toast-body { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--text-dim); overflow-wrap: anywhere; }
 .toast-link { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 500; color: var(--accent); text-decoration: none; }
 .toast-link:hover { text-decoration: underline; }
