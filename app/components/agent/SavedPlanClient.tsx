@@ -27,6 +27,9 @@ type Props =
   | { state: 'missing' | 'error' }
   | { state: 'ok'; saved: SavedPlan; recheck: Recheck | null; geo: GeoInfo; receipts?: ReceiptView[] };
 
+const UNKNOWN_BUY =
+  'Your wallet sent this buy, but whether it went through couldn’t be read, so it isn’t offered again here. Check your wallet activity or Portfolio first; if nothing was bought, reload this page to try again.';
+
 const ticker = (sym: string) => getStock(sym)?.cashTicker ?? sym;
 
 export function SavedPlanClient(props: Props) {
@@ -59,10 +62,16 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
   // leave a panel open for a stock that stopped passing, or at an older, higher amount.
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
   const [eligible, setEligible] = useState(false);
-  const [buying, setBuying] = useState(false);
+  // `buyTaken`: the wallet took a buy (it stays set when the outcome can't be read: the panel then gives way to a note, so no second buy is offered).
+  // `panelBusy`: the swap panel is preparing, approving or sending; a recheck then could replace it mid-buy.
+  const [buyTaken, setBuying] = useState(false);
+  const [panelBusy, setPanelBusy] = useState(false);
+  const buying = buyTaken || panelBusy;
   // One buy per stock (and one basket) from this page: each closes once bought.
   const [bought, setBought] = useState<string[]>([]);
   const [basketBought, setBasketBought] = useState(false);
+  const [basketUnknown, setBasketUnknown] = useState(false);
+  const [basketMissed, setBasketMissed] = useState<string[]>([]);
   const basket = saved.kind === 'basket' ? saved.brief : null;
   const selected: RecheckedBuy | undefined =
     selectedSymbol && !bought.includes(selectedSymbol) ? recheck?.buys.find((b) => b.symbol === selectedSymbol) : undefined;
@@ -79,7 +88,8 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
           <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={buying} />
           <EligibilityText />
         </label>
-        {eligible ? buy : <p className="geo-note">Tick the box above to review the buy.</p>}
+        {/* A recheck on its way can replace the panel: nothing new can be started in it until it lands. */}
+        {eligible ? <div className="basket-panels" inert={refreshing && !buying}>{buy}</div> : <p className="geo-note">Tick the box above to review the buy.</p>}
       </>
     ) : (
       <p className="geo-note geo-note-blocked">
@@ -172,9 +182,16 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
                 </h3>
                 <p className="geo-note">
                   The swap below gets a fresh quote and runs the usual checks. It starts at the plan’s amount and won’t go above it. If needed, your
-                  wallet asks you to approve exactly the amount you review, then the swap (with Base Account, both in one signature).
+                  wallet asks you to approve exactly the amount you review, then the swap (with Base Account, both in one signature). If you stopped an earlier
+                  try after approving, that approval may still be open: a new try can use it, or revoke it on{' '}
+                  <Link href="/portfolio#approvals" className="emph-link">
+                    Portfolio
+                  </Link>
+                  .
                 </p>
-                {gate(
+                {buyTaken && !panelBusy ? (
+                  <p className="geo-note geo-note-blocked">{UNKNOWN_BUY}</p>
+                ) : gate(
                   <SwapPanel
                     key={`${selected.symbol}-${selected.usd}`}
                     stock={selectedStock}
@@ -184,6 +201,7 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
                     buyOnly
                     source={byBot ? 'telegram' : 'agent'}
                     planId={saved.id}
+                    onBusy={setPanelBusy}
                     onBuyStarted={() => setBuying(true)}
                     onBought={() => {
                       setBuying(false);
@@ -199,8 +217,17 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
             {basket && recheck.basket && (
               <div className="plan-swap" id="plan-link-buy">
                 <h3>Review &amp; buy the basket</h3>
-                {basketBought ? (
-                  <p className="geo-note">Bought from this page. Your stocks are under Portfolio.</p>
+                {basketUnknown ? (
+                  <p className="geo-note geo-note-blocked">
+                    Your wallet sent a swap for this basket, but whether it went through couldn’t be read, so the basket isn’t offered again here. Check your wallet
+                    activity or Portfolio to see what was bought{basketMissed.length > 0 && ` (not bought: ${basketMissed.join(', ')})`}.
+                  </p>
+                ) : basketBought ? (
+                  <p className={basketMissed.length ? 'geo-note geo-note-blocked' : 'geo-note'}>
+                    {basketMissed.length
+                      ? `This basket stopped partway. Not bought: ${basketMissed.join(', ')}. What was bought is under Portfolio, where you can also revoke what the router may still spend.`
+                      : 'Bought from this page. Your stocks are under Portfolio.'}
+                  </p>
                 ) : recheck.basket.ok && basket.basket ? (
                   <>
                     <p className="geo-note">
@@ -218,8 +245,12 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
                         maxLabel="This basket"
                         source={byBot ? 'telegram' : 'agent'}
                         planId={saved.id}
-                        onBusy={setBuying}
-                        onRunDone={() => setBasketBought(true)}
+                        onBusy={setPanelBusy}
+                        onUnknown={() => setBasketUnknown(true)}
+                        onRunDone={(r) => {
+                          setBasketBought(true);
+                          setBasketMissed(r.notBought);
+                        }}
                       />,
                     )}
                   </>

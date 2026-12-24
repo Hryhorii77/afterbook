@@ -50,7 +50,7 @@ export function RouterApprovals() {
       await refetch();
       // The node answering the read may be a block behind the revoke: read once more shortly after.
       setTimeout(() => void refetch(), 4000);
-      notify({ kind: 'tx', tone: 'success', title: `${t.symbol} approval revoked`, body: 'The router can no longer spend it from your wallet.' });
+      notify({ kind: 'tx', tone: 'success', title: `${t.symbol} approval revoked`, body: 'The router can no longer spend it from your wallet.', stay: wallet.hasLeft() });
     });
 
   return (

@@ -12,7 +12,8 @@ import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
 import { basketSellBatchCalls } from '@/lib/swap/basketBatch';
-import { BATCH_FAILED, buildSwap, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
+import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
+import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 
 // Sell a /build basket: a share of whatever the wallet holds of each of its stocks, one KyberSwap
@@ -21,7 +22,7 @@ import { SlippageControl, useSlippage } from '../swap/slippage';
 // skipped when the allowance already covers it). Every leg is built and checked by /api/swap/build
 // like a single sell, rebuilt just before signing and sent only if it still returns at least the
 // "at least" USDC on the review card. A stop states what was sold and offers the rest; nothing
-// retries on its own.
+// retries on its own. Leaving the page stops it as it stops a buy (BasketBuyPanel).
 // A wallet that runs batches atomically on Base (Base Account) signs the whole sale once instead
 // (2026-11-19): one batch of, per stock, its exact approval (only if needed) and its swap, through
 // basketSellBatchCalls, together or not at all. Same freshness rules as BasketBuyPanel's batch.
@@ -54,6 +55,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
     failedTitle: 'Basket sell stopped',
+    leftTitle: 'You left during a basket sale',
   });
 
   const [pct, setPct] = useState('100');
@@ -69,7 +71,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   const [approvedLeft, setApprovedLeft] = useState<BasketLegAmount | null>(null);
   /** Stocks left out of the review because they are worth less than MIN_LEG_USDC (dust costs more in gas). */
   const [dust, setDust] = useState<string[]>([]);
-  useEffect(() => onBusy?.(busy !== null), [busy, onBusy]);
+  useBusySignal(busy !== null, onBusy);
   // A review is only valid for the slippage limit it was built with.
   useEffect(() => setReview(null), [slippageBps]);
   // Nor for another account: switching accounts drops it (a reused swap would pay the old one).
@@ -160,6 +162,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         // Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
+          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], reason: stopReason(e, 'the sale') }));
           throw e;
         }
         setProgress(review.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -171,7 +174,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
       }
       setReview(null);
       void refetchBalances();
-      notify({ kind: 'tx', tone: 'success', title: 'Basket sold', body: status.map((s) => s.text).join(' · ') });
+      notify({ kind: 'tx', tone: 'success', title: 'Basket sold', body: status.map((s) => s.text).join(' · '), stay: wallet.hasLeft() });
     });
 
   const confirm = () =>
@@ -190,23 +193,41 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         const token = stockOf(leg.symbol).tokenAddress;
         status[i] = { ...status[i], status: 'sending' };
         setProgress([...status]);
+        let sentThis = false;
+        // Signed, and not yet known to be mined or reverted: the allowance can still read 0 while it lands.
+        let approvalOpen = false;
+        const approvalReverted = `The ${leg.symbol} approval reverted onchain. It was not sold; only the network fee was paid.`;
+        const reverted = `${leg.symbol}'s swap reverted onchain (its price may have moved past the limit, or a step in the route failed); that stock did not move, only the network fee was paid.`;
         try {
+          wallet.mustBeOnScreen();
           // This stock's own approval: exactly what this leg sells, only the router, never unlimited.
           // This leg's approval block, so its gas measurement waits for a node that has it (sendSwap).
           let approvalBlock: bigint | undefined;
           if ((await wallet.routerAllowance(token)) < leg.amountIn) {
             setBusy(`approve-${i}`);
-            approvalBlock = await wallet.approveExact(token, leg.amountIn, `The ${leg.symbol} approval reverted onchain. It was not sold; only the network fee was paid.`);
+            approvalBlock = await wallet.approveExact(token, leg.amountIn, approvalReverted, () => {
+              approvalOpen = true;
+            });
+            approvalOpen = false;
             setBusy(`pause-${i}`);
             await new Promise((res) => setTimeout(res, LEG_PAUSE_MS));
           }
           // Rebuilt just before signing; sent only if it returns at least the card's "at least" USDC.
           setBusy(`leg-${i}`);
+          wallet.mustBeOnScreen();
           const tx = await buildLeg(leg);
           if (BigInt(tx.minAmountOut) < legFloor(BigInt(reviewed.minAmountOut))) {
             throw new Error(`${leg.symbol}'s price moved below the "at least" amount since your review, so it was not sold.`);
           }
-          const hash = await wallet.sendSwap(tx, `${leg.symbol}'s swap reverted onchain (its price may have moved past the limit, or a step in the route failed); that stock did not move, only the network fee was paid.`, () => setBusy(`confirm-${i}`), approvalBlock);
+          const hash = await wallet.sendSwap(
+            tx,
+            reverted,
+            () => {
+              sentThis = true;
+              setBusy(`confirm-${i}`);
+            },
+            approvalBlock,
+          );
           status[i] = { symbol: leg.symbol, status: 'done', hash, text: `${fmt(leg.amountIn, stockOf(leg.symbol).decimals)} ${leg.symbol} for about ${fmt(tx.quote.amountOut, USDC.decimals, 2)} USDC` };
           setProgress([...status]);
           void logSwapHash(hash);
@@ -220,16 +241,33 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           setRest(legsLeft());
           // Whatever approved it (this run, an earlier one, a reverted approval): show what the router can
           // really still spend of this stock, read now, not what we think we approved.
-          const open = await wallet.routerAllowance(token).catch(() => BigInt(0));
+          const openRead = await wallet.routerAllowance(token).catch(() => null);
+          const open = openRead ?? BigInt(0);
           setApprovedLeft(open > BigInt(0) ? { symbol: leg.symbol, amountIn: open } : null);
           setReview(null);
           void refetchBalances();
+          // The person left: the list above is gone with the page, so the notification has to say it all.
+          if (wallet.hasLeft()) {
+            const msg = (e as Error).message;
+            const maybe = sentThis && msg !== reverted && msg !== SWAP_CANCELLED;
+            throw new LeftPageError(
+              leftBasketText({
+                side: 'sell',
+                done: status.filter((s) => s.status === 'done').map((s) => s.symbol),
+                unknown: maybe ? leg.symbol : null,
+                notDone: legsLeft().map((l) => l.symbol),
+                reason: maybe ? null : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, leg.symbol),
+                approved: open > BigInt(0) ? `${fmt(open, stockOf(leg.symbol).decimals)} ${leg.symbol}` : null,
+                approvalUnread: openRead === null || (approvalOpen && open === BigInt(0) && msg !== approvalReverted) ? leg.symbol : null,
+              }),
+            );
+          }
           throw e;
         }
       }
       setReview(null);
       void refetchBalances();
-      notify({ kind: 'tx', tone: 'success', title: 'Basket sold', body: status.map((s) => s.text).join(' · ') });
+      notify({ kind: 'tx', tone: 'success', title: 'Basket sold', body: status.map((s) => s.text).join(' · '), stay: wallet.hasLeft() });
     });
 
   if (!address) {

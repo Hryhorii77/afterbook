@@ -339,6 +339,8 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                     <EligibilityText />
                   </label>
                   {eligible ? (
+                    // A new basket is loading and will replace this panel: nothing new can be started in it.
+                    <div className="basket-panels" inert={busy && !buying}>
                     <BasketBuyPanel
                       key={`${brief.createdAt}`}
                       legs={brief.basket}
@@ -348,6 +350,7 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                         if (b) setRan(true);
                       }}
                     />
+                    </div>
                   ) : (
                     <p className="geo-note">Tick the box above to review the basket.</p>
                   )}

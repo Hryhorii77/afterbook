@@ -8,10 +8,11 @@ import { USDC } from '@/lib/stocks/tokens';
 import type { BasketLeg } from '@/lib/build/customBasket';
 import { basketAmountProblem, legFloor, splitBasketUsdc, type BasketLegAmount } from '@/lib/swap/basketBuy';
 import { basketBatchCalls } from '@/lib/swap/basketBatch';
+import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
-import { afterFeeReserve, BATCH_FAILED, FEE_RESERVE_NOTE, leavesNoFeeRoom, SWAP_CANCELLED, buildSwap, parseAmount, useSwapWallet, useTokenBalance, useTxRun } from '../swap/useSwapWallet';
+import { afterFeeReserve, BATCH_FAILED, FEE_RESERVE_NOTE, leavesNoFeeRoom, SWAP_CANCELLED, buildSwap, parseAmount, useBusySignal, useSwapWallet, useTokenBalance, useTxRun } from '../swap/useSwapWallet';
 import { GetUsdcGuide } from '../swap/GetUsdcGuide';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 
@@ -20,7 +21,8 @@ import { SlippageControl, useSlippage } from '../swap/slippage';
 // the wallet approves exactly the basket's total for the router once, then signs one swap per leg,
 // each with Afterbook's Builder Code (the wallet steps are useSwapWallet.ts). A leg is rebuilt just before it is signed and only sent if its
 // minimum is at least the "at least" figure on the review card. Anything that stops the run stops
-// it: what was bought is stated, nothing is retried on its own.
+// it: what was bought is stated, nothing is retried on its own. Leaving the page stops it too, before the
+// next wallet request (2026-12-24); a notification then says what was bought (lib/swap/leftPage.ts).
 //
 // One signature (2026-11-17): a wallet that can run a batch atomically on Base (Base Account) gets the
 // approval (if needed) and every swap as one batch (lib/swap/basketBatch.ts); a review over a minute old,
@@ -69,6 +71,7 @@ export function BasketBuyPanel({
   onRunSent,
   onRunDone,
   onRunNothing,
+  onUnknown,
   noRest,
   source = 'basket',
   planId,
@@ -91,6 +94,8 @@ export function BasketBuyPanel({
   onRunDone?: (r: { paidUsd: number; hashes: Hex[]; notBought: string[] }) => void;
   /** The run's first swap was mined and reverted, or cancelled in the wallet: nothing was bought. */
   onRunNothing?: () => void;
+  /** A swap (or the one-signature basket) was sent but its outcome couldn't be read: it may have been bought. */
+  onUnknown?: () => void;
   /** A rule run is one buy: no "Review the rest" after it stops. */
   noRest?: boolean;
   /** For the swap metrics only (lib/swap/swapLog.ts): 'agent' on an agent's saved plan link, 'telegram' on one from the bot's /plan. */
@@ -109,6 +114,7 @@ export function BasketBuyPanel({
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
     failedTitle: 'Basket buy stopped',
+    leftTitle: 'You left during a basket buy',
   });
 
   const [amount, setAmount] = useState(defaultUsd != null && Number.isFinite(defaultUsd) && defaultUsd > 0 ? String(Math.floor(defaultUsd * 100) / 100) : '100');
@@ -122,7 +128,7 @@ export function BasketBuyPanel({
   /** A swap was sent whose outcome couldn't be read (it may have bought): the run isn't "nothing bought". */
   const [maybeSent, setMaybeSent] = useState(false);
   // Lets the page lock its Buy/Sell switch and eligibility box while a run is asking the wallet.
-  useEffect(() => onBusy?.(busy !== null), [busy, onBusy]);
+  useBusySignal(busy !== null, onBusy);
   // A review is only valid for the slippage limit it was built with.
   useEffect(() => setReview(null), [slippageBps]);
   // ...and for the account it was built for (each swap pays that account).
@@ -216,10 +222,14 @@ export function BasketBuyPanel({
         // bought. Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
+          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], reason: stopReason(e, 'the basket') }));
           throw e;
         }
         setProgress(review.legs.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
-        if (msg !== BATCH_FAILED) setMaybeSent(true);
+        if (msg !== BATCH_FAILED) {
+          setMaybeSent(true);
+          onUnknown?.();
+        }
         setReview(null);
         void refetchBalance();
         throw e;
@@ -228,7 +238,7 @@ export function BasketBuyPanel({
       void refetchBalance();
       // Bookkeeping only (an agent's plan link closes its basket after one buy; a rule run never batches).
       onRunDone?.({ paidUsd: Number(total) / 1e6, hashes, notBought: [] });
-      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · ') });
+      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · '), stay: wallet.hasLeft() });
     });
 
   const confirm = () =>
@@ -247,11 +257,28 @@ export function BasketBuyPanel({
       if (allowance < total) {
         // From the moment it is signed the router may spend the total, so a stop before any leg is bought still says so.
         const approvalReverted = 'The USDC approval reverted onchain. Nothing was bought; only the network fee was paid.';
+        let approvalSigned = false;
         try {
-          approvalBlock = await wallet.approveExact(USDC.address, total, approvalReverted, () => setApprovedFor(review.legs.map((l) => l.plan)));
+          approvalBlock = await wallet.approveExact(USDC.address, total, approvalReverted, () => {
+            approvalSigned = true;
+            setApprovedFor(review.legs.map((l) => l.plan));
+          });
         } catch (e) {
           // A mined revert means the router was never approved: don't say it may still spend the USDC.
-          if ((e as Error).message === approvalReverted) setApprovedFor(null);
+          const reverted = (e as Error).message === approvalReverted;
+          if (reverted) setApprovedFor(null);
+          // The person left: the notification has to say nothing was bought, and what the router may still spend.
+          if (wallet.hasLeft()) {
+            throw new LeftPageError(
+              leftBasketText({
+                side: 'buy',
+                done: [],
+                notDone: review.legs.map((l) => l.plan.symbol),
+                reason: reverted ? 'The USDC approval reverted onchain; only the network fee was paid' : stopReason(e, 'the approval'),
+                approved: approvalSigned && !reverted ? `${fmt(total, USDC.decimals, 2)} USDC` : null,
+              }),
+            );
+          }
           throw e;
         }
       }
@@ -273,6 +300,7 @@ export function BasketBuyPanel({
           // Rebuilt just before signing (prices move between legs). Sent only if it is the same trade
           // with a minimum at or above the review card's "at least" figure for this leg.
           setBusy(`leg-${i}`);
+          wallet.mustBeOnScreen();
           const tx = await buildLeg(leg);
           if (BigInt(tx.minAmountOut) < legFloor(BigInt(reviewed.minAmountOut))) {
             throw new Error(`${leg.symbol}'s price moved below the "at least" amount since your review, so it was not bought.`);
@@ -310,7 +338,10 @@ export function BasketBuyPanel({
           const msg = (e as Error).message;
           const failedForSure = msg === reverted || msg === SWAP_CANCELLED;
           const maybe = sentThis && !failedForSure ? (sentThis as Hex) : null;
-          if (maybe) setMaybeSent(true);
+          if (maybe) {
+            setMaybeSent(true);
+            onUnknown?.();
+          }
           if (minedHashes.length || maybe) {
             onRunDone?.({
               paidUsd: Number(paidRaw + (maybe ? leg.amountIn : BigInt(0))) / 1e6,
@@ -320,6 +351,21 @@ export function BasketBuyPanel({
           } else if (firstSent && failedForSure) {
             onRunNothing?.();
           }
+          // The person left: the list above is gone with the page, so the notification has to say it all.
+          if (wallet.hasLeft()) {
+            const left = legsLeft();
+            const open = left.reduce((s, l) => s + l.amountIn, BigInt(0));
+            throw new LeftPageError(
+              leftBasketText({
+                side: 'buy',
+                done: status.filter((s) => s.status === 'done').map((s) => s.symbol),
+                unknown: maybe ? leg.symbol : null,
+                notDone: left.map((l) => l.symbol),
+                reason: maybe ? null : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, leg.symbol),
+                approved: open > BigInt(0) ? `${fmt(open, USDC.decimals, 2)} USDC` : null,
+              }),
+            );
+          }
           throw e;
         }
       }
@@ -327,7 +373,7 @@ export function BasketBuyPanel({
       setReview(null);
       setApprovedFor(null);
       void refetchBalance();
-      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · ') });
+      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · '), stay: wallet.hasLeft() });
     });
 
   if (!address) {

@@ -67,6 +67,8 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
   const [result, setResult] = useState<{ plan: Plan; explanation: string; explainedBy: 'claude' | 'fixed' } | null>(null);
   const [selected, setSelected] = useState<PlanLeg | null>(null);
   const [eligible, setEligible] = useState(false);
+  /** The swap panel is preparing, approving or sending: nothing here may replace it until it ends. */
+  const [buying, setBuying] = useState(false);
   const [log, setLog] = useState<LoggedPlan[]>([]);
   const [mode, setMode] = useState<'pick' | 'brief'>('pick');
   const resultRef = useRef<HTMLElement>(null);
@@ -282,7 +284,7 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
           <small>Claude reads this when explaining; it never changes the numbers or the limits.</small>
         </label>
         <div className="basket-row">
-          <button type="submit" className="btn" disabled={busy}>
+          <button type="submit" className="btn" disabled={busy || buying}>
             {busy ? 'Checking…' : 'Make the plan'}
           </button>
         </div>
@@ -303,7 +305,7 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
               <PlanLegCard key={leg.symbol} leg={leg}>
                 {leg.verdict === 'buy' && (
                   <div className="basket-row">
-                    <button type="button" className="btn btn-secondary" onClick={() => review(leg)}>
+                    <button type="button" className="btn btn-secondary" disabled={buying} onClick={() => review(leg)}>
                       Review {usd(leg.usd ?? 0, 0)} of {leg.symbol}
                     </button>
                   </div>
@@ -324,11 +326,11 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
               {geo.nonUs === true ? (
                 <>
                   <label className="eligibility">
-                    <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
+                    <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={buying} />
                     <EligibilityText />
                   </label>
                   {eligible ? (
-                    <SwapPanel key={`${selected.symbol}-${selected.usd}`} stock={selectedStock} defaultUsd={selected.usd} source="plan" />
+                    <SwapPanel key={`${selected.symbol}-${selected.usd}`} stock={selectedStock} defaultUsd={selected.usd} source="plan" onBusy={setBuying} />
                   ) : (
                     <p className="geo-note">Tick the box above to review the buy.</p>
                   )}

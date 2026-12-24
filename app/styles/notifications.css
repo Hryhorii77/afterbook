@@ -119,6 +119,10 @@
 .toast-close:hover { color: var(--text); background: var(--overlay-3); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } .switch, .switch-knob { transition: none; } }
+/* Above the tab bar: some toasts stay until dismissed (2026-12-24). */
+@media (max-width: 900px) {
+  .toaster { bottom: calc(var(--tab-bar-h) + 12px + env(safe-area-inset-bottom)); }
+}
 @media (max-width: 640px) {
   .bell-panel { top: 64px; right: 12px; }
   .toaster { left: 16px; right: 16px; width: auto; }

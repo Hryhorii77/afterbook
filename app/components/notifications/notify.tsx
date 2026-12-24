@@ -14,6 +14,8 @@ export interface ToastInput {
   title: string;
   body?: string;
   href?: string;
+  /** Stays until it is dismissed: news about the visitor's own money that they must not miss. */
+  stay?: boolean;
 }
 export interface Toast extends ToastInput {
   id: number;
@@ -31,6 +33,19 @@ const PREFS_KEY = 'afterbook-notify';
 const MAX_VISIBLE = 3;
 const TOAST_MS = 7000;
 const MAX_RECENT = 6;
+
+/** At most MAX_VISIBLE toasts, the oldest going first. One that stays is never removed for a newer one: when only
+ *  those are left, a market alert isn't shown (the bell still lists it) and news of a transaction goes over the limit. */
+export function makeRoom(list: Toast[]): Toast[] {
+  const out = [...list];
+  if (out.at(-1)?.kind === 'activity' && out.filter((t) => t.stay).length >= MAX_VISIBLE) out.pop();
+  while (out.length > MAX_VISIBLE) {
+    const older = out.slice(0, -1).findIndex((t) => !t.stay);
+    if (older < 0) break;
+    out.splice(older, 1);
+  }
+  return out;
+}
 
 interface NotifyValue {
   liveOn: boolean;
@@ -95,8 +110,8 @@ export function NotifyProvider({ children }: { children: React.ReactNode }) {
       // The switch only governs live market alerts; transactions always show.
       if (input.kind === 'activity' && !liveRef.current) return;
       const id = nextId.current++;
-      setToasts((list) => [...list.slice(-(MAX_VISIBLE - 1)), { ...input, id, tone: input.tone ?? 'info' }]);
-      timers.current.set(id, setTimeout(() => dismiss(id), TOAST_MS));
+      setToasts((list) => makeRoom([...list, { ...input, id, tone: input.tone ?? 'info' }]));
+      if (!input.stay) timers.current.set(id, setTimeout(() => dismiss(id), TOAST_MS));
       if (input.kind === 'activity') {
         setRecent((list) => [{ id, at: Date.now(), title: input.title, body: input.body, href: input.href }, ...list].slice(0, MAX_RECENT));
       }

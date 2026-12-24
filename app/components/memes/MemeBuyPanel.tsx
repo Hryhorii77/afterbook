@@ -36,7 +36,7 @@ export function MemeBuyPanel({ meme, stock }: { meme: { address: `0x${string}`; 
   const amountKey = amountIn?.toString() ?? '';
   const { quote, quoteError, clearQuote } = useLiveQuote(amountKey ? `/api/swap/quote?meme=${meme.address}&payWith=${inToken.param}&amountIn=${amountKey}` : null);
 
-  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset } = useReviewedSwap({
+  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, hasLeft } = useReviewedSwap({
     build: async () => {
       const tx = await buildSwap({ meme: meme.address, payWith: inToken.param, payToken: inToken.address, amountIn: amountKey, account: address, slippageBps });
       // The server already checked the calldata; this also checks that it is this buy.
@@ -51,6 +51,7 @@ export function MemeBuyPanel({ meme, stock }: { meme: { address: `0x${string}`; 
       declinedTitle: 'Buy declined',
       declinedBody: 'Nothing was submitted.',
       failedTitle: 'Buy failed',
+      leftTitle: 'You left during a buy',
       approvalReverted: `The ${inToken.symbol} approval reverted onchain. Nothing was bought; only the network fee was paid.`,
       reverted: `The buy reverted onchain (the price may have moved past your ${slippageBps / 100}% limit, or a step in the route failed). Nothing was bought; only the network fee was paid.`,
     },
@@ -58,7 +59,7 @@ export function MemeBuyPanel({ meme, stock }: { meme: { address: `0x${string}`; 
       const text = `Bought ${meme.symbol} with ${fmt(tx.quote.amountIn, inToken.decimals)} ${inToken.symbol}.`;
       setDone({ hash, text });
       setAmount('');
-      notify({ kind: 'tx', tone: 'success', title: `Bought ${meme.symbol}`, body: text });
+      notify({ kind: 'tx', tone: 'success', title: `Bought ${meme.symbol}`, body: text, stay: hasLeft() });
       void refetchBalance();
       void logSwapHash(hash);
     },
