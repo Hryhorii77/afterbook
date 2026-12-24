@@ -39,7 +39,7 @@ import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } fr
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
-import { LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
+import { AfterSigningError, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -122,6 +122,23 @@ export async function buildSwap(body: {
   return tx;
 }
 
+/** Whether the panel using this is still on screen. A run is a chain of awaits that outlives its component, so every
+ *  wallet request calls `mustBeOnScreen` right before asking, with no `await` in between. */
+export function useOnScreen(text = LEFT_PAGE, href?: string) {
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
+  const hasLeft = () => !onScreen.current;
+  const mustBeOnScreen = (said = text) => {
+    if (hasLeft()) throw new LeftPageError(said, href);
+  };
+  return { hasLeft, mustBeOnScreen };
+}
+
 /** The connected wallet's balance of one token on Base. */
 export function useTokenBalance(token: `0x${string}`) {
   const { address } = useAccount();
@@ -149,19 +166,7 @@ export function useSwapWallet() {
   const { data: caps } = useCapabilities({ chainId: base.id, query: { enabled: !!address, retry: false, staleTime: 60_000 } });
   const canBatch = !!address && canBatchAtomically(caps);
 
-  // Whether the panel using this is still on screen. A run is a chain of awaits that outlives its component, so every
-  // wallet request below checks it right before asking.
-  const onScreen = useRef(true);
-  useEffect(() => {
-    onScreen.current = true;
-    return () => {
-      onScreen.current = false;
-    };
-  }, []);
-  const hasLeft = () => !onScreen.current;
-  const mustBeOnScreen = () => {
-    if (hasLeft()) throw new LeftPageError(LEFT_PAGE);
-  };
+  const { hasLeft, mustBeOnScreen } = useOnScreen();
 
   const client = () => {
     if (!publicClient) throw new Error('Base is not reachable right now. Try again in a moment.');
@@ -393,7 +398,8 @@ export interface RunTexts {
   declined: string;
   declinedTitle: string;
   declinedBody: string;
-  failedTitle: string;
+  /** One title, or one per run label. */
+  failedTitle: string | ((label: string) => string);
   /** Said at once when the panel goes away mid-run (not a /rules single buy, whose panel closes itself once the swap is sent). */
   leftTitle?: string;
 }
@@ -457,12 +463,12 @@ export function useTxRun(texts: RunTexts) {
       const left = e instanceof LeftPageError;
       // The error line went with the panel: this notification is all the person has, so it waits for them.
       const stay = gone.current && label !== 'review';
-      const declined = !left && /reject|denied/i.test(msg);
+      const declined = !left && !(e instanceof AfterSigningError) && /reject|denied/i.test(msg);
       setError(declined ? texts.declined : msg);
       notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
-          : { kind: 'tx', tone: 'error', title: texts.failedTitle, body: msg, stay, ...(left ? { href: '/portfolio#approvals' } : {}) },
+          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label), body: msg, stay, ...(left ? { href: e.href } : {}) },
       );
     } finally {
       going.current = null;
@@ -470,7 +476,12 @@ export function useTxRun(texts: RunTexts) {
     }
   };
 
-  return { busy, setBusy, error, setError, run };
+  /** The outcome is known and told; the run only re-reads the page now, so leaving is no longer leaving it part way. */
+  const settled = () => {
+    going.current = null;
+  };
+
+  return { busy, setBusy, error, setError, run, settled };
 }
 
 /** Live price preview for a single swap: debounced on typing, refreshed every 15 s. `path` is the
