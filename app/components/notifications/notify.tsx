@@ -34,12 +34,15 @@ const MAX_VISIBLE = 3;
 const TOAST_MS = 7000;
 const MAX_RECENT = 6;
 
-/** At most MAX_VISIBLE toasts: the oldest goes first, one that stays only when all of them stay. */
+/** At most MAX_VISIBLE toasts, the oldest going first. One that stays is never removed for a newer one: when only
+ *  those are left, a market alert isn't shown (the bell still lists it) and news of a transaction goes over the limit. */
 export function makeRoom(list: Toast[]): Toast[] {
   const out = [...list];
+  if (out.at(-1)?.kind === 'activity' && out.filter((t) => t.stay).length >= MAX_VISIBLE) out.pop();
   while (out.length > MAX_VISIBLE) {
-    const i = out.slice(0, -1).findIndex((t) => !t.stay);
-    out.splice(Math.max(i, 0), 1);
+    const older = out.slice(0, -1).findIndex((t) => !t.stay);
+    if (older < 0) break;
+    out.splice(older, 1);
   }
   return out;
 }

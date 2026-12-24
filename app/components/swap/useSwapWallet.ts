@@ -39,7 +39,7 @@ import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } fr
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
-import { LEFT_PAGE, LeftPageError } from '@/lib/swap/leftPage';
+import { LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -169,6 +169,7 @@ export function useSwapWallet() {
   };
 
   const ensureBase = async () => {
+    mustBeOnScreen(); // the switch is a wallet request too
     if (chainId !== base.id) await switchChainAsync({ chainId: base.id });
   };
 
@@ -372,8 +373,12 @@ export function useSwapWallet() {
 
   /** Sets the router's allowance for `token` back to zero (Portfolio's Revoke): approve(router, 0). */
   const revokeRouter = async (token: `0x${string}`, revertedMessage: string, onSigned?: () => void) => {
-    await ensureBase();
-    await approveExact(token, BigInt(0), revertedMessage, onSigned);
+    try {
+      await ensureBase();
+      await approveExact(token, BigInt(0), revertedMessage, onSigned);
+    } catch (e) {
+      throw e instanceof LeftPageError ? new LeftPageError(LEFT_REVOKE) : e;
+    }
   };
 
   /** Whether `tx` needs an exact approval before its swap: never for ETH, else when the router can't already spend its amount. */
@@ -405,6 +410,18 @@ export const ROUTE_WOULD_FAIL =
   'This swap would fail right now: it reverts in a dry run on Base, even with a fresh route. Nothing was sent, so it cost no network fee. Try again in a moment.';
 export const ROUTE_WOULD_FAIL_AFTER_APPROVAL =
   'This swap would fail right now: it reverts in a dry run on Base, even with a fresh route, so it wasn’t sent. Only the approval went through; it stays for your next try (no approval needed then). Try again in a moment.';
+
+/** Tells the page a panel is busy, and that it no longer is, also when the panel goes away mid-run (its last state change
+ *  then reaches nothing, which would leave the page locked). */
+export function useBusySignal(isBusy: boolean, onBusy?: (busy: boolean) => void) {
+  const latest = useRef(onBusy);
+  latest.current = onBusy;
+  useEffect(() => {
+    if (!isBusy) return;
+    latest.current?.(true);
+    return () => latest.current?.(false);
+  }, [isBusy]);
+}
 
 /** Busy label, error line and the try/catch every panel wraps a wallet run in. */
 export function useTxRun(texts: RunTexts) {
@@ -618,11 +635,17 @@ export function useReviewedSwap(opts: {
         stale = true;
         approvalDone = true;
       }
-      if (stale) tx = await rebuildAgainst(review, approvalDone);
-      tx = await passDryRun(tx, review, false, approvalDone, approvalBlock);
+      let sent: Hex | null = null;
+      // Left after the approval, then the swap ended before it was sent (declined, the price moved): say the approval is open.
+      const ended = (e: unknown) => (approvalDone && !sent && wallet.hasLeft() && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e)) : e);
+      try {
+        if (stale) tx = await rebuildAgainst(review, approvalDone);
+        tx = await passDryRun(tx, review, false, approvalDone, approvalBlock);
+      } catch (e) {
+        throw ended(e);
+      }
 
       setBusy('swap');
-      let sent: Hex | null = null;
       let hash: Hex;
       try {
         hash = await wallet.sendSwap(
@@ -645,7 +668,7 @@ export function useReviewedSwap(opts: {
           opts.onSendFailed?.(tx, sent);
           opts.onStartFailed?.(tx);
         }
-        throw e;
+        throw ended(e);
       }
       opts.onSwapped(tx, hash);
     });
@@ -657,5 +680,5 @@ export function useReviewedSwap(opts: {
     setDone(null);
   };
 
-  return { address: wallet.address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature, canBatch: wallet.canBatch };
+  return { address: wallet.address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature, canBatch: wallet.canBatch, hasLeft: wallet.hasLeft };
 }

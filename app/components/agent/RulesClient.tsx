@@ -169,6 +169,9 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   useEffect(() => {
     rbActiveRef.current = rbActive;
   }, [rbActive]);
+  /** A single-stock run's swap panel is preparing, approving or sending: nothing on the page may replace it until it ends. */
+  const [swapBusy, setSwapBusy] = useState(false);
+  const runBusy = rbActive !== null || swapBusy;
   const [revertNote, setRevertNote] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [backupNote, setBackupNote] = useState<string | null>(null);
@@ -420,6 +423,15 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     if (rbCheck?.ruleId === rule.id) setRbCheck(null);
   };
 
+  // Closes the check on screen only if it is still this run's: another run may be being bought by the time this one is mined.
+  const shownCheck = useRef(check);
+  shownCheck.current = check;
+  const closeCheck = (rule: Rule, slot: string) => {
+    if (shownCheck.current?.ruleId !== rule.id || shownCheck.current.slot !== slot) return;
+    setCheck(null);
+    setEligible(false);
+  };
+
   // One buy per run. The run is saved as pending the moment the wallet sends the swap (a closed tab then
   // can't make it look due again), becomes bought once mined, and the check closes so it can't be bought
   // twice; a mined revert puts the run back to due.
@@ -428,8 +440,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   };
   const bought = (rule: Rule, slot: string) => (paid: number, hash: Hex) => {
     addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'bought', usd: Math.round(paid * 100) / 100, hash });
-    setCheck(null);
-    setEligible(false);
+    closeCheck(rule, slot);
     setJustBought({ symbol: rule.symbol, usd: Math.round(paid * 100) / 100, hash });
   };
   const dropRun = useCallback(
@@ -441,8 +452,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   );
   const reverted = (rule: Rule, slot: string) => () => {
     dropRun(rule.id, slot);
-    setCheck(null);
-    setEligible(false);
+    closeCheck(rule, slot);
     setRevertNote(`The ${rule.symbol} buy reverted onchain or was cancelled in your wallet, so nothing was bought. The run is due again; check it again to retry.`);
   };
 
@@ -563,9 +573,12 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   // The swap is shown only while the checked run is still due: once it is pending or bought (by this tab,
   // another tab, or the chain check), a second buy for it is impossible.
   const checkDue = !!check && checkedState?.kind === 'due' && checkedState.slot === check.slot;
-  // A swap already sent from this check stays on screen until it is mined, however old the check is.
+  // A buy going on here keeps its panel however old the check gets (or the day turns), unless the run was recorded, e.g.
+  // bought in another tab: then the panel goes, and the buy stops before its next wallet request.
+  const checkTaken = !!check && runs.some((r) => r.ruleId === check.ruleId && r.slot === check.slot);
+  const checkGone = !checkDue && !(swapBusy && !checkTaken);
   const checkStale =
-    !!check && !checkPending && (!checkedRule || checkedRule.paused || now - check.checkedAt > CHECK_FRESH_MS || (today !== '' && localDayKey(new Date(check.checkedAt)) !== today));
+    !!check && !checkPending && !swapBusy && (!checkedRule || checkedRule.paused || now - check.checkedAt > CHECK_FRESH_MS || (today !== '' && localDayKey(new Date(check.checkedAt)) !== today));
 
   // The rebalance run on screen: buy while due and fresh (and for the same wallet), or while this tab is
   // in the middle of buying it; otherwise say why not.
@@ -634,11 +647,11 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                     {isRebalance(rule) && !account ? (
                       <WalletConnectButton />
                     ) : (
-                      <button type="button" className="btn" disabled={checking !== null || rbActive !== null} onClick={() => runCheck(rule)}>
+                      <button type="button" className="btn" disabled={checking !== null || runBusy} onClick={() => runCheck(rule)}>
                         {checking === rule.id ? 'Checking…' : check?.ruleId === rule.id || rbCheck?.ruleId === rule.id ? 'Check again' : 'Check this run'}
                       </button>
                     )}
-                    <button type="button" className="btn btn-secondary" disabled={rbActive !== null} onClick={() => skip(rule, st.slot)}>
+                    <button type="button" className="btn btn-secondary" disabled={runBusy} onClick={() => skip(rule, st.slot)}>
                       Skip this run
                     </button>
                   </div>
@@ -713,7 +726,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                 </p>
               </div>
 
-              {checkPending || !checkDue ? (
+              {checkPending || checkGone ? (
                 <p className="geo-note">
                   {checkPending ? 'Your wallet sent this run’s buy; it’s waiting to confirm and counts toward the rule’s cap.' : 'This run is no longer due (bought, skipped or paused).'}{' '}
                   {(() => {
@@ -742,7 +755,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                   {geo.nonUs === true ? (
                     <>
                       <label className="eligibility">
-                        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
+                        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={swapBusy} />
                         <EligibilityText />
                       </label>
                       {eligible ? (
@@ -753,6 +766,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                           source="rule"
                           buyOnly
                           maxUsd={check.budgetUsd}
+                          onBusy={setSwapBusy}
                           onBuySent={sent(checkedRule, check.slot)}
                           onBought={bought(checkedRule, check.slot)}
                           onBuyReverted={reverted(checkedRule, check.slot)}
@@ -837,13 +851,13 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                       </button>
                     )}
                     {st?.kind !== 'finished' && (
-                      <button type="button" className="btn btn-secondary" disabled={rbActive !== null} onClick={() => setPaused(rule.id, !rule.paused)}>
+                      <button type="button" className="btn btn-secondary" disabled={runBusy} onClick={() => setPaused(rule.id, !rule.paused)}>
                         {rule.paused ? 'Resume' : 'Pause'}
                       </button>
                     )}
                     {confirmDelete === rule.id ? (
                       <>
-                        <button type="button" className="btn" disabled={rbActive !== null} onClick={() => remove(rule.id)}>
+                        <button type="button" className="btn" disabled={runBusy} onClick={() => remove(rule.id)}>
                           Delete the rule
                         </button>
                         <button type="button" className="btn btn-secondary" onClick={() => setConfirmDelete(null)}>
@@ -851,7 +865,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                         </button>
                       </>
                     ) : (
-                      <button type="button" className="btn btn-secondary" disabled={rbActive !== null} onClick={() => setConfirmDelete(rule.id)}>
+                      <button type="button" className="btn btn-secondary" disabled={runBusy} onClick={() => setConfirmDelete(rule.id)}>
                         Delete
                       </button>
                     )}
@@ -1082,7 +1096,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
           <button type="button" className="btn btn-secondary" disabled={!loaded} onClick={doExport}>
             Export
           </button>
-          <button type="button" className="btn btn-secondary" disabled={!loaded || rbActive !== null} onClick={() => fileRef.current?.click()}>
+          <button type="button" className="btn btn-secondary" disabled={!loaded || runBusy} onClick={() => fileRef.current?.click()}>
             Import
           </button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => void doImport(e.target.files?.[0])} />

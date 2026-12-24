@@ -8,7 +8,7 @@ import { NO_MARKET_LABEL, noMarketText } from '@/lib/market/liquidity';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { fmt, logSwapHash, usd, venueNames } from './swapClient';
 import { useNotify } from '../notifications/notify';
-import { afterFeeReserve, buildSwap, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useLiveQuote, useReviewedSwap, useTokenBalance } from './useSwapWallet';
+import { afterFeeReserve, buildSwap, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useBusySignal, useLiveQuote, useReviewedSwap, useTokenBalance } from './useSwapWallet';
 import { GetUsdcGuide } from './GetUsdcGuide';
 import { useShareRatio } from './useShareRatio';
 import { quoteTokenUsd, shareNoteText, sharesText } from '@/lib/stocks/shareRatio';
@@ -41,6 +41,7 @@ export function SwapPanel({
   onBuyReverted,
   onBuyStarted,
   onBuyFailed,
+  onBusy,
   oneSignature = true,
   planId,
   noMarket = false,
@@ -59,6 +60,9 @@ export function SwapPanel({
    *  that nothing was bought. */
   onBuyStarted?: () => void;
   onBuyFailed?: () => void;
+  /** True from the start of a review or a confirm until it ends (or the panel goes). A page that could replace this panel
+   *  on its own (a refresh, a check that got old) must not while it is true: the run stops at its next wallet step. */
+  onBusy?: (busy: boolean) => void;
   /** With a wallet that can batch atomically (Base Account): the exact approval and the swap as one signature.
    *  Off whenever a caller needs the swap's hash before it is mined (`onBuySent`, /rules' pending run). */
   oneSignature?: boolean;
@@ -110,7 +114,7 @@ export function SwapPanel({
   const ethShort = payEth && amountIn !== null && balance !== undefined && amountIn <= balance && amountIn + ethReserve > balance;
   const ethTooLittle = payEth && balance !== undefined && balance > BigInt(0) && ethAfterReserve(balance, ethReserve) === BigInt(0);
 
-  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc } = useReviewedSwap({
+  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc, hasLeft } = useReviewedSwap({
     oneSignature: oneSignature && !onBuySent,
     build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps, source, ...(planId ? { planId } : {}), ...(payEth ? { payWith: 'ETH' } : {}) }),
     sameTrade: (tx, reviewed) => tx.quote.amountIn === reviewed.quote.amountIn && tx.quote.symbol === reviewed.quote.symbol && tx.quote.side === reviewed.quote.side && tx.tokenIn === reviewed.tokenIn,
@@ -142,13 +146,15 @@ export function SwapPanel({
         : `Sold ${fmt(tx.quote.amountIn, stock.decimals)} ${stock.symbol} for USDC.`;
       setDone({ hash, text });
       setAmount('');
-      notify({ kind: 'tx', tone: 'success', title: side === 'buy' ? `Bought ${stock.symbol}` : `Sold ${stock.symbol}`, body: text });
+      notify({ kind: 'tx', tone: 'success', title: side === 'buy' ? `Bought ${stock.symbol}` : `Sold ${stock.symbol}`, body: text, stay: hasLeft() });
       void refetchBalance();
       void logSwapHash(hash);
       // The exact USDC reviewed and paid, not KyberSwap's USD estimate.
       if (tx.quote.side === 'buy') onBought?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), hash);
     },
   });
+
+  useBusySignal(busy !== null, onBusy);
 
   // Reset when the stock or direction changes; a review is only valid for what it was built for.
   useEffect(() => {

@@ -6,7 +6,21 @@
 export class LeftPageError extends Error {}
 
 /** For any wallet step: one transaction may already be signed (an approval), this one was never asked for. */
-export const LEFT_PAGE = 'You left before this step, so your wallet wasn’t asked for it and it wasn’t sent. An approval you already signed stays until it is used or revoked.';
+export const LEFT_PAGE = 'This panel was closed before this step, so your wallet wasn’t asked for it and it wasn’t sent. An approval you already signed stays until it is used or revoked.';
+
+/** The same for Portfolio's Revoke, which has no earlier approval of its own to mention. */
+export const LEFT_REVOKE = 'This panel was closed before your wallet was asked, so nothing was sent and the router’s approval is unchanged. You can revoke it on Portfolio.';
+
+/** Why a basket run ended, for `leftBasketText`; null when it was the leaving itself. `what` is the step ("the approval", "NVDAc"). */
+export function stopReason(e: unknown, what: string): string | null {
+  if (e instanceof LeftPageError) return null;
+  const msg = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message ?? 'It failed';
+  return /reject|denied/i.test(msg) ? `You declined ${what} in your wallet` : msg;
+}
+
+/** A single swap that ended after its approval was mined and the person had left: the approval is still open. */
+export const leftAfterApproval = (e: unknown) =>
+  `${stopReason(e, 'the swap')!.replace(/\.?$/, '.')} The swap wasn’t sent, but the approval you signed stays until it is used or revoked; you can revoke it on Portfolio.`;
 
 const list = (symbols: string[]) => symbols.join(', ');
 

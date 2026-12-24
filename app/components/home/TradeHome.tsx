@@ -52,6 +52,8 @@ export default function TradeHome({
 }) {
   const [tape, setTape] = useState(initialTape);
   const geo = initialGeo;
+  /** The stock whose swap panel is preparing, approving or sending right now. */
+  const swapping = useRef<string | null>(null);
 
   // Same 20 s refresh as the tape page; a failed fetch keeps the last good tape.
   useEffect(() => {
@@ -61,7 +63,10 @@ export default function TradeHome({
         const res = await fetch('/api/tape');
         if (!res.ok) return;
         const next = (await res.json()) as TapeResult;
-        if (alive && Array.isArray(next.rows) && next.rows.length > 0) setTape(next);
+        if (!alive || !Array.isArray(next.rows) || next.rows.length === 0) return;
+        // A refresh that misses the stock being swapped would replace its panel mid-buy: keep the last tape.
+        if (swapping.current && !next.rows.some((r) => r.symbol === swapping.current)) return;
+        setTape(next);
       } catch {
         // keep the last tape
       }
@@ -283,7 +288,7 @@ export default function TradeHome({
                     <EligibilityText />
                   </label>
                   {unlocked ? (
-                    <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} />
+                    <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} onBusy={(b) => (swapping.current = b ? stock.symbol : null)} />
                   ) : (
                     <p className="geo-note">Tick the box above to {row.noMarket ? 'sell' : 'buy or sell'} {row.cashTicker}.</p>
                   )}

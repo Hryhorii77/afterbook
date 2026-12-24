@@ -12,8 +12,8 @@ import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
 import { basketSellBatchCalls } from '@/lib/swap/basketBatch';
-import { LeftPageError, leftBasketText } from '@/lib/swap/leftPage';
-import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
+import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
+import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 
 // Sell a /build basket: a share of whatever the wallet holds of each of its stocks, one KyberSwap
@@ -71,7 +71,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   const [approvedLeft, setApprovedLeft] = useState<BasketLegAmount | null>(null);
   /** Stocks left out of the review because they are worth less than MIN_LEG_USDC (dust costs more in gas). */
   const [dust, setDust] = useState<string[]>([]);
-  useEffect(() => onBusy?.(busy !== null), [busy, onBusy]);
+  useBusySignal(busy !== null, onBusy);
   // A review is only valid for the slippage limit it was built with.
   useEffect(() => setReview(null), [slippageBps]);
   // Nor for another account: switching accounts drops it (a reused swap would pay the old one).
@@ -162,6 +162,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         // Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
+          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], reason: stopReason(e, 'the sale') }));
           throw e;
         }
         setProgress(review.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -193,6 +194,9 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         status[i] = { ...status[i], status: 'sending' };
         setProgress([...status]);
         let sentThis = false;
+        // Signed, and not yet known to be mined or reverted: the allowance can still read 0 while it lands.
+        let approvalOpen = false;
+        const approvalReverted = `The ${leg.symbol} approval reverted onchain. It was not sold; only the network fee was paid.`;
         const reverted = `${leg.symbol}'s swap reverted onchain (its price may have moved past the limit, or a step in the route failed); that stock did not move, only the network fee was paid.`;
         try {
           wallet.mustBeOnScreen();
@@ -201,7 +205,10 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           let approvalBlock: bigint | undefined;
           if ((await wallet.routerAllowance(token)) < leg.amountIn) {
             setBusy(`approve-${i}`);
-            approvalBlock = await wallet.approveExact(token, leg.amountIn, `The ${leg.symbol} approval reverted onchain. It was not sold; only the network fee was paid.`);
+            approvalBlock = await wallet.approveExact(token, leg.amountIn, approvalReverted, () => {
+              approvalOpen = true;
+            });
+            approvalOpen = false;
             setBusy(`pause-${i}`);
             await new Promise((res) => setTimeout(res, LEG_PAUSE_MS));
           }
@@ -249,9 +256,9 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
                 done: status.filter((s) => s.status === 'done').map((s) => s.symbol),
                 unknown: maybe ? leg.symbol : null,
                 notDone: legsLeft().map((l) => l.symbol),
-                reason: e instanceof LeftPageError || maybe ? null : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : /reject|denied/i.test(msg) ? `You declined ${leg.symbol} in your wallet` : ((e as { shortMessage?: string }).shortMessage ?? msg),
+                reason: maybe ? null : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, leg.symbol),
                 approved: open > BigInt(0) ? `${fmt(open, stockOf(leg.symbol).decimals)} ${leg.symbol}` : null,
-                approvalUnread: openRead === null ? leg.symbol : null,
+                approvalUnread: openRead === null || (approvalOpen && open === BigInt(0) && msg !== approvalReverted) ? leg.symbol : null,
               }),
             );
           }
