@@ -288,7 +288,11 @@ export default function TradeHome({
                     <EligibilityText />
                   </label>
                   {unlocked ? (
-                    <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} onBusy={(b) => (swapping.current = b ? stock.symbol : null)} />
+                    <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} onBusy={(b) => {
+                      swapping.current = b ? stock.symbol : null;
+                      // The card may be showing a fallback for a missing row: stay on the stock being swapped if that row returns.
+                      if (b) setSymbol(stock.symbol);
+                    }} />
                   ) : (
                     <p className="geo-note">Tick the box above to {row.noMarket ? 'sell' : 'buy or sell'} {row.cashTicker}.</p>
                   )}
