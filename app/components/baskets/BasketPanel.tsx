@@ -9,6 +9,7 @@ import { USDC } from '@/lib/stocks/tokens';
 import { deployedAccountProblem, deployedAccountStatus, depositAccountProblem } from '@/lib/baskets/depositAccount';
 import { ENROLLMENT_PAUSED, ENROLLMENT_PAUSED_MESSAGE } from '@/lib/baskets/enrollPause';
 import { withdrawalProblem } from '@/lib/baskets/withdrawCheck';
+import { signedFailureText } from '@/lib/baskets/signedAnswer';
 import { ownerActionMessage, startMessage } from '@/lib/baskets/startAuth';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { AfterSigningError } from '@/lib/swap/leftPage';
@@ -48,21 +49,17 @@ async function api<T>(path: string, init?: { method: 'POST'; body: unknown }): P
     body: init ? JSON.stringify(init.body) : undefined,
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(json.error ?? `request failed (${res.status})`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(json.error ?? `request failed (${res.status})`), { status: res.status, said: json.error });
   return json as T;
 }
 
-/** Sends something the person already signed. A 4xx is a clear no; a lost or failed answer may still have been accepted. */
+/** Sends something the person already signed: a failure is told as a refusal only when it certainly is one. */
 async function submitSigned<T>(path: string, body: unknown, what: string): Promise<T> {
   try {
     return await api<T>(path, { method: 'POST', body });
   } catch (e) {
-    const status = (e as { status?: number }).status ?? 0;
-    throw new AfterSigningError(
-      status >= 400 && status < 500
-        ? `Your ${what} was not accepted: ${(e as Error).message}`
-        : `You signed your ${what}, but whether it was accepted couldn’t be read. Check your balance and the automation status here before trying again.`,
-    );
+    const { status, said } = e as { status?: number; said?: string };
+    throw new AfterSigningError(signedFailureText(what, status, said));
   }
 }
 
