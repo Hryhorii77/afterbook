@@ -135,6 +135,11 @@ function shortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>
       dropped.push({ symbol: sym, why: `${sector}, which you left out.` });
       return false;
     }
+    // A fund holds every sector, so it can't honour "leave out X" (nor /basket SECTOR, which excludes all the others).
+    if (!sector && input.exclude.length) {
+      dropped.push({ symbol: sym, why: 'An index fund that holds many sectors, including ones you left out.' });
+      return false;
+    }
     return true;
   });
   const deep = kept.filter((sym) => {

@@ -8,6 +8,7 @@
 //   source   where `next` was read (or where we looked); `via` says so when that page only quotes the company
 //   checked  the day you looked: only move it for a stock you really checked
 // `next: null` means "no announced date found", never "no report soon".
+// Index funds (`fund` in tokens.ts) have no entry: they report no earnings, and nothing asks for a check.
 import { STOCKS } from './tokens';
 
 export interface EarningsEntry {
@@ -104,7 +105,7 @@ function daysLate(e: EarningsEntry, today: string): number {
 
 /** Stocks to check again. The daily cron reminds for as long as there are any, so one failed send costs a day, not the
  *  whole margin between EARNINGS_REMIND_DAYS and EARNINGS_CHECK_DAYS. */
-export function earningsChecksDue(now = Date.now(), dates = EARNINGS_DATES, symbols = STOCKS.map((s) => s.symbol)): string[] {
+export function earningsChecksDue(now = Date.now(), dates = EARNINGS_DATES, symbols = STOCKS.filter((s) => !s.fund).map((s) => s.symbol)): string[] {
   const today = nyDate(now);
   return symbols.filter((sym) => !dates[sym] || daysLate(dates[sym], today) >= 0);
 }

@@ -10,6 +10,7 @@ import { todayReference } from '../market/todaySnapshot';
 import { noMarketText, TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
 import { MAX_SWAP_USD, MAX_BUY_DEPTH_SHARE } from '../swap/swap';
 import { gapSizeText, gapVsText, usd, formatNextOpen } from '../format';
+import { isFund } from '../stocks/tokens';
 import { AUTO_PICK_HOLD, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
 
 /** A cost in bp as the person typed it on the form: a percent ("0.3%"), not bp (external review, 2026-11-13). */
@@ -166,7 +167,9 @@ export function screen(
     } else {
       leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }
-    if (input.earningsDays > 0) {
+    if (input.earningsDays > 0 && isFund(row.symbol)) {
+      leg.reasons.push(`${row.cashTicker} is an index fund, so it has no earnings report of its own.`);
+    } else if (input.earningsDays > 0) {
       const days = row.nextEarningsDate ? daysUntil(tape.session.dateKey, row.nextEarningsDate) : null;
       if (days != null && days >= 0 && days <= input.earningsDays) {
         const when = `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`} (${row.nextEarningsDate}`;

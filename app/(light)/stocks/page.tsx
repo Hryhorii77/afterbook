@@ -66,7 +66,7 @@ export default async function StocksPage() {
               can&apos;t read how many shares a token stands for, it is marked &ldquo;per token&rdquo;. Price and 24h move are from
               one of the token&apos;s pools on Base, and the volume adds up its pools on every exchange there (up to 30; via
               Dexscreener, refreshed every few minutes). &ldquo;On Base&rdquo; is the value of all its tokens in circulation on
-              Base, not the company&apos;s market cap. Memes are the verified ones on{' '}
+              Base, not the company&apos;s or fund&apos;s market cap. Memes are the verified ones on{' '}
               <Link prefetch={false} href="/memes" className="emph-link">
                 Memestocks
               </Link>

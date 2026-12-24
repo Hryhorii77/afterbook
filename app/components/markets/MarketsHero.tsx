@@ -153,7 +153,7 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
             <div>
               <dt>Tokenized stocks</dt>
               <dd>
-                Tokens on Base that track a real stock, issued by Coinbase: {activeRow.symbol} tracks {activeRow.name}.
+                Tokens on Base that track a real stock or index fund, issued by Coinbase: {activeRow.symbol} tracks {activeRow.name}.
               </dd>
             </div>
             <div>

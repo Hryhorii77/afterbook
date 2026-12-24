@@ -2,7 +2,7 @@
 // Trade (shares out, impact, the impact curve), LP (LotLabLp) and Carry (LotLabCarry, only while
 // cash is closed with a wide gap). Each tab is rendered only while open.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { poolVenue, type CbStock } from '@/lib/stocks/tokens';
+import { isFund, poolVenue, type CbStock } from '@/lib/stocks/tokens';
 import { noMarketText } from '@/lib/market/liquidity';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import { bp, usd, usdCompact } from '@/lib/format';
@@ -108,7 +108,7 @@ export function LotLab({ tape, symbol, setSymbolAndUrl, activeRow, activeStock, 
   // is framed as a horizon comparison rather than a fabricated "implied
   // volatility" number (there's no options market here to price one).
   const earningsVolAnalysis = useMemo(() => {
-    if (!depth || depth.symbol !== symbol) return null;
+    if (!depth || depth.symbol !== symbol || isFund(symbol)) return null; // a fund reports no earnings
     const concentration = computeLiquidityConcentrationRange(depth.buckets, depth.currentTick, 0.68);
     if (!concentration) return null;
     const impliedHorizonDays = solveImpliedHorizonDays(

@@ -3,7 +3,7 @@
 // Dexscreener's Aerodrome pair listings on 2026-09-04; all 38 re-verified on 2026-10-27 (each pool's
 // factory(), token0/1, tickSpacing and fee, plus the factory's getPool returning it) when the
 // tracked stocks moved to their Aero pools and 26 more were added; ANTc (Anthropic) verified the same way on
-// 2026-11-20, plus Coinbase's list, Dexscreener and Yahoo (README "Contract addresses"). Do not add a symbol here
+// 2026-11-20, and the index funds IVVc and IQQc on 2026-12-24, plus Coinbase's list, Dexscreener and Yahoo (README "Contract addresses"). Do not add a symbol here
 // without doing the same verification — this file is the trust boundary for
 // what the UI is allowed to point a user's wallet at.
 
@@ -18,8 +18,10 @@ export interface CbStock {
   symbol: string;
   /** Underlying cash-market ticker, e.g. "NVDA" */
   cashTicker: string;
-  /** Company name for display */
+  /** Company (or fund) name for display */
   name: string;
+  /** An index fund, not a company: it has no earnings report of its own and no sector. */
+  fund?: true;
   /** B20 token contract address on Base */
   tokenAddress: `0x${string}`;
   decimals: number;
@@ -604,6 +606,36 @@ export const STOCKS: CbStock[] = [
       feePpm: 500,
     },
   },
+  {
+    symbol: 'IVVc',
+    cashTicker: 'IVV',
+    name: 'iShares Core S&P 500 ETF',
+    fund: true,
+    tokenAddress: '0xb200000000000000000000EdD89A22DAA6Fc7810',
+    decimals: 8,
+    pool: {
+      address: '0xFFB4a6e8705b25DcB593B4AC1756B8fd3A558aa9',
+      factory: AERO_CL_FACTORY,
+      token0: 'USDC',
+      tickSpacing: 10,
+      feePpm: 500,
+    },
+  },
+  {
+    symbol: 'IQQc',
+    cashTicker: 'IQQ',
+    name: 'iShares Nasdaq 100 ETF',
+    fund: true,
+    tokenAddress: '0xB20000000000000000000054E32549296d805CB2',
+    decimals: 8,
+    pool: {
+      address: '0x6A8D692Bbb4f5985cc22DCB6d2Ba0a6a50f555D9',
+      factory: AERO_CL_FACTORY,
+      token0: 'USDC',
+      tickSpacing: 10,
+      feePpm: 500,
+    },
+  },
 ];
 
 /** The exchange a stock's pool is on, for copy: "Aero" (Aerodrome's successor, most stocks since
@@ -615,6 +647,9 @@ export function poolVenue(stock: Pick<CbStock, 'pool'> | undefined): 'Aero' | 'A
 export function getStock(symbol: string): CbStock | undefined {
   return STOCKS.find((s) => s.symbol.toLowerCase() === symbol.toLowerCase());
 }
+
+/** Whether a tracked token (by its onchain symbol) is an index fund rather than one company's stock. */
+export const isFund = (symbol: string): boolean => getStock(symbol)?.fund === true;
 
 /** What a person types: the on-chain symbol ("NVDAc") or the plain ticker ("NVDA"), any case. */
 export function findStock(input: string): CbStock | undefined {

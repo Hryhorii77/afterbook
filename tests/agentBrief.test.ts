@@ -169,9 +169,14 @@ describe('buildBrief', () => {
     expect(b.legs).toEqual([]);
     expect(b.shortfall).toMatch(/No stock on Base meets this brief/);
     expect(b.dropped.map((d) => d.symbol).sort()).toEqual(['HIMSc', 'LLYc', 'NVOc']);
-    const allOut = run(input({ theme: 'Any', exclude: [...new Set(STOCKS.map((s) => PROFILES[s.symbol].sector))], minStocks: 2 }), steadyOf({}, 2_000_000));
+    const allOut = run(input({ theme: 'Any', exclude: [...new Set(STOCKS.flatMap((s) => PROFILES[s.symbol].sector ?? []))], minStocks: 2 }), steadyOf({}, 2_000_000));
     expect(allOut.picks).toBeNull();
     expect(allOut.legs).toEqual([]);
+  });
+
+  it('a basket that leaves out a sector leaves out index funds, which hold every sector', () => {
+    const b = run(input({ theme: 'Any', exclude: ['Energy'], minStocks: 2 }), steadyOf({}, 2_000_000));
+    expect(b.dropped.find((d) => d.symbol === 'IVVc')?.why).toMatch(/index fund/);
   });
 
   it('with no depth readings at all, says so instead of “no deep pools”', () => {

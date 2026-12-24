@@ -62,4 +62,7 @@ export const BRIEF_LIMITS = {
  */
 export const AUTO_PICK_HOLD: Record<string, { since: string }> = {
   ANTc: { since: '2026-11-20' },
+  // The first index funds: 24-hour depth lows of ~$111k and ~$79k behind pools that read over $400k.
+  IVVc: { since: '2026-12-24' },
+  IQQc: { since: '2026-12-24' },
 };

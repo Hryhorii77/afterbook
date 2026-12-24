@@ -54,7 +54,7 @@ async function handler(request: NextRequest) {
   }
 
   try {
-    const earnings = rangeEarnings(stock.cashTicker, nextEarnings(stock.symbol), holdingDays);
+    const earnings = rangeEarnings(stock.cashTicker, nextEarnings(stock.symbol), holdingDays, Date.now(), stock.fund);
     const [state, priceHistory] = await Promise.all([
       getCachedPoolState(stock),
       getPriceHistory(stock.symbol, Date.now() - PRICE_HISTORY_LOOKBACK_MS),

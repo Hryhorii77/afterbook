@@ -257,7 +257,7 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                           {p.name} ({ticker(p.symbol)})
                         </strong>
                         <span className="brief-sector">
-                          {profile?.sector} · {profile?.themes.join(', ')}
+                          {profile?.sector ? `${profile.sector} · ${profile.themes.join(', ')}` : 'Index fund'}
                         </span>
                       </div>
                       <span className="plan-verdict">{p.weightPct}%</span>
