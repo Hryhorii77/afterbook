@@ -6,10 +6,10 @@
 export class LeftPageError extends Error {}
 
 /** For any wallet step: one transaction may already be signed (an approval), this one was never asked for. */
-export const LEFT_PAGE = 'This panel was closed before this step, so your wallet wasn’t asked for it and it wasn’t sent. An approval you already signed stays until it is used or revoked.';
+export const LEFT_PAGE = 'This panel was closed before this step, so your wallet wasn’t asked for it and it wasn’t sent. Any approval you already signed stays until it is used or revoked.';
 
 /** The same for Portfolio's Revoke, which has no earlier approval of its own to mention. */
-export const LEFT_REVOKE = 'This panel was closed before your wallet was asked, so nothing was sent and the router’s approval is unchanged. You can revoke it on Portfolio.';
+export const LEFT_REVOKE = 'This panel was closed before your wallet was asked, so nothing was sent and the router’s approval is unchanged. Try again to revoke it.';
 
 /** Why a basket run ended, for `leftBasketText`; null when it was the leaving itself. `what` is the step ("the approval", "NVDAc"). */
 export function stopReason(e: unknown, what: string): string | null {

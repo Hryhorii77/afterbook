@@ -394,7 +394,7 @@ export interface RunTexts {
   declinedTitle: string;
   declinedBody: string;
   failedTitle: string;
-  /** Said at once when the panel goes away mid-run (the baskets, whose progress list goes with it). */
+  /** Said at once when the panel goes away mid-run (not a /rules single buy, whose panel closes itself once the swap is sent). */
   leftTitle?: string;
 }
 

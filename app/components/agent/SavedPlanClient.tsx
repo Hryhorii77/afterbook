@@ -182,7 +182,12 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
                 </h3>
                 <p className="geo-note">
                   The swap below gets a fresh quote and runs the usual checks. It starts at the plan’s amount and won’t go above it. If needed, your
-                  wallet asks you to approve exactly the amount you review, then the swap (with Base Account, both in one signature).
+                  wallet asks you to approve exactly the amount you review, then the swap (with Base Account, both in one signature). If you stopped an earlier
+                  try after approving, that approval may still be open: a new try can use it, or revoke it on{' '}
+                  <Link href="/portfolio#approvals" className="emph-link">
+                    Portfolio
+                  </Link>
+                  .
                 </p>
                 {buyTaken && !panelBusy ? (
                   <p className="geo-note geo-note-blocked">{UNKNOWN_BUY}</p>

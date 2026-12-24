@@ -123,6 +123,8 @@ export function SwapPanel({
       declinedTitle: 'Swap declined',
       declinedBody: 'Nothing was submitted.',
       failedTitle: 'Swap failed',
+      // Not for a /rules run: its panel goes by itself once the swap is sent, and nobody left.
+      ...(onBuySent ? {} : { leftTitle: 'You left during a swap' }),
       approvalReverted: `The ${inToken.symbol} approval reverted onchain. Nothing was swapped; only the network fee was paid.`,
       reverted: `The swap reverted onchain (the price may have moved past your ${slippageBps / 100}% limit, or a step in KyberSwap’s route failed). Nothing was bought or sold; only the network fee was paid.`,
     },
