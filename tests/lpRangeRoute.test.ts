@@ -30,6 +30,13 @@ describe('/api/v1/x402/lp-range and earnings', () => {
     expect(b.earningsNote).toMatch(/No announced date found for NVDA's next earnings report \(checked 2026-12-21.*may fall inside your 7-day window/);
     expect(b.recommendedRange).toMatchObject({ lowUsd: 90 });
   });
+  it('an index fund has no report: not-applicable, never "a report may fall inside"', async () => {
+    fx.next = { date: null, checkedOn: null };
+    const res = await GET(new NextRequest('https://afterbook.app/api/v1/x402/lp-range?symbol=IVVc', { headers: { 'x-forwarded-for': `198.18.1.${++ip}` } }));
+    const b = await res.json();
+    expect(b).toMatchObject({ nextEarningsDate: null, earningsStatus: 'not-applicable', earningsAdjustmentApplied: false });
+    expect(b.earningsNote).not.toMatch(/may fall inside|our last check/);
+  });
   it('a known date inside the window widens; outside it does not', async () => {
     const inside = await call({ date: inDays(3), checkedOn: '2026-12-21' });
     expect(inside).toMatchObject({ earningsStatus: 'announced', earningsAdjustmentApplied: true });

@@ -133,7 +133,7 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
                     {buy && bought.includes(leg.symbol) && <p className="plan-hint">Bought from this page.</p>}
                     {!buy && leg.verdict === 'buy' && AUTO_PICK_HOLD[leg.symbol] && (
                       <p className="plan-hint">
-                        <span className="trade-top-new">New listing</span> Not offered from a plan link while its pool settles; you can still buy it on its{' '}
+                        <span className="trade-top-new">Settling</span> Not offered from a plan link while the amount in its pool still changes a lot; you can still buy it on its{' '}
                         <Link href={`/${leg.symbol}#execute`} className="emph-link">
                           own page
                         </Link>

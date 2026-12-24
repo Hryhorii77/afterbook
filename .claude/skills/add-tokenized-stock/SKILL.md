@@ -21,7 +21,7 @@ Glider/users) — don't do it as part of this skill.
 
 ## 1. Find and rank candidates
 
-*State on 2026-11-20:* 39 tracked (ANTc added that day, held out of automatic baskets by `AUTO_PICK_HOLD` in `lib/agent/limits.ts` until its depth proves itself; consider the same hold for any brand-new listing). *On 2026-10-27:* 38 tracked (12 moved to their Aero pools, 26 added the day Base announced them; README "Contract addresses"). The other ~180 listed tokens all had under $15k of USDC depth on either factory. Re-check only when the daily digest names a candidate.
+*State on 2026-12-24:* 41 tracked (the first two index funds, IVVc and IQQc, added and held). *On 2026-11-20:* 39 tracked (ANTc added that day, held out of automatic baskets by `AUTO_PICK_HOLD` in `lib/agent/limits.ts` until its depth proves itself; consider the same hold for any brand-new listing). *On 2026-10-27:* 38 tracked (12 moved to their Aero pools, 26 added the day Base announced them; README "Contract addresses"). The other ~180 listed tokens all had under $15k of USDC depth on either factory. Re-check only when the daily digest names a candidate.
 
 Coinbase's own public list (read through the shrink guard in `lib/stocks/coinbaseListGuard.ts` since 2026-11-19; 90 tokens that day) is the source of truth for *which tokens
 exist*: `GET https://api.coinbase.com/v1/tokenized-stocks` (keyless; each
@@ -80,7 +80,7 @@ dynamic and read per quote.)
 `cast` may not be installed; the same reads work with viem via
 `getClient()` from `lib/market/quote.ts` in a `tsx` script.)
 
-**USDC must be `token0`.** All 39 pools list USDC first (2026-11-20). The browser's swap check
+**USDC must be `token0`.** All 41 pools list USDC first (2026-12-24). The browser's swap check
 (`poolFillProblem` in `lib/swap/swapFloor.ts`) refuses every swap in a pool that lists the stock
 first, so a candidate whose pool has `token0` = the stock would be untradeable in the app. Don't
 add it that way: extend and test `poolFillProblem` for that order in the same PR first.
@@ -127,7 +127,9 @@ grep -rnE "\bten\b|10 stocks" app lib README.md | grep -v "^app/(light)/baskets/
 - Add the token + pool row to the README's contract address table, and
   note the verification date in "Why the math is done the way it is".
 - Add the symbol to `lib/stocks/earningsDates.ts` (the company's own announced date, or `next: null` with the page checked);
-  `tests/earningsDates.test.ts` fails without it.
+  `tests/earningsDates.test.ts` fails without it. An ETF gets `fund: true` in `tokens.ts` and no entry here.
+- Add its sector and themes to `lib/stocks/sectors.ts` (a fund: `sector: null`, no themes, a note). Re-register on x402scan
+  after the deploy (the paid routes list the symbols), and update the Bankr skill's pinned tokens.
 - The earnings/history/trend data for a new symbol starts empty and
   fills in as samples accumulate. Expect, for a brand-new token: a
   "New · Nd" pill instead of a trend chart until it has 3 days of

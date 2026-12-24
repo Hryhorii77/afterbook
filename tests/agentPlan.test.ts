@@ -109,6 +109,12 @@ describe('screen', () => {
     expect(caveatLine([later], ['NVDAc'])).toBeNull();
     expect(say({ earningsCheckedOn: null }, 0).reasons.join(' ')).not.toMatch(/earnings/);
   });
+  it('a fund has no earnings report: said plainly, with no caveat and no wait', () => {
+    const [leg] = screen(input({ symbols: ['IVVc'] }), { rows: [row({ symbol: 'IVVc', cashTicker: 'IVV' })], session: session('open') });
+    expect(leg.verdict).toBe('buy');
+    expect(leg.reasons.join(' ')).toMatch(/IVV is an index fund, so it has no earnings report of its own\./);
+    expect(caveatIn(leg)).toBeNull();
+  });
   it('skips thin pools and stale prices', () => {
     const tape = { rows: [row({ depthUsd: 100_000 }), row({ symbol: 'AAPLc', cashStale: true })], session: session('open') };
     expect(screen(input({ symbols: ['NVDAc', 'AAPLc'] }), tape).map((l) => l.verdict)).toEqual(['skip', 'skip']);

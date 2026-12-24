@@ -36,7 +36,7 @@ export function planReplyText(plan: Plan, input: Pick<PlanInput, 'maxPremiumBp' 
       const cost = l.costBp != null ? `, cost about ${pct(l.costBp)}` : '';
       const cut = l.cutBy ? ` (less than an equal share: ${l.cutBy})` : '';
       // A new listing is never offered from a plan link (AUTO_PICK_HOLD): say so rather than imply the link has it.
-      const held = AUTO_PICK_HOLD[l.symbol] ? ' (new listing: not offered from a link; buy it on its own page on afterbook.app)' : '';
+      const held = AUTO_PICK_HOLD[l.symbol] ? ' (pool still settling: not offered from a link; buy it on its own page on afterbook.app)' : '';
       return `• ${l.symbol}: buy ${usd(l.usd)}${cost}${cut}${held}`;
     }
     return `• ${l.symbol}: ${l.verdict}. ${l.decidedBy ?? l.reasons[0] ?? ''}`.trimEnd();

@@ -126,7 +126,7 @@ export default function HomeClient({ initialTape, renderedAt, initialGeo, initia
           </h1>
           <p>
             {pageStock.symbol} is Coinbase&apos;s token for {pageStock.cashTicker}, trading around the clock on {poolVenue(pageStock)}. See how far it is
-            from the real stock&apos;s price and how much is really in its pool, then trade from your own wallet.
+            from the real {pageStock.fund ? 'fund' : 'stock'}&apos;s price and how much is really in its pool, then trade from your own wallet.
           </p>
         </header>
       ) : (

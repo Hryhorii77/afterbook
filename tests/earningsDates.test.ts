@@ -14,8 +14,9 @@ const at = (d: string) => Date.parse(`${d}T17:00:00Z`);
 const entry = (o: Partial<EarningsEntry>): Record<string, EarningsEntry> => ({ X: { next: null, source: 'https://x.test', checked: '2027-01-01', ...o } });
 
 describe('EARNINGS_DATES', () => {
-  it('has a well-formed entry for every tracked stock and nothing else', () => {
-    expect(Object.keys(EARNINGS_DATES).sort()).toEqual(STOCKS.map((s) => s.symbol).sort());
+  it('has a well-formed entry for every tracked company and nothing else (a fund reports no earnings)', () => {
+    expect(Object.keys(EARNINGS_DATES).sort()).toEqual(STOCKS.filter((s) => !s.fund).map((s) => s.symbol).sort());
+    expect(earningsChecksDue(at('2030-01-01'))).not.toContain('IVVc'); // never a reminder for one
     for (const [sym, e] of Object.entries(EARNINGS_DATES)) {
       for (const d of [e.next, e.last, e.checked]) if (d) expect(new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10), sym).toBe(d);
       expect(e.source, sym).toMatch(/^https:\/\//);

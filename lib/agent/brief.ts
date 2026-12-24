@@ -135,11 +135,16 @@ function shortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>
       dropped.push({ symbol: sym, why: `${sector}, which you left out.` });
       return false;
     }
+    // A fund holds every sector, so it can't honour "leave out X" (nor /basket SECTOR, which excludes all the others).
+    if (!sector && input.exclude.length) {
+      dropped.push({ symbol: sym, why: 'An index fund that holds many sectors, including ones you left out.' });
+      return false;
+    }
     return true;
   });
   const deep = kept.filter((sym) => {
     if (AUTO_PICK_HOLD[sym]) {
-      dropped.push({ symbol: sym, why: `A new listing (added ${AUTO_PICK_HOLD[sym].since}): left out of automatic baskets until its pool has held ${usd(LIQUID_DEPTH_THRESHOLD_USD, 0)} for a while.` });
+      dropped.push({ symbol: sym, why: `Its pool is still settling (tracked since ${AUTO_PICK_HOLD[sym].since}): left out of automatic baskets until its pool has held ${usd(LIQUID_DEPTH_THRESHOLD_USD, 0)} for a while.` });
       return false;
     }
     const d = steady.get(sym);

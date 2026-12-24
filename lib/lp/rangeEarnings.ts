@@ -1,7 +1,7 @@
 // What /api/v1/x402/lp-range says about earnings (2026-12-21). The range is widened only for a known date inside the
 // holding window; an unknown date used to answer nextEarningsDate: null and earningsAdjustmentApplied: false alone, which
 // an agent reads as "no report soon". Every case now has its own status and sentence.
-export type EarningsStatus = 'announced' | 'none-found' | 'unconfirmed';
+export type EarningsStatus = 'announced' | 'none-found' | 'unconfirmed' | 'not-applicable';
 
 export interface RangeEarnings {
   /** The announced date, when there is one (still given when it is unconfirmed: it still widens the range). */
@@ -16,7 +16,10 @@ export interface RangeEarnings {
 
 const nyDate = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 
-export function rangeEarnings(ticker: string, next: { date: string | null; checkedOn: string | null }, holdingDays: number, now = Date.now()): RangeEarnings {
+export function rangeEarnings(ticker: string, next: { date: string | null; checkedOn: string | null }, holdingDays: number, now = Date.now(), fund = false): RangeEarnings {
+  if (fund) {
+    return { nextEarningsDate: null, earningsCheckedOn: null, earningsStatus: 'not-applicable', earningsAdjustmentApplied: false, earningsNote: `${ticker} is an index fund, so it has no earnings report of its own. The range is not widened for one.` };
+  }
   const { date, checkedOn } = next;
   // New York days on both sides, as nextEarnings counts them: a report any time on the window's last day, or later today,
   // is inside (we know the day of a report, not its hour).

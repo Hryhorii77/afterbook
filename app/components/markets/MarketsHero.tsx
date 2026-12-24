@@ -153,12 +153,12 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
             <div>
               <dt>Tokenized stocks</dt>
               <dd>
-                Tokens on Base that track a real stock, issued by Coinbase: {activeRow.symbol} tracks {activeRow.name}.
+                Tokens on Base that track a real stock or index fund, issued by Coinbase: {activeRow.symbol} tracks {activeRow.name}.
               </dd>
             </div>
             <div>
               <dt>Cash price</dt>
-              <dd>The stock&apos;s price on the real stock market (Nasdaq or NYSE). It stops moving when that market closes.</dd>
+              <dd>The stock or fund&apos;s price on the real stock market (Nasdaq or NYSE). It stops moving when that market closes.</dd>
             </div>
             <div>
               <dt>Onchain price</dt>
@@ -166,7 +166,7 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
             </div>
             <div>
               <dt>The gap (bp)</dt>
-              <dd>How far apart the two prices are, in basis points: 100 bp = 1%. Green: the token costs more than the stock; red: less.</dd>
+              <dd>How far apart the two prices are, in basis points: 100 bp = 1%. Green: the token costs more than the stock or fund; red: less.</dd>
             </div>
             <div>
               <dt>Wallet</dt>

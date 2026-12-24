@@ -70,7 +70,7 @@ async function getSizingInfo(symbol: string): Promise<SizingInfo | null> {
 
 // The leaderboard (lib/market/openLeaderboard.ts) is computed once a day by the discover-tokens cron and saved as one
 // key; this reads it through the data cache for 10 minutes. Without a saved one (its first day, or failed runs) the
-// page computes it itself, which reads 30 days of history for every stock (~14 s cold for 39), streamed (Suspense
+// page computes it itself, which reads 30 days of history for every stock (~14 s cold), streamed (Suspense
 // below) so the rest of the page never waits.
 const getLeaderboard = unstable_cache(
   async (): Promise<LeaderboardRow[]> => (await readOpenLeaderboard()) ?? computeOpenLeaderboard(),

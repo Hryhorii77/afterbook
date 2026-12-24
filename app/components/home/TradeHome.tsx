@@ -154,7 +154,7 @@ export default function TradeHome({
                             <span className="trade-top-name">{r.name}</span>
                             {AUTO_PICK_HOLD[r.symbol] && (
                               <span className="trade-top-new">
-                                New listing
+                                Settling
                               </span>
                             )}
                           </span>
@@ -176,7 +176,7 @@ export default function TradeHome({
             <p className="trade-top-foot">
               Gap: how far the price on Base is from the real stock&apos;s. Green: the token costs more; red: less.
               {top.some((r) => AUTO_PICK_HOLD[r.symbol]) && (
-                <> &ldquo;New listing&rdquo;: listed recently, and its pool is still settling.</>
+                <> &ldquo;Settling&rdquo;: the amount in its pool still changes a lot, so check the cost before you buy.</>
               )}
             </p>
             <Link href="/markets" className="page-link">

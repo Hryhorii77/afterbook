@@ -35,7 +35,8 @@ export const THEMES = [
 export type Theme = (typeof THEMES)[number];
 
 export interface StockProfile {
-  sector: Sector;
+  /** null for an index fund: it holds many sectors, so no sector or theme pick may include it as one. */
+  sector: Sector | null;
   themes: Theme[];
   /** A fact worth saying next to the sector, when the label alone would mislead. */
   note?: string;
@@ -91,6 +92,8 @@ export const PROFILES: Record<string, StockProfile> = {
   SEc: { sector: 'Consumer Discretionary', themes: ['Internet & media', 'Outside the US'] },
   // Lidar: auto parts.
   HSAIc: { sector: 'Consumer Discretionary', themes: ['EVs & autonomy', 'China', 'Outside the US'] },
+  IVVc: { sector: null, themes: [], note: 'An index fund that follows the S&P 500, not one company.' },
+  IQQc: { sector: null, themes: [], note: 'An index fund that follows the Nasdaq-100, not one company.' },
 };
 
 export function profileOf(symbol: string): StockProfile | undefined {
