@@ -18,6 +18,9 @@ export function stopReason(e: unknown, what: string): string | null {
   return /reject|denied/i.test(msg) ? `You declined ${what} in your wallet` : msg;
 }
 
+/** A single swap left while its approval was confirming, whose outcome then couldn't be read. */
+export const LEFT_APPROVAL_UNREAD = 'Nothing was swapped. Your approval was sent, but whether it went through couldn’t be read, so the router may still be approved to spend that amount: check Portfolio, where you can revoke it.';
+
 /** A single swap that ended after its approval was mined and the person had left: the approval is still open. */
 export const leftAfterApproval = (e: unknown) =>
   `${stopReason(e, 'the swap')!.replace(/\.?$/, '.')} The swap wasn’t sent, but the approval you signed stays until it is used or revoked; you can revoke it on Portfolio.`;

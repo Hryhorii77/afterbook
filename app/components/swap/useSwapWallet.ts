@@ -39,7 +39,7 @@ import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } fr
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
-import { LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
+import { LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -630,7 +630,16 @@ export function useReviewedSwap(opts: {
       let approvalBlock: bigint | undefined;
       if (await wallet.needsApproval(review)) {
         setBusy('approve');
-        approvalBlock = await wallet.approveExact(review.tokenIn, reviewedIn, opts.texts.approvalReverted);
+        let approvalSigned = false;
+        try {
+          approvalBlock = await wallet.approveExact(review.tokenIn, reviewedIn, opts.texts.approvalReverted, () => {
+            approvalSigned = true;
+          });
+        } catch (e) {
+          // Signed, not known to have reverted, and the person left: it may be open, and this message is all they get.
+          if (approvalSigned && wallet.hasLeft() && (e as Error).message !== opts.texts.approvalReverted) throw new LeftPageError(LEFT_APPROVAL_UNREAD);
+          throw e;
+        }
         wallet.mustBeOnScreen();
         stale = true;
         approvalDone = true;
