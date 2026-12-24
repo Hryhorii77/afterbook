@@ -60,7 +60,7 @@ describe('saved plan links', () => {
     const withNew = { ...stockPlan, plan: { ...stockPlan.plan, legs: [leg('NVDAc', 'buy', 500), leg('ANTc', 'buy', 500)] } };
     expect(cappedBuys(withNew, [leg('NVDAc', 'buy', 500), leg('ANTc', 'buy', 500)])).toEqual([{ symbol: 'NVDAc', usd: 500 }]);
     const newBasket = { ...basket, brief: { ...basket.brief, basket: [{ symbol: 'NVDAc', weightPct: 50 }, { symbol: 'ANTc', weightPct: 50 }] } as Brief };
-    expect(basketRecheck(newBasket, [leg('NVDAc', 'buy', 450), leg('ANTc', 'buy', 450)])).toEqual({ ok: false, why: ['ANTc: a new listing, not offered from an agent’s link.'] });
+    expect(basketRecheck(newBasket, [leg('NVDAc', 'buy', 450), leg('ANTc', 'buy', 450)])).toEqual({ ok: false, why: ['ANTc: its pool is still settling, so it is not offered from an agent’s link.'] });
   });
 
   it('a plan of new listings only has nothing a link could offer', () => {

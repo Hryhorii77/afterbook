@@ -51,7 +51,7 @@ export const BRIEF_LIMITS = {
 } as const;
 
 /**
- * New listings kept out of every automatic pick and of what leads a page (owner, 2026-11-20): "Describe a basket", the
+ * Stocks whose pools are still settling (new listings, or a depth that swings), shown as "Settling" and kept out of every automatic pick and of what leads a page (owner, 2026-11-20): "Describe a basket", the
  * plan's default "deepest pools" (and the x402 plan and basket routes), /build's starting basket, the /rules preselected
  * stock, the headline gap (/today, the home card's and the tape's opening stock, the home card's fallback), live alerts,
  * the share card's rows and the Telegram close digest until

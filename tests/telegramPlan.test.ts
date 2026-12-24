@@ -94,7 +94,7 @@ describe('/plan in the bot', () => {
   });
   it('a new listing’s buy says the link won’t offer it, and the limits line comes from the plan’s own limits', () => {
     const text = planReplyText(plan([leg('ANTc', 'buy', { usd: 100 })]), { maxPremiumBp: 50, maxCostBp: 30, earningsDays: 2 }, null, false);
-    expect(text).toContain('ANTc: buy $100.00 (new listing: not offered from a link');
+    expect(text).toContain('ANTc: buy $100.00 (pool still settling: not offered from a link');
     expect(text).toContain('Nothing a link can offer now');
     expect(text).toContain('at most 0.50% over the real stock, 0.30% to trade, and wait within 2 days');
   });

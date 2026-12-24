@@ -109,7 +109,7 @@ export function basketRecheck(saved: SavedBasket, fresh: PlanLeg[]): { ok: true;
   const why: string[] = [];
   for (const l of b.basket) {
     const leg = fresh.find((f) => f.symbol === l.symbol);
-    if (AUTO_PICK_HOLD[l.symbol]) why.push(`${l.symbol}: a new listing, not offered from an agent’s link.`);
+    if (AUTO_PICK_HOLD[l.symbol]) why.push(`${l.symbol}: its pool is still settling, so it is not offered from an agent’s link.`);
     else if (!leg) why.push(`${l.symbol}: no fresh price to check it against.`);
     else if (leg.verdict !== 'buy') why.push(`${l.symbol}: ${leg.decidedBy ?? leg.reasons[0] ?? 'it no longer passes the checks.'}`);
     else if (leg.cutBy) why.push(`${l.symbol}: its full share no longer fits ${leg.cutBy === 'cost limit' ? 'your cost limit' : 'the swap caps'}.`);

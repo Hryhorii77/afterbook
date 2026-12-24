@@ -547,7 +547,7 @@ describe('new listings held out of automatic picks', () => {
   it('ANTc is left out of a brief however deep its pool reads, and says why', () => {
     const b = run(input({ theme: 'Any', minStocks: 2 }), steadyOf({ ANTc: 5_000_000, NVDAc: 2_000_000, MUc: 1_500_000 }, 0));
     expect((b.picks ?? []).map((p) => p.symbol)).toEqual(['NVDAc', 'MUc']);
-    expect(b.dropped.find((d) => d.symbol === 'ANTc')?.why).toMatch(/new listing \(added 2026-11-20\).*left out of automatic baskets/);
+    expect(b.dropped.find((d) => d.symbol === 'ANTc')?.why).toMatch(/pool is still settling \(tracked since 2026-11-20\).*left out of automatic baskets/);
   });
   it('the plan\u2019s default "deepest pools" skips it, but naming it still works', async () => {
     const { pickRows } = await import('../lib/agent/plan');

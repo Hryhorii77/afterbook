@@ -126,7 +126,7 @@ export const X402_DISCOVERY = {
     tags: ['market-data', 'alerts', 'gaps', 'weekend'],
     input: { minBp: '150' },
     properties: {
-      symbols: { type: 'string', description: `Comma-separated tracked stocks, up to 10 (default: every stock; a new listing on hold, ${Object.keys(AUTO_PICK_HOLD).join(', ') || 'none'} today, only when named)` },
+      symbols: { type: 'string', description: `Comma-separated tracked stocks, up to 10 (default: every stock; one whose pool is still settling, ${Object.keys(AUTO_PICK_HOLD).join(', ') || 'none'} today, only when named)` },
       minBp: { type: 'string', enum: GAP_ALERT_LEVELS.map(String), description: `The gap level, in bp: alerts for each time a gap passed it (default ${GAP_ALERT_DEFAULT_BP})` },
       since: { type: 'integer', description: 'Only alerts after this time, in epoch milliseconds: pass back nextSince from the last answer (default 24 hours ago, earliest 7 days ago)' },
     },

@@ -1,6 +1,6 @@
 // /today's "Who mean-reverts at the open" (2026-11-25): how often each stock's gap moved toward zero within 30 minutes
 // of the 9:30 ET open, over 30 days. Computing it reads 30 days of 5-minute history for every tracked stock (~14 s
-// cold for 39), and it only changes once a trading day, so the daily discover-tokens cron (13:00 UTC, before the open)
+// cold for about 40), and it only changes once a trading day, so the daily discover-tokens cron (13:00 UTC, before the open)
 // computes it and saves one key; the page reads that key through the data cache. Without the key (the first day, or
 // a failed run) the page computes it itself, as it did before. Display only.
 import { redis } from '../server/redis';

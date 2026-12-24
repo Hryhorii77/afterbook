@@ -44,7 +44,7 @@ This is the entry point for AI agents and the models behind them: what Afterbook
 - To trade from your own wallet, call the x402 trade route with notUsPerson=true (you declare the wallet's owner is not a US person and not in a sanctioned region or anywhere tokenized stocks are prohibited; you are responsible for that; Afterbook keeps a record of each wallet's declaration, with no IP, for 400 days after its last trade). Check it first for free with check_trade (MCP) or GET https://afterbook.app/api/v1/trade-check (the same parameters, without notUsPerson, plus account): it runs every check the paid route runs before it builds, so pay only when it passes. Pay from the wallet that will trade, send the transactions it returns in order from that wallet, then report the swap's hash to /api/swap/log (Afterbook also finds it onchain within about 10 minutes if you don't).
 - For a stock loan over a weekend or holiday, use check_loan_health; for an Aave loan near its limit, make_rescue_link.
 - Index funds (IVVc, IQQc) are tracked like the stocks and pass the same checks, but have no earnings report and no sector: nextEarningsDate and earningsCheckedOn are always null for them, and a basket that excludes any sector leaves them out.
-- New listings (ANTc, IVVc, IQQc) are left out of automatic picks. Naming one still works, under the same caps.
+- Stocks whose pools are still settling (ANTc, IVVc, IQQc) are left out of automatic picks. Naming one still works, under the same caps.
 - Never present a plan, a gap or a basket as a recommendation or a forecast.
 
 ## Discovery: MCP and APIs
@@ -247,7 +247,7 @@ Example: `GET https://afterbook.app/api/v1/x402/liquidation-capacity?symbol=NVDA
 
 #### GET /api/v1/x402/gap-alerts
 
-- `symbols` (optional): string. Comma-separated tracked stocks, up to 10 (default: every stock; a new listing on hold, ANTc, IVVc, IQQc today, only when named)
+- `symbols` (optional): string. Comma-separated tracked stocks, up to 10 (default: every stock; one whose pool is still settling, ANTc, IVVc, IQQc today, only when named)
 - `minBp` (optional): one of "100", "150", "200", "300", "500". The gap level, in bp: alerts for each time a gap passed it (default 150)
 - `since` (optional): integer. Only alerts after this time, in epoch milliseconds: pass back nextSince from the last answer (default 24 hours ago, earliest 7 days ago)
 
