@@ -8,6 +8,7 @@ import { USDC } from '@/lib/stocks/tokens';
 import type { BasketLeg } from '@/lib/build/customBasket';
 import { basketAmountProblem, legFloor, splitBasketUsdc, type BasketLegAmount } from '@/lib/swap/basketBuy';
 import { basketBatchCalls } from '@/lib/swap/basketBatch';
+import { LeftPageError, leftBasketText } from '@/lib/swap/leftPage';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
@@ -20,7 +21,8 @@ import { SlippageControl, useSlippage } from '../swap/slippage';
 // the wallet approves exactly the basket's total for the router once, then signs one swap per leg,
 // each with Afterbook's Builder Code (the wallet steps are useSwapWallet.ts). A leg is rebuilt just before it is signed and only sent if its
 // minimum is at least the "at least" figure on the review card. Anything that stops the run stops
-// it: what was bought is stated, nothing is retried on its own.
+// it: what was bought is stated, nothing is retried on its own. Leaving the page stops it too, before the
+// next wallet request (2026-12-24); a notification then says what was bought (lib/swap/leftPage.ts).
 //
 // One signature (2026-11-17): a wallet that can run a batch atomically on Base (Base Account) gets the
 // approval (if needed) and every swap as one batch (lib/swap/basketBatch.ts); a review over a minute old,
@@ -109,6 +111,7 @@ export function BasketBuyPanel({
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
     failedTitle: 'Basket buy stopped',
+    leftTitle: 'You left during a basket buy',
   });
 
   const [amount, setAmount] = useState(defaultUsd != null && Number.isFinite(defaultUsd) && defaultUsd > 0 ? String(Math.floor(defaultUsd * 100) / 100) : '100');
@@ -228,7 +231,7 @@ export function BasketBuyPanel({
       void refetchBalance();
       // Bookkeeping only (an agent's plan link closes its basket after one buy; a rule run never batches).
       onRunDone?.({ paidUsd: Number(total) / 1e6, hashes, notBought: [] });
-      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · ') });
+      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · '), stay: wallet.hasLeft() });
     });
 
   const confirm = () =>
@@ -273,6 +276,7 @@ export function BasketBuyPanel({
           // Rebuilt just before signing (prices move between legs). Sent only if it is the same trade
           // with a minimum at or above the review card's "at least" figure for this leg.
           setBusy(`leg-${i}`);
+          wallet.mustBeOnScreen();
           const tx = await buildLeg(leg);
           if (BigInt(tx.minAmountOut) < legFloor(BigInt(reviewed.minAmountOut))) {
             throw new Error(`${leg.symbol}'s price moved below the "at least" amount since your review, so it was not bought.`);
@@ -320,6 +324,21 @@ export function BasketBuyPanel({
           } else if (firstSent && failedForSure) {
             onRunNothing?.();
           }
+          // The person left: the list above is gone with the page, so the notification has to say it all.
+          if (wallet.hasLeft()) {
+            const left = legsLeft();
+            const open = left.reduce((s, l) => s + l.amountIn, BigInt(0));
+            throw new LeftPageError(
+              leftBasketText({
+                side: 'buy',
+                done: status.filter((s) => s.status === 'done').map((s) => s.symbol),
+                unknown: maybe ? leg.symbol : null,
+                notDone: left.map((l) => l.symbol),
+                reason: e instanceof LeftPageError || maybe ? null : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : /reject|denied/i.test(msg) ? `You declined ${leg.symbol} in your wallet` : ((e as { shortMessage?: string }).shortMessage ?? msg),
+                approved: open > BigInt(0) ? `${fmt(open, USDC.decimals, 2)} USDC` : null,
+              }),
+            );
+          }
           throw e;
         }
       }
@@ -327,7 +346,7 @@ export function BasketBuyPanel({
       setReview(null);
       setApprovedFor(null);
       void refetchBalance();
-      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · ') });
+      notify({ kind: 'tx', tone: 'success', title: 'Basket bought', body: status.map((s) => s.text).join(' · '), stay: wallet.hasLeft() });
     });
 
   if (!address) {

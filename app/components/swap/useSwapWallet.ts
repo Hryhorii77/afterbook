@@ -20,10 +20,12 @@
 //   (lib/lending/aaveBatch.ts);
 // - a single swap is dry-run on Base just before the wallet sees it (simulateSwapCalls): one that would revert
 //   gets one fresh route and another dry run, and is never sent while it still reverts (owner, 2026-11-24: a
-//   real /rules swap reverted inside KyberSwap's route and the paymaster still charged its fee).
+//   real /rules swap reverted inside KyberSwap's route and the paymaster still charged its fee);
+// - nothing new is asked of the wallet once the panel is gone (Back, a link, another stock: LeftPageError,
+//   lib/swap/leftPage.ts, 2026-12-24): a request already open can still be signed, and is followed to its end.
 // Each panel keeps its own review card, wording and progress; this file never decides what to trade.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAccount, useCapabilities, useConfig, usePublicClient, useReadContract, useSendCalls, useSendTransaction, useSwitchChain, useWriteContract } from 'wagmi';
 import { getPublicClient, waitForCallsStatus } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
@@ -37,6 +39,7 @@ import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } fr
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
+import { LEFT_PAGE, LeftPageError } from '@/lib/swap/leftPage';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -146,6 +149,20 @@ export function useSwapWallet() {
   const { data: caps } = useCapabilities({ chainId: base.id, query: { enabled: !!address, retry: false, staleTime: 60_000 } });
   const canBatch = !!address && canBatchAtomically(caps);
 
+  // Whether the panel using this is still on screen. A run is a chain of awaits that outlives its component, so every
+  // wallet request below checks it right before asking.
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
+  const hasLeft = () => !onScreen.current;
+  const mustBeOnScreen = () => {
+    if (hasLeft()) throw new LeftPageError(LEFT_PAGE);
+  };
+
   const client = () => {
     if (!publicClient) throw new Error('Base is not reachable right now. Try again in a moment.');
     return publicClient;
@@ -171,6 +188,7 @@ export function useSwapWallet() {
   /** Approves exactly `amount` of `token` for the router and waits for it to be mined.
    *  `onSigned` runs once the wallet has sent it (the router may spend from then on). */
   const approveExact = async (token: `0x${string}`, amount: bigint, revertedMessage: string, onSigned?: () => void) => {
+    mustBeOnScreen();
     const hash = await writeContractAsync({
       address: token,
       abi: erc20Abi,
@@ -246,6 +264,7 @@ export function useSwapWallet() {
     // Exactly the ETH a buy paid with ETH spends (checked against its calldata), else none.
     const value = swapValueOf(tx);
     const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas), value);
+    mustBeOnScreen();
     const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) });
     onSigned?.(hash);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
@@ -291,6 +310,7 @@ export function useSwapWallet() {
     // `dataSuffix` capability, which a smart account appends to its whole operation: that is where Base's
     // attribution reads it for Base Account (docs.base.org, builder codes for app developers). Optional, so
     // a wallet without the capability still sends the batch.
+    mustBeOnScreen();
     const { id } = await sendCallsAsync({
       calls,
       chainId: base.id,
@@ -360,7 +380,7 @@ export function useSwapWallet() {
   const needsApproval = async (tx: SwapTx): Promise<boolean> =>
     isEthBuy(tx) ? false : (await routerAllowance(tx.tokenIn)) < BigInt(tx.quote.amountIn);
 
-  return { address, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
+  return { address, hasLeft, mustBeOnScreen, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
 }
 
 /** Wording for a run that stops: what the panel says and what the toast says. */
@@ -369,6 +389,8 @@ export interface RunTexts {
   declinedTitle: string;
   declinedBody: string;
   failedTitle: string;
+  /** Said at once when the panel goes away mid-run (the baskets, whose progress list goes with it). */
+  leftTitle?: string;
 }
 
 // The USDC fee reserve lives in lib/wallet/feeReserve.ts (pure, tested); re-exported for the panels.
@@ -389,22 +411,44 @@ export function useTxRun(texts: RunTexts) {
   const { notify } = useNotify();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The run going on now and whether the panel is gone, readable from a run that outlives the panel.
+  const going = useRef<string | null>(null);
+  const gone = useRef(false);
+  const onLeave = useRef(() => {});
+  onLeave.current = () => {
+    if (texts.leftTitle && going.current && going.current !== 'review') {
+      notify({ kind: 'tx', title: texts.leftTitle, body: 'Your wallet won’t be asked for anything more. If it still shows a request, you can sign or decline that one there; a message here will say how it ended.' });
+    }
+  };
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      // A moment later: a run that just ended can be what closed the panel (a rule run, a plan link), and then nobody left.
+      setTimeout(() => gone.current && onLeave.current(), 100);
+    };
+  }, []);
 
   const run = async (label: string, fn: () => Promise<void>) => {
+    going.current = label;
     setBusy(label);
     setError(null);
     try {
       await fn();
     } catch (e) {
       const msg = (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? 'failed';
-      const declined = /reject|denied/i.test(msg);
+      const left = e instanceof LeftPageError;
+      // The error line went with the panel: this notification is all the person has, so it waits for them.
+      const stay = gone.current && label !== 'review';
+      const declined = !left && /reject|denied/i.test(msg);
       setError(declined ? texts.declined : msg);
       notify(
         declined
-          ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody }
-          : { kind: 'tx', tone: 'error', title: texts.failedTitle, body: msg },
+          ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
+          : { kind: 'tx', tone: 'error', title: texts.failedTitle, body: msg, stay, ...(left ? { href: '/portfolio#approvals' } : {}) },
       );
     } finally {
+      going.current = null;
       setBusy(null);
     }
   };
@@ -570,6 +614,7 @@ export function useReviewedSwap(opts: {
       if (await wallet.needsApproval(review)) {
         setBusy('approve');
         approvalBlock = await wallet.approveExact(review.tokenIn, reviewedIn, opts.texts.approvalReverted);
+        wallet.mustBeOnScreen();
         stale = true;
         approvalDone = true;
       }
