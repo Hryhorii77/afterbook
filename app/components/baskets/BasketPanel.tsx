@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useAccount, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { erc20Abi, formatUnits, parseUnits, type Hex } from 'viem';
@@ -8,6 +8,7 @@ import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { USDC } from '@/lib/stocks/tokens';
 import { deployedAccountProblem, deployedAccountStatus, depositAccountProblem } from '@/lib/baskets/depositAccount';
 import { ENROLLMENT_PAUSED, ENROLLMENT_PAUSED_MESSAGE } from '@/lib/baskets/enrollPause';
+import { beginSignedStep, onSignedSteps, signedStepOf } from '@/lib/baskets/signedSteps';
 import { withdrawalProblem } from '@/lib/baskets/withdrawCheck';
 import { signedFailureText } from '@/lib/baskets/signedAnswer';
 import { ownerActionMessage, startMessage } from '@/lib/baskets/startAuth';
@@ -100,6 +101,11 @@ function WalletBasketPanel() {
     failedTitle: (label) => FAILED[label] ?? 'Something went wrong',
     leftTitle: 'Basis Tilt step still open',
   });
+  // A deposit or withdrawal this wallet signed earlier, still being followed by a panel that is gone (another page or wallet
+  // since): this one stays locked until it ends, then reads the balances again.
+  const signedStep = useSyncExternalStore(onSignedSteps, () => signedStepOf(address), () => null);
+  const earlier = busy === null ? signedStep : null;
+  const locked = busy !== null || signedStep !== null;
   const [notice, setNotice] = useState<ReactNode>(null);
   const [amount, setAmount] = useState('');
   const [ack, setAck] = useState(false);
@@ -173,6 +179,12 @@ function WalletBasketPanel() {
     setNotice(null);
     void refresh();
   }, [refresh, setError]);
+
+  const hadEarlier = useRef(false);
+  useEffect(() => {
+    if (hadEarlier.current && !signedStep) void refresh();
+    hadEarlier.current = signedStep !== null && busy === null;
+  }, [signedStep, busy, refresh]);
 
   // Amount in USDC base units, or null while the field is empty / not a number.
   const amountUnits = (() => {
@@ -268,6 +280,7 @@ function WalletBasketPanel() {
       if (problem || !publicClient) throw new Error(`Refused: ${problem ?? 'Base is not reachable right now.'} Nothing was sent.`);
       mustBeOnScreen();
       const hash = await writeContractAsync({ address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX });
+      const ended = beginSignedStep(address!, 'deposit');
       setDepositSent(true);
       setAmount('');
       const sent = formatUnits(value, USDC.decimals);
@@ -293,6 +306,7 @@ function WalletBasketPanel() {
         );
         throw new AfterSigningError((e as Error).message, link(hash));
       } finally {
+        ended();
         void refetchUsdc();
         void refetchAccountUsdc();
         setTimeout(() => void refresh(), 10000);
@@ -341,38 +355,43 @@ function WalletBasketPanel() {
       const { domain, types, primaryType, message } = sig.typedData;
       mustBeOnScreen(LEFT_PREPARED);
       const signature = await signTypedDataAsync({ domain, types, primaryType, message } as Parameters<typeof signTypedDataAsync>[0]);
-      const { operationId } = await submitSigned<{ operationId: string }>('/api/baskets/withdraw', { owner: address, message, signature }, 'withdrawal');
-      setNotice('Withdrawal submitted — waiting for it to settle…');
-      notify({ kind: 'tx', tone: 'info', title: 'Withdrawal submitted', body: 'Waiting for it to settle.' });
-      // Poll Glider's operation until it reaches a terminal state (every 3s,
-      // up to ~2 min), then re-read balances instead of guessing with a timer.
-      for (let i = 0; i < 40; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
-        let op: { state: string; error: string | null };
-        try {
-          op = await api(`/api/baskets/operation?owner=${address}&operationId=${encodeURIComponent(operationId)}`);
-        } catch {
-          // The withdrawal itself was already accepted; only the status check
-          // failed. Say that instead of showing an error that reads like a failed withdrawal.
-          endNote('Withdrawal submitted', 'Withdrawal submitted, but its status could not be read. Press Refresh to see your balance.');
-          settled();
-          await refresh();
-          return;
+      const ended = beginSignedStep(address!, 'withdrawal');
+      try {
+        const { operationId } = await submitSigned<{ operationId: string }>('/api/baskets/withdraw', { owner: address, message, signature }, 'withdrawal');
+        setNotice('Withdrawal submitted — waiting for it to settle…');
+        notify({ kind: 'tx', tone: 'info', title: 'Withdrawal submitted', body: 'Waiting for it to settle.' });
+        // Poll Glider's operation until it reaches a terminal state (every 3s,
+        // up to ~2 min), then re-read balances instead of guessing with a timer.
+        for (let i = 0; i < 40; i++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          let op: { state: string; error: string | null };
+          try {
+            op = await api(`/api/baskets/operation?owner=${address}&operationId=${encodeURIComponent(operationId)}`);
+          } catch {
+            // The withdrawal itself was already accepted; only the status check
+            // failed. Say that instead of showing an error that reads like a failed withdrawal.
+            endNote('Withdrawal submitted', 'Withdrawal submitted, but its status could not be read. Press Refresh to see your balance.');
+            settled();
+            await refresh();
+            return;
+          }
+          if (op.state === 'completed') {
+            setNotice('Withdrawal complete — the funds are in your wallet.');
+            notify({ kind: 'tx', tone: 'success', title: 'Withdrawal complete', body: 'The funds are in your wallet.', stay: hasLeft() });
+            settled();
+            await refresh();
+            return;
+          }
+          if (op.state === 'failed' || op.state === 'cancelled') {
+            throw new AfterSigningError(`Withdrawal ${op.state}${op.error ? `: ${op.error}` : ''}. Your funds stay in your Basis Tilt account.`);
+          }
         }
-        if (op.state === 'completed') {
-          setNotice('Withdrawal complete — the funds are in your wallet.');
-          notify({ kind: 'tx', tone: 'success', title: 'Withdrawal complete', body: 'The funds are in your wallet.', stay: hasLeft() });
-          settled();
-          await refresh();
-          return;
-        }
-        if (op.state === 'failed' || op.state === 'cancelled') {
-          throw new AfterSigningError(`Withdrawal ${op.state}${op.error ? `: ${op.error}` : ''}. Your funds stay in your Basis Tilt account.`);
-        }
+        endNote('Withdrawal still processing', 'Still processing — press Refresh in a minute to check.');
+        settled();
+        await refresh();
+      } finally {
+        ended();
       }
-      endNote('Withdrawal still processing', 'Still processing — press Refresh in a minute to check.');
-      settled();
-      await refresh();
     });
 
   if (!address) {
@@ -401,7 +420,7 @@ function WalletBasketPanel() {
             Enrolling creates a smart account on Base owned by your wallet. Glider&apos;s automation key can also move its funds, change its settings and sign as the account: only Glider&apos;s own system limits what it does, not a contract rule. Afterbook never holds funds.
           </p>
           <label className="geo-note" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 12 }}>
-            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} disabled={busy !== null} style={{ marginTop: 3 }} />
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} disabled={locked} style={{ marginTop: 3 }} />
             <span>
               I have read the{' '}
               <a href="/baskets/risks" target="_blank" rel="noopener noreferrer" className="emph-link">
@@ -410,7 +429,7 @@ function WalletBasketPanel() {
               , including that I can lose money, and that this is not available to people in the US.
             </span>
           </label>
-          <button type="button" className="btn" onClick={startEnroll} disabled={busy !== null || !ack}>
+          <button type="button" className="btn" onClick={startEnroll} disabled={locked || !ack}>
             {busy === 'review' ? 'Preparing…' : 'Enroll in Basis Tilt'}
           </button>
         </>
@@ -430,10 +449,10 @@ function WalletBasketPanel() {
             Message hash: <code>{review.message.raw}</code>
           </p>
           <div className="basket-row">
-            <button type="button" className="btn" onClick={confirmEnroll} disabled={busy !== null}>
+            <button type="button" className="btn" onClick={confirmEnroll} disabled={locked}>
               {busy === 'enroll' ? 'Waiting for signature…' : 'Sign and enroll'}
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={busy !== null}>
+            <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={locked}>
               Cancel
             </button>
           </div>
@@ -471,17 +490,17 @@ function WalletBasketPanel() {
                     // USDC has 6 decimals; refuse more rather than silently rounding the amount sent.
                     if (/^\d*\.?\d{0,6}$/.test(next)) setAmount(next);
                   }}
-                  disabled={busy !== null}
+                  disabled={locked}
                 />
                 <button
                   type="button"
                   className="btn btn-secondary"
                   onClick={() => usdcBalance !== undefined && setAmount(formatUnits(usdcBalance, USDC.decimals))}
-                  disabled={busy !== null || !usdcBalance}
+                  disabled={locked || !usdcBalance}
                 >
                   Max
                 </button>
-                <button type="button" className="btn" onClick={() => sendUsdc(depositAddr)} disabled={busy !== null || !canSend}>
+                <button type="button" className="btn" onClick={() => sendUsdc(depositAddr)} disabled={locked || !canSend}>
                   {busy === 'deposit' ? (depositSent ? 'Confirming onchain…' : 'Confirm in wallet…') : 'Send USDC'}
                 </button>
               </div>
@@ -534,23 +553,28 @@ function WalletBasketPanel() {
           )}
           <div className="basket-row">
             {portfolio.schedule.status === 'paused' && (
-              <button type="button" className="btn" onClick={startAutomation} disabled={busy !== null || !withdrawable || !depositAddr}>
+              <button type="button" className="btn" onClick={startAutomation} disabled={locked || !withdrawable || !depositAddr}>
                 {busy === 'start' ? 'Starting…' : 'Start automation'}
               </button>
             )}
-            <button type="button" className="btn btn-secondary" onClick={() => withdrawAll(true)} disabled={busy !== null || !withdrawable}>
+            <button type="button" className="btn btn-secondary" onClick={() => withdrawAll(true)} disabled={locked || !withdrawable}>
               {busy === 'withdraw' ? 'Withdrawing…' : 'Withdraw as USDC'}
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => withdrawAll(false)} disabled={busy !== null || !withdrawable}>
+            <button type="button" className="btn btn-secondary" onClick={() => withdrawAll(false)} disabled={locked || !withdrawable}>
               Withdraw as tokens
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={busy !== null}>
+            <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={locked}>
               Refresh
             </button>
           </div>
         </>
       )}
 
+      {earlier && (
+        <p className="geo-note" role="status">
+          A {earlier} you signed with this wallet is still being confirmed. These buttons unlock once it ends.
+        </p>
+      )}
       {notice && <p className="geo-note">{notice}</p>}
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
     </>
