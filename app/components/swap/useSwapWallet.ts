@@ -468,7 +468,7 @@ export function useTxRun(texts: RunTexts) {
       notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
-          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label), body: msg, stay, ...(left ? { href: e.href } : {}) },
+          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label), body: msg, stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
       );
     } finally {
       going.current = null;

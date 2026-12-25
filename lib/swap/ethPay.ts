@@ -47,7 +47,7 @@ const poolAbi = parseAbi(['function slot0() view returns (uint160 sqrtPriceX96, 
 
 /** USD per ETH from the feed's round and the pool's sqrtPriceX96, or the reason to refuse. Pure, for the tests. */
 export function ethUsdFrom(
-  feed: { answer: bigint; updatedAt: bigint },
+  feed: { roundId: bigint; answer: bigint; updatedAt: bigint; answeredInRound: bigint },
   sqrtPriceX96: bigint,
   nowS: number,
   sequencer: { answer: bigint; startedAt: bigint },
@@ -56,6 +56,8 @@ export function ethUsdFrom(
   if (sequencer.answer !== BigInt(0)) return { problem: 'Base’s sequencer is down, so the ETH price can’t be trusted' };
   if (sequencer.startedAt <= BigInt(0) || nowS - Number(sequencer.startedAt) < SEQUENCER_GRACE_S) return { problem: 'Base’s sequencer restarted recently, so the ETH price can’t be trusted yet' };
   if (feed.answer <= BigInt(0)) return { problem: 'the ETH price feed has no price' };
+  // An answer carried over from an earlier round. Chainlink's current feeds always return the two equal; kept as a guard.
+  if (feed.answeredInRound < feed.roundId) return { problem: 'the ETH price feed is out of date' };
   const age = nowS - Number(feed.updatedAt);
   if (!(age <= MAX_FEED_AGE_S)) return { problem: 'the ETH price feed is out of date' };
   // A future timestamp is as wrong as an old one (a minute of clock skew allowed).
@@ -82,7 +84,7 @@ export async function readEthUsd(client: unknown, nowS = Math.floor(Date.now() /
     c.readContract({ address: ETH_USD_FEED, abi: feedAbi, functionName: 'latestRoundData' }) as Promise<readonly [bigint, bigint, bigint, bigint, bigint]>,
     c.readContract({ address: WETH_USDC_POOL, abi: poolAbi, functionName: 'slot0' }) as Promise<readonly [bigint, ...unknown[]]>,
   ]);
-  const r = ethUsdFrom({ answer: round[1], updatedAt: round[3] }, slot0[0], nowS, { answer: seq[1], startedAt: seq[2] });
+  const r = ethUsdFrom({ roundId: round[0], answer: round[1], updatedAt: round[3], answeredInRound: round[4] }, slot0[0], nowS, { answer: seq[1], startedAt: seq[2] });
   if ('problem' in r) throw new Error(r.problem);
   return r.price;
 }
@@ -99,8 +101,8 @@ export const RESERVE_L1_BYTES = BigInt(4_000);
 
 /** The ETH Max keeps back for the swap's network fee: the gas limit the site would send (gasLimit, from the route when
  *  there is one) at three times the current max fee (the margin swapGasLimit needs before it sets a limit), plus twice
- *  Base's L1 data fee for RESERVE_L1_BYTES, and never less than MIN_ETH_RESERVE_WEI. Missing fee reads fall back to the
- *  floor only if they are missing, never to zero. Pure, for the tests. */
+ *  Base's L1 data fee for RESERVE_L1_BYTES, and never less than MIN_ETH_RESERVE_WEI. A fee read that is
+ *  missing counts as zero, which leaves at least the floor. Pure, for the tests. */
 export function ethGasReserve(gasLimit: bigint | undefined, maxFeePerGas: bigint | undefined, l1FeeWei: bigint | undefined): bigint {
   const est = (gasLimit ?? RESERVE_GAS) * (maxFeePerGas ?? BigInt(0)) * BigInt(3) + (l1FeeWei ?? BigInt(0)) * BigInt(2);
   return est > MIN_ETH_RESERVE_WEI ? est : MIN_ETH_RESERVE_WEI;

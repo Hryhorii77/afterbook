@@ -11,7 +11,12 @@ export class LeftPageError extends Error {
 }
 
 /** Something that went wrong after the person signed: never a decline, whatever words its message holds ("rejected" by a server). */
-export class AfterSigningError extends Error {}
+export class AfterSigningError extends Error {
+  /** Where the notification links, when there is something to look at (the transaction). */
+  constructor(message: string, readonly href?: string) {
+    super(message);
+  }
+}
 
 /** A wallet request that ended without a clear decline (a dropped connection, an expired request): it may still have gone out. */
 const UNSURE = 'If your wallet shows a transaction for this, it may still go through: check there before trying again.';
@@ -59,12 +64,13 @@ export const leftAfterApproval = (e: unknown) =>
   `${stopReason(e, 'the swap')!.replace(/\.?$/, '.')} The swap wasn’t sent, but the approval you signed stays until it is used or revoked; you can revoke it on Portfolio.`;
 
 /** An Aave action left part way. Its approval names Aave's spoke, which Portfolio's list (the swap router's) doesn't show. */
-export function leftAaveText(r: { reason: string | null; nothing: string; approved: string | null; unread: boolean; unsure?: boolean }): string {
+export function leftAaveText(r: { reason: string | null; nothing: string; approved: string | null; unread: boolean; unsure?: boolean; standing?: string | null }): string {
   return [
     r.reason ? r.reason.replace(/\.?$/, '.') : null,
     r.unsure ? UNSURE : r.nothing,
     r.approved && r.unread ? `Your approval was sent, but whether it went through couldn’t be read, so Aave may be approved to take ${r.approved}.` : null,
     r.approved && !r.unread ? `Aave is approved to take ${r.approved} for this.` : null,
+    !r.approved && r.standing ? `Aave may still be able to take ${r.standing} under an approval you gave earlier; you can revoke it from your wallet.` : null,
     r.approved ? 'That approval stays until you use it here or revoke it from your wallet.' : null,
   ]
     .filter(Boolean)

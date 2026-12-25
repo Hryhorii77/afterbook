@@ -7,7 +7,7 @@ import { USDC, type CbStock } from '@/lib/stocks/tokens';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
 import { useNotify } from '../notifications/notify';
-import { buildSwap, parseAmount, useLiveQuote, useReviewedSwap, useTokenBalance } from '../swap/useSwapWallet';
+import { buildSwap, parseAmount, useBusySignal, useLiveQuote, useReviewedSwap, useTokenBalance } from '../swap/useSwapWallet';
 import { GetUsdcGuide } from '../swap/GetUsdcGuide';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 
@@ -19,7 +19,7 @@ import { SlippageControl, useSlippage } from '../swap/slippage';
 
 type PayWith = 'USDC' | 'stock';
 
-export function MemeBuyPanel({ meme, stock }: { meme: { address: `0x${string}`; symbol: string; decimals: number }; stock: CbStock }) {
+export function MemeBuyPanel({ meme, stock, onBusy }: { meme: { address: `0x${string}`; symbol: string; decimals: number }; stock: CbStock; onBusy?: (busy: boolean) => void }) {
   const { notify } = useNotify();
   const [payWith, setPayWith] = useState<PayWith>('USDC');
   const [amount, setAmount] = useState('');
@@ -70,6 +70,7 @@ export function MemeBuyPanel({ meme, stock }: { meme: { address: `0x${string}`; 
     clearQuote();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meme.address, payWith]);
+  useBusySignal(busy !== null, onBusy);
   useEffect(() => setReview(null), [amountKey, payWith, slippageBps, setReview]);
 
   if (!address) {

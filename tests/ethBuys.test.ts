@@ -66,7 +66,7 @@ const NOW = 1_800_000_000;
 const SEQ_UP = { answer: BigInt(0), startedAt: BigInt(NOW - 86_400) };
 
 describe('ethUsdFrom: Chainlink, cross-checked with the WETH/USDC pool', () => {
-  const feed = (usd: number, age = 60) => ({ answer: BigInt(Math.round(usd * 1e8)), updatedAt: BigInt(NOW - age) });
+  const feed = (usd: number, age = 60) => ({ roundId: BigInt(7), answer: BigInt(Math.round(usd * 1e8)), updatedAt: BigInt(NOW - age), answeredInRound: BigInt(7) });
   it('returns the feed price when the pool agrees', () => {
     expect(ethUsdFrom(feed(1478.34), sqrtFor(1478.21), NOW, SEQ_UP)).toEqual({ price: 1478.34 });
     // Just inside the limit.
@@ -79,12 +79,15 @@ describe('ethUsdFrom: Chainlink, cross-checked with the WETH/USDC pool', () => {
   it('refuses a stale, future, zero or negative feed answer, and a pool with no price', () => {
     expect(ethUsdFrom(feed(1500, MAX_FEED_AGE_S + 1), sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/out of date/) });
     expect(ethUsdFrom(feed(1500, -120), sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/out of date/) });
-    expect(ethUsdFrom({ answer: BigInt(0), updatedAt: BigInt(NOW) }, sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/no price/) });
-    expect(ethUsdFrom({ answer: BigInt(-1), updatedAt: BigInt(NOW) }, sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/no price/) });
+    expect(ethUsdFrom({ ...feed(1500), answer: BigInt(0) }, sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/no price/) });
+    expect(ethUsdFrom({ ...feed(1500), answer: BigInt(-1) }, sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/no price/) });
     expect(ethUsdFrom(feed(1500), BigInt(0), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/could not be read/) });
   });
+  it('refuses an answer carried over from an earlier round', () => {
+    expect(ethUsdFrom({ ...feed(1500), answeredInRound: BigInt(6) }, sqrtFor(1500), NOW, SEQ_UP)).toEqual({ problem: expect.stringMatching(/out of date/) });
+  });
   it('refuses while Base’s sequencer is down, or for an hour after it comes back', () => {
-    const ok = { answer: BigInt(150_000_000_000), updatedAt: BigInt(NOW - 60) };
+    const ok = feed(1500);
     expect(ethUsdFrom(ok, sqrtFor(1500), NOW, { answer: BigInt(1), startedAt: BigInt(NOW - 86_400) })).toEqual({ problem: expect.stringMatching(/sequencer is down/) });
     expect(ethUsdFrom(ok, sqrtFor(1500), NOW, { answer: BigInt(0), startedAt: BigInt(NOW - SEQUENCER_GRACE_S + 1) })).toEqual({ problem: expect.stringMatching(/restarted recently/) });
     expect(ethUsdFrom(ok, sqrtFor(1500), NOW, { answer: BigInt(0), startedAt: BigInt(0) })).toEqual({ problem: expect.stringMatching(/restarted recently/) });

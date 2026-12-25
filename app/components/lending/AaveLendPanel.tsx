@@ -167,8 +167,8 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
 
   // Any wallet that can't batch: the approval, then the call (aaveTwoSteps.ts).
   type TwoSteps = Parameters<typeof sendAaveTwoSteps>[0];
-  const sendTwoSteps = (call: TwoSteps['call'], approval: TwoSteps['approval'], reverted: string, nothing: string) =>
-    sendAaveTwoSteps({ wallet, client: publicClient, address, write: writeContractAsync as TwoSteps['write'], approval, call, reverted, nothing, href: HERE, setBusy });
+  const sendTwoSteps = (call: TwoSteps['call'], approval: TwoSteps['approval'], reverted: string, nothing: string, standing: string | null) =>
+    sendAaveTwoSteps({ wallet, client: publicClient, address, write: writeContractAsync as TwoSteps['write'], approval, call, reverted, nothing, standing, href: HERE, setBusy });
 
   const doDeposit = () =>
     run('start', async () => {
@@ -188,12 +188,13 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
           reverted,
           wouldRevert: 'This deposit would revert right now.',
           nothing: 'Nothing was lent.',
+          standing: 'USDC',
           href: HERE,
           setBusy,
         });
       } else {
         const approval = now.allowance < depositRaw ? { token: usdc.token, amount: depositRaw, symbol: 'USDC', text: `${fmt(depositRaw, 6, 2)} USDC` } : null;
-        hash = await sendTwoSteps({ functionName: 'supply', args: [id, depositRaw, address] }, approval, reverted, 'Nothing was lent.');
+        hash = await sendTwoSteps({ functionName: 'supply', args: [id, depositRaw, address] }, approval, reverted, 'Nothing was lent.', 'USDC');
       }
       await finish(hash, `You lent ${fmt(depositRaw, 6, 2)} USDC to Aave's Equities pool.`, 'Deposited');
     });
@@ -222,7 +223,7 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
           setBusy,
         });
       } else {
-        hash = await sendTwoSteps({ functionName: 'withdraw', args: [id, arg, address] }, null, reverted, 'Nothing was withdrawn.');
+        hash = await sendTwoSteps({ functionName: 'withdraw', args: [id, arg, address] }, null, reverted, 'Nothing was withdrawn.', null);
       }
       await finish(hash, arg === MAX_UINT256 ? `You withdrew everything you lent, about ${fmt(amount, 6, 2)} USDC with interest.` : `You withdrew ${fmt(amount, 6, 2)} USDC.`, 'Withdrawn');
     });

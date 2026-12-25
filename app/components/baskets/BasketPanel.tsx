@@ -15,6 +15,7 @@ import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { AfterSigningError } from '@/lib/swap/leftPage';
 import { useNotify } from '../notifications/notify';
 import { useOnScreen, useTxRun } from '../swap/useSwapWallet';
+import { waitOk } from '../swap/waitOk';
 
 interface Portfolio {
   portfolioId: string;
@@ -63,7 +64,7 @@ async function submitSigned<T>(path: string, body: unknown, what: string): Promi
   }
 }
 
-const FAILED: Record<string, string> = { review: 'Could not prepare enrollment', enroll: 'Enrollment stopped', deposit: 'Deposit stopped', start: 'Automation not confirmed', withdraw: 'Withdrawal stopped' };
+const FAILED: Record<string, string> = { review: 'Could not prepare enrollment', enroll: 'Enrollment stopped', deposit: 'Deposit not confirmed', start: 'Automation not confirmed', withdraw: 'Withdrawal stopped' };
 const LEFT = 'This page was closed before the next step, so your wallet wasn’t asked for it and nothing was sent. What you hold in Basis Tilt hasn’t changed.';
 
 const LEFT_PREPARED = 'This page was closed before you signed the withdrawal, so your wallet wasn’t asked for it and it wasn’t submitted. Check your balance here before trying again.';
@@ -81,8 +82,8 @@ export function BasketPanel() {
   const [loaded, setLoaded] = useState(false);
   const [review, setReview] = useState<EnrollStage1 | null>(null);
   // The run wrapper and the "still on screen" check every in-app swap uses: no signature or transfer is asked for once
-  // this page is gone, and what a person signs after leaving is still submitted and told: a withdrawal to its end, a
-  // USDC transfer as sent, with its Basescan link (2026-12-24).
+  // this page is gone, and what a person signs after leaving is still submitted and told: a withdrawal and a USDC
+  // transfer to their end (2026-12-24; the transfer's receipt since 2026-12-25).
   const { hasLeft, mustBeOnScreen } = useOnScreen(LEFT, '/baskets');
   const { busy, error, setError, run: txRun, settled } = useTxRun({
     declined: 'Signature declined in your wallet — nothing was submitted.',
@@ -94,6 +95,8 @@ export function BasketPanel() {
   const [notice, setNotice] = useState<ReactNode>(null);
   const [amount, setAmount] = useState('');
   const [ack, setAck] = useState(false);
+  // The deposit was signed and is confirming.
+  const [depositSent, setDepositSent] = useState(false);
   const { writeContractAsync } = useWriteContract();
 
   const { data: usdcBalance, refetch: refetchUsdc } = useReadContract({
@@ -246,6 +249,7 @@ export function BasketPanel() {
   // response, not from anything the user typed.
   const sendUsdc = (to: string) =>
     run('deposit', async () => {
+      setDepositSent(false);
       const value = parseUnits(amount, USDC.decimals);
       if (value <= BigInt(0)) throw new Error('Enter an amount above zero.');
       if (usdcBalance !== undefined && value > usdcBalance) throw new Error('That is more USDC than your wallet holds on Base.');
@@ -253,21 +257,38 @@ export function BasketPanel() {
         depositAccountProblem(address, deposit) ??
         (deposit?.accountId.split(':')[2]?.toLowerCase() !== to.toLowerCase() ? 'the address changed.' : null) ??
         (address && publicClient ? await deployedAccountProblem(publicClient, address, to as Hex) : 'Connect a wallet first.');
-      if (problem) throw new Error(`Refused: ${problem} Nothing was sent.`);
+      if (problem || !publicClient) throw new Error(`Refused: ${problem ?? 'Base is not reachable right now.'} Nothing was sent.`);
       mustBeOnScreen();
       const hash = await writeContractAsync({ address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX });
+      setDepositSent(true);
       setAmount('');
-      setNotice(
-        <>
-          {formatUnits(value, USDC.decimals)} USDC sent.{' '}
-          <a href={`https://basescan.org/tx/${hash}`} target="_blank" rel="noopener noreferrer" className="emph-link">View transaction&nbsp;<span className="ext-arrow">↗</span></a>.
-          It shows below as USDC in your account as soon as it confirms, and in your Balance once Glider has counted it.
-        </>,
-      );
-      notify({ kind: 'tx', tone: 'success', title: 'USDC sent', body: 'It will show in your balance once the transaction confirms.', stay: hasLeft(), ...(hasLeft() ? { href: `https://basescan.org/tx/${hash}` } : {}) });
-      void refetchUsdc();
-      void refetchAccountUsdc();
-      setTimeout(() => void refresh(), 10000);
+      const sent = formatUnits(value, USDC.decimals);
+      const link = (h: string) => `https://basescan.org/tx/${h}`;
+      const note = (h: string, text: string) =>
+        setNotice(
+          <>
+            {sent} USDC sent.{' '}
+            <a href={link(h)} target="_blank" rel="noopener noreferrer" className="emph-link">View transaction&nbsp;<span className="ext-arrow">↗</span></a>.{text}
+          </>,
+        );
+      note(hash, ' Waiting for it to confirm on Base.');
+      notify({ kind: 'tx', tone: 'info', title: 'USDC sent', body: 'Waiting for it to confirm on Base.', href: link(hash) });
+      try {
+        const mined = await waitOk(publicClient, address, hash, 'The transfer didn\u2019t go through (it reverted or was cancelled), so your USDC didn\u2019t move; only the network fee was paid.');
+        note(mined, ' It shows below as USDC in your account, and in your Balance once Glider has counted it.');
+        notify({ kind: 'tx', tone: 'success', title: 'USDC deposited', body: 'It is in your Basis Tilt account. Your balance there updates once Glider has counted it.', stay: hasLeft(), href: link(mined) });
+        settled();
+      } catch (e) {
+        // The error line says how it ended; the note keeps only the transaction.
+        setNotice(
+          <a href={link(hash)} target="_blank" rel="noopener noreferrer" className="emph-link">View the transaction&nbsp;<span className="ext-arrow">↗</span></a>,
+        );
+        throw new AfterSigningError((e as Error).message, link(hash));
+      } finally {
+        void refetchUsdc();
+        void refetchAccountUsdc();
+        setTimeout(() => void refresh(), 10000);
+      }
     });
 
   const withdrawAll = (liquidate: boolean) =>
@@ -372,7 +393,7 @@ export function BasketPanel() {
             Enrolling creates a smart account on Base owned by your wallet. Glider&apos;s automation key can also move its funds, change its settings and sign as the account: only Glider&apos;s own system limits what it does, not a contract rule. Afterbook never holds funds.
           </p>
           <label className="geo-note" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 12 }}>
-            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} style={{ marginTop: 3 }} />
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} disabled={busy !== null} style={{ marginTop: 3 }} />
             <span>
               I have read the{' '}
               <a href="/baskets/risks" target="_blank" rel="noopener noreferrer" className="emph-link">
@@ -453,7 +474,7 @@ export function BasketPanel() {
                   Max
                 </button>
                 <button type="button" className="btn" onClick={() => sendUsdc(depositAddr)} disabled={busy !== null || !canSend}>
-                  {busy === 'deposit' ? 'Confirm in wallet…' : 'Send USDC'}
+                  {busy === 'deposit' ? (depositSent ? 'Confirming onchain…' : 'Confirm in wallet…') : 'Send USDC'}
                 </button>
               </div>
               {overBalance && (

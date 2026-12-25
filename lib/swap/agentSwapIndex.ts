@@ -7,7 +7,7 @@
 // duplicate there. Bookkeeping only: never part of building, checking or sending a trade.
 // Cost: one Redis ZADD per paid build; per cron run one ZREMRANGEBYSCORE and one ZRANGE, plus two block reads (the block
 // time) when an entry is due; per entry due one ZREM (and a ZADD when it is put back) and one log query over the window
-// (about 1,200 blocks at Base's 200 ms).
+// (two minutes plus MARGIN_MS each side: about 900 blocks at Base's 200 ms, measured 2026-12-25).
 import { getAddress, parseAbiItem, type Hex } from 'viem';
 import { redis } from '../server/redis';
 import { getClient } from '../market/quote';
