@@ -39,7 +39,7 @@ import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } fr
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
-import { AfterSigningError, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
+import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -463,7 +463,7 @@ export function useTxRun(texts: RunTexts) {
       const left = e instanceof LeftPageError;
       // The error line went with the panel: this notification is all the person has, so it waits for them.
       const stay = gone.current && label !== 'review';
-      const declined = !left && !(e instanceof AfterSigningError) && /reject|denied/i.test(msg);
+      const declined = isDecline(e);
       setError(declined ? texts.declined : msg);
       notify(
         declined
