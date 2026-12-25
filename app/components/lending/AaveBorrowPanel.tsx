@@ -258,12 +258,12 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
 
   // One signature (Base Account): see aaveOneSignature.ts.
   const reserveTokens = [...stocks, usdc].map((r) => ({ reserveId: r.reserveId, token: r.token }));
-  const sendOneSignature = (spokeData: `0x${string}`, approval: { token: `0x${string}`; amount: bigint } | null, reverted: string, wouldRevert: string, nothing: string, repayAllCap?: bigint) =>
-    sendAaveOneSignature({ wallet, reserves: reserveTokens, spokeData, approval, reverted, wouldRevert, nothing, href: HERE, repayAllCap, setBusy });
+  const sendOneSignature = (spokeData: `0x${string}`, approval: { token: `0x${string}`; amount: bigint } | null, reverted: string, wouldRevert: string, nothing: string, standing: string | null, repayAllCap?: bigint) =>
+    sendAaveOneSignature({ wallet, reserves: reserveTokens, spokeData, approval, reverted, wouldRevert, nothing, standing, href: HERE, repayAllCap, setBusy });
   // Every other wallet: the approval, then the call (aaveTwoSteps.ts).
   type TwoSteps = Parameters<typeof sendAaveTwoSteps>[0];
-  const sendTwoSteps = (call: TwoSteps['call'], approval: TwoSteps['approval'], reverted: string, nothing: string) =>
-    sendAaveTwoSteps({ wallet, client: publicClient, address, write: writeContractAsync as TwoSteps['write'], approval, call, reverted, nothing, href: HERE, setBusy });
+  const sendTwoSteps = (call: TwoSteps['call'], approval: TwoSteps['approval'], reverted: string, nothing: string, standing: string | null) =>
+    sendAaveTwoSteps({ wallet, client: publicClient, address, write: writeContractAsync as TwoSteps['write'], approval, call, reverted, nothing, standing, href: HERE, setBusy });
 
   const doBorrow = () =>
     run('start', async () => {
@@ -273,12 +273,13 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       const reverted = 'The transaction reverted onchain (the price or the limit may have moved). Nothing changed except the network fee.';
       const needsApproval = addRaw > BigInt(0) && sel.allowance < addRaw;
       const nothing = addRaw === BigInt(0) ? 'Nothing was borrowed.' : borrowRaw === BigInt(0) ? 'No collateral was added.' : 'No collateral was added and nothing was borrowed.';
+      const standing = addRaw > BigInt(0) ? sel.s.symbol : null;
       let hash: `0x${string}`;
       if (wallet.canBatch) {
-        hash = await sendOneSignature(encodeFunctionData({ abi: SPOKE_ABI, functionName: 'multicall', args: [calls] }), needsApproval ? { token: sel.s.token, amount: addRaw } : null, reverted, 'This would revert right now (the price or the limit may have moved).', nothing);
+        hash = await sendOneSignature(encodeFunctionData({ abi: SPOKE_ABI, functionName: 'multicall', args: [calls] }), needsApproval ? { token: sel.s.token, amount: addRaw } : null, reverted, 'This would revert right now (the price or the limit may have moved).', nothing, standing);
       } else {
         const approval = needsApproval ? { token: sel.s.token, amount: addRaw, symbol: sel.s.symbol, text: `${fmt(addRaw, sel.s.decimals)} ${sel.s.symbol}` } : null;
-        hash = await sendTwoSteps({ functionName: 'multicall', args: [calls] }, approval, reverted, nothing);
+        hash = await sendTwoSteps({ functionName: 'multicall', args: [calls] }, approval, reverted, nothing, standing);
       }
       const parts = [addRaw > BigInt(0) ? `added ${fmt(addRaw, sel.s.decimals)} ${sel.s.symbol} as collateral` : '', borrowRaw > BigInt(0) ? `borrowed ${fmt(borrowRaw, 6, 2)} USDC` : ''].filter(Boolean);
       await finish(hash, `You ${parts.join(' and ')}.`, borrowRaw > BigInt(0) ? 'Borrowed' : 'Collateral added');
@@ -301,10 +302,10 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       let hash: `0x${string}`;
       if (wallet.canBatch) {
         const data = encodeFunctionData({ abi: SPOKE_ABI, functionName: 'repay', args: [BigInt(usdc.reserveId), amountArg, address] });
-        hash = await sendOneSignature(data, usdcAllowance < approval ? { token: usdc.token, amount: approval } : null, reverted, 'This repay would revert right now.', 'Nothing was repaid.', repayAll ? allApproval : undefined);
+        hash = await sendOneSignature(data, usdcAllowance < approval ? { token: usdc.token, amount: approval } : null, reverted, 'This repay would revert right now.', 'Nothing was repaid.', 'USDC', repayAll ? allApproval : undefined);
       } else {
         const step = usdcAllowance < approval ? { token: usdc.token, amount: approval, symbol: 'USDC', text: `${fmt(approval, 6, 2)} USDC` } : null;
-        hash = await sendTwoSteps({ functionName: 'repay', args: [BigInt(usdc.reserveId), amountArg, address] }, step, reverted, 'Nothing was repaid.');
+        hash = await sendTwoSteps({ functionName: 'repay', args: [BigInt(usdc.reserveId), amountArg, address] }, step, reverted, 'Nothing was repaid.', 'USDC');
       }
       await finish(hash, repayAll ? 'You repaid your whole USDC loan.' : `You repaid ${fmt(repayRaw, 6, 2)} USDC.`, 'Repaid');
     });
@@ -318,9 +319,9 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       const reverted = 'The withdrawal reverted onchain (it may have put the loan over the limit). Nothing changed except the network fee.';
       let hash: `0x${string}`;
       if (wallet.canBatch) {
-        hash = await sendOneSignature(encodeFunctionData({ abi: SPOKE_ABI, functionName: 'withdraw', args: [BigInt(sel.s.reserveId), amountArg, address] }), null, reverted, 'This withdrawal would revert right now (it may put the loan over the limit).', 'Nothing was withdrawn.');
+        hash = await sendOneSignature(encodeFunctionData({ abi: SPOKE_ABI, functionName: 'withdraw', args: [BigInt(sel.s.reserveId), amountArg, address] }), null, reverted, 'This withdrawal would revert right now (it may put the loan over the limit).', 'Nothing was withdrawn.', null);
       } else {
-        hash = await sendTwoSteps({ functionName: 'withdraw', args: [BigInt(sel.s.reserveId), amountArg, address] }, null, reverted, 'Nothing was withdrawn.');
+        hash = await sendTwoSteps({ functionName: 'withdraw', args: [BigInt(sel.s.reserveId), amountArg, address] }, null, reverted, 'Nothing was withdrawn.', null);
       }
       await finish(hash, `You withdrew ${fmt(withdrawRaw, sel.s.decimals)} ${sel.s.symbol}.`, 'Collateral withdrawn');
     });

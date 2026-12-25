@@ -14,6 +14,8 @@ import { BUILDER_CODE_SUFFIX } from '../lib/wallet/builderCode';
 const ACCOUNT = '0x1111111111111111111111111111111111111111' as const;
 const TOKEN = '0x2222222222222222222222222222222222222222' as const;
 const HREF = '/borrow#borrow-here';
+/** The mined hash, not the one first sent (a wallet can speed a transaction up). */
+const MINED = `0x${'cd'.repeat(32)}` as const;
 let left = false;
 let asked: Record<string, unknown>[] = [];
 let onAsk: (n: number) => void = () => {};
@@ -25,10 +27,10 @@ const wallet = {
     if (left) throw new LeftPageError(LEFT_PAGE);
   },
 };
-const send = (approval = true) =>
+const send = (approval = true, standing: string | null = null) =>
   sendAaveTwoSteps({
     wallet,
-    client: { waitForTransactionReceipt: async () => (onReceipt(++receipts), {}) } as never,
+    client: { waitForTransactionReceipt: async () => (onReceipt(++receipts), { transactionHash: MINED }) } as never,
     address: ACCOUNT,
     write: (async (call: Record<string, unknown>) => {
       asked.push(call);
@@ -36,6 +38,7 @@ const send = (approval = true) =>
       return `0x${'ab'.repeat(32)}`;
     }) as never,
     approval: approval ? { token: TOKEN, amount: BigInt(5), symbol: 'NVDAc', text: '5 NVDAc' } : null,
+    standing,
     call: { functionName: 'multicall', args: [[]] },
     reverted: 'It reverted.',
     nothing: 'Nothing was borrowed.',
@@ -79,6 +82,13 @@ describe('Aave in two steps', () => {
     expect(e!.message).toBe('Nothing was borrowed.');
   });
 
+  it('left with an earlier approval already covering it: that approval is named, and only then', async () => {
+    left = true;
+    expect((await failure(send(false, 'NVDAc')))!.message).toBe('Nothing was borrowed. Aave may still be able to take NVDAc under an approval you gave earlier; you can revoke it from your wallet.');
+    // This run needed its own approval, which was never asked for: nothing is claimed about an earlier one.
+    expect((await failure(send(true, 'NVDAc')))!.message).toBe('Nothing was borrowed.');
+  });
+
   it('left while the approval confirms: the loan is never asked for, and the open approval is named', async () => {
     onReceipt = () => (left = true);
     const e = (await failure(send())) as LeftPageError;
@@ -112,7 +122,7 @@ describe('Aave in two steps', () => {
 
   it('a call already signed is followed to its end after leaving', async () => {
     onAsk = (n) => void (left = n === 2);
-    await expect(send()).resolves.toMatch(/^0x/);
+    await expect(send()).resolves.toBe(MINED);
     outcome.value = 'unknown';
     left = false;
     asked = [];

@@ -88,6 +88,8 @@ export default function TradeHome({
   const [symbol, setSymbol] = useState(() => initialSymbol ?? rows.find((r) => !AUTO_PICK_HOLD[r.symbol])?.symbol ?? STOCKS[0].symbol);
   const [tab, setTab] = useState<CardTab>('swap');
   const [eligible, setEligible] = useState(false);
+  // Unticking the box closes the swap panel, so it is locked while a swap is with the wallet.
+  const [swapBusy, setSwapBusy] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
 
   // The prices and the swap below always describe the same stock: if a refresh drops the chosen
@@ -284,12 +286,13 @@ export default function TradeHome({
               {geo.nonUs === true ? (
                 <>
                   <label className="eligibility">
-                    <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
+                    <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={swapBusy} />
                     <EligibilityText />
                   </label>
                   {unlocked ? (
                     <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} onBusy={(b) => {
                       swapping.current = b ? stock.symbol : null;
+                      setSwapBusy(b);
                       // The card may be showing a fallback for a missing row: stay on the stock being swapped if that row returns.
                       if (b) setSymbol(stock.symbol);
                     }} />

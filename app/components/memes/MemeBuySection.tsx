@@ -11,16 +11,18 @@ import { EligibilityText } from '../ui/EligibilityText';
 // also saying they understand the risk. The warning above it on the page cannot be dismissed.
 export function MemeBuySection({ meme, stock, geo }: { meme: { address: `0x${string}`; symbol: string; decimals: number }; stock: CbStock; geo: GeoInfo }) {
   const [eligible, setEligible] = useState(false);
+  // Unticking the box hides the panel, so it is locked while a buy is with the wallet.
+  const [busy, setBusy] = useState(false);
   const unlocked = geo.nonUs === true && eligible;
   return (
     <>
       <label className="eligibility">
-        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
+        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={busy} />
         <EligibilityText extra={<>{meme.symbol} can go to zero</>} />
       </label>
       {geo.nonUs === true && (
         <div hidden={!unlocked}>
-          <MemeBuyPanel meme={meme} stock={stock} />
+          <MemeBuyPanel meme={meme} stock={stock} onBusy={setBusy} />
         </div>
       )}
       {unlocked ? null : (

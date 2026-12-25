@@ -1,5 +1,6 @@
 // Execute: the eligibility checkbox, the in-app swap (SwapPanel) once it is ticked in an eligible
 // region, the Aerodrome fallback, and the token's contract facts.
+import { useState } from 'react';
 import { aerodromeSwapUrl, aerodromeDepositUrl, type CbStock } from '@/lib/stocks/tokens';
 import type { TapeRow } from '@/lib/market/tape';
 import type { GeoInfo } from '@/lib/server/geo';
@@ -29,6 +30,8 @@ interface Props {
 export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, geo, eligibleChecked, setEligibleChecked, unlocked, linkUsdc = null, hasCorporateActions = false }: Props) {
   const lotCopy = useCopy();
   const amountCopy = useCopy();
+  // Unticking the box closes the swap panel, so it is locked while a swap is with the wallet.
+  const [swapBusy, setSwapBusy] = useState(false);
 
   // One-shot dump of the whole lot — symbol, size, shares, full pool
   // address — for pasting into a chat/ticket/agent prompt, distinct from
@@ -76,11 +79,12 @@ export function ExecuteSection({ symbol, activeStock, activeRow, quote, depth, g
           type="checkbox"
           checked={eligibleChecked}
           onChange={(e) => setEligibleChecked(e.target.checked)}
+          disabled={swapBusy}
         />
         <EligibilityText />
       </label>
       {unlocked ? (
-        <SwapPanel key={activeStock.symbol} stock={activeStock} defaultUsd={quote?.usdcIn} noMarket={activeRow?.noMarket} />
+        <SwapPanel key={activeStock.symbol} stock={activeStock} defaultUsd={quote?.usdcIn} noMarket={activeRow?.noMarket} onBusy={setSwapBusy} />
       ) : (
         // Same Buy / Sell switch the panel opens with, greyed out until eligibility is confirmed, so
         // both directions are visible up front and nothing moves when the box is ticked.

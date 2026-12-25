@@ -14,6 +14,8 @@ export async function sendAaveOneSignature(opts: {
   reserves: { reserveId: number; token: `0x${string}` }[];
   spokeData: `0x${string}`;
   approval: { token: `0x${string}`; amount: bigint } | null;
+  /** The token an earlier approval already covers, when the call takes it and so needs no new one. */
+  standing?: string | null;
   reverted: string;
   /** What a dry run that reverts means for this action ("This borrow would revert right now (the price or the limit moved)."). */
   wouldRevert: string;
@@ -26,7 +28,7 @@ export async function sendAaveOneSignature(opts: {
   const calls = aaveBatchCalls(opts.spokeData, opts.approval);
   // Before the wallet takes the batch nothing is approved or sent; a person who left is told that in the panel's own terms.
   const unsent = (e: unknown, unsure = false) =>
-    opts.wallet.hasLeft() ? new LeftPageError(leftAaveText({ reason: stopReason(e, 'it'), nothing: opts.nothing, approved: null, unread: false, unsure }), opts.href) : e;
+    opts.wallet.hasLeft() ? new LeftPageError(leftAaveText({ reason: stopReason(e, 'it'), nothing: opts.nothing, approved: null, unread: false, unsure, standing: opts.approval ? null : opts.standing }), opts.href) : e;
   // Dry run on Base first (as single swaps do): a batch that would revert isn't sent, so it costs no fee. A
   // node that can't simulate never blocks.
   opts.setBusy('simulate');

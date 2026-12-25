@@ -101,7 +101,7 @@ export default function TermsPage() {
           </li>
           <li>
             Afterbook is not a broker, exchange, bank, investment adviser or issuer, and is not affiliated with Coinbase, Base, the stocks&apos;
-            companies or the issuer of the tokens.
+            companies, the index funds&apos; managers or the issuer of the tokens.
           </li>
         </ul>
       </section>
@@ -135,7 +135,7 @@ export default function TermsPage() {
         <h2>You can lose money</h2>
         <ul className="geo-note">
           <li>
-            Tokenized stocks are not shares. They are tokens whose backing is the issuer&apos;s claim, which Afterbook does not verify. They
+            Tokenized stocks, index funds included, are not shares. They are tokens whose backing is the issuer&apos;s claim, which Afterbook does not verify. They
             trade around the clock while the real stock doesn&apos;t, and their price can be far from the stock&apos;s.
           </li>
           <li>
