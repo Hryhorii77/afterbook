@@ -46,11 +46,12 @@ export function planPastGaps(plan: Pick<Plan, 'legs' | 'session'>, saved: SavedO
   };
 }
 
-/** At most two sentences for the end of the paid plan's explanation, about its buys while the US market is fully shut, or
+/** A few sentences for the end of the paid plan's explanation, about its buys while the US market is fully shut, or
  *  null: agents pass on the explanation and drop pastGaps, so a person saw "buy, 1.2% below the close" and neither that the
  *  stock itself had already moved after hours nor how the last such gaps ended (the owner's test call, 2026-12-26). Written
- *  by code after the plan is finished and saved, from its own gaps: no verdict, no size, nothing for Claude. Under three
- *  similar opens, or without a price from this shut, that part is left out rather than guessed. */
+ *  by code after the plan is finished and saved, from its own gaps: no verdict, no size, nothing for Claude. A stock
+ *  without a price from this shut, or with under three similar opens, is named as such, never guessed; one not named had
+ *  the same gap (within 10 bp) against both prices. */
 export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanPastGaps | null, alerts: Pick<SavedGapAlerts, 'refs'> | null, rows: Pick<TapeRow, 'symbol' | 'multiplier' | 'multiplierRead'>[] | null): string | null {
   if (!plan.session.state.startsWith('closed')) return null;
   const buys = plan.legs.flatMap((l) => {
@@ -58,21 +59,29 @@ export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanP
     return gap == null ? [] : [{ symbol: l.symbol, gap, priceUsd: l.priceUsd }];
   });
 
-  const afterHours = buys.flatMap(({ symbol, gap, priceUsd }) => {
+  if (!buys.length) return null;
+
+  // A buy left out reads as "checked, no difference", so one that couldn't be compared is named (review of #328).
+  const moved: string[] = [];
+  const unread: string[] = [];
+  for (const { symbol, gap, priceUsd } of buys) {
     const row = rows?.find((r) => r.symbol === symbol);
-    if (!row || !alerts) return [];
     // The plan's own price, so both gaps are of the same moment.
-    const now = gapFromRef({ symbol, onchainMidUsd: priceUsd, multiplier: row.multiplier, multiplierRead: row.multiplierRead }, alerts.refs, plan.session.nextOpenIso);
-    return now == null || Math.abs(now - gap) < CALL_MIN_BP ? [] : [`${symbol} ${bpPct(now)}, not ${bpPct(gap)}`];
-  });
-  const similar = buys.flatMap(({ symbol, gap }) => {
+    const now = row && alerts ? gapFromRef({ symbol, onchainMidUsd: priceUsd, multiplier: row.multiplier, multiplierRead: row.multiplierRead }, alerts.refs, plan.session.nextOpenIso) : null;
+    if (now == null) unread.push(symbol);
+    else if (Math.abs(now - gap) >= CALL_MIN_BP) moved.push(`${symbol} ${bpPct(now)}, not ${bpPct(gap)}`);
+  }
+  const similar: string[] = [];
+  const few: string[] = [];
+  for (const { symbol, gap } of buys) {
     const s = past?.stocks[symbol]?.similar;
-    if (!s || s.medianStockMove30Bp == null) return [];
-    return [`${symbol} ${gap < 0 ? 'lower' : 'higher'} ${s.movedSameWay} of ${s.opens} times (median move ${bpPct(s.medianStockMove30Bp)})`];
-  });
+    if (s && s.medianStockMove30Bp != null) similar.push(`${symbol} ${gap < 0 ? 'lower' : 'higher'} ${s.movedSameWay} of ${s.opens} times (median move ${bpPct(s.medianStockMove30Bp)})`);
+    else if (Math.abs(gap) >= CALL_MIN_BP) few.push(symbol);
+  }
 
   const parts: string[] = [];
-  if (afterHours.length) parts.push(`The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: ${afterHours.join('; ')}.`);
-  if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. A handful of opens, not a forecast.`);
+  if (moved.length) parts.push(`The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: ${moved.join('; ')}.`);
+  if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because there is none to use: ${unread.join(', ')}; part of ${unread.length > 1 ? 'those gaps' : 'that gap'} may be the stock’s own move after the close.`);
+  if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. ${few.length ? `Fewer than three such opens for ${few.join(', ')}. ` : ''}A handful of opens, not a forecast.`);
   return parts.length ? parts.join(' ') : null;
 }
