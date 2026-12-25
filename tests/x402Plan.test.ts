@@ -9,12 +9,19 @@ import { getStock } from '../lib/stocks/tokens';
 // withX402 is stubbed to call the handler, so these test what a paid request gets back; the payment
 // itself (402, then settlement only on a success) is the library's, checked on the live site.
 vi.mock('server-only', () => ({}));
-const fx = vi.hoisted(() => ({ counted: [] as { paid?: boolean }[], fail: false, store: new Map<string, string>(), basisBp: 10, saveFails: false, opens: null as unknown, state: 'open', row: {} as object }));
+const fx = vi.hoisted(() => ({ counted: [] as { paid?: boolean }[], fail: false, store: new Map<string, string>(), basisBp: 10, saveFails: false, tapeReads: 0, tapeError: undefined as string | undefined, opens: null as unknown, alerts: null as unknown, state: 'open', row: {} as object }));
 vi.mock('../lib/market/openGapsStore', () => ({
   getOpenGaps: async () => {
     if (fx.opens === 'down') throw new Error('redis down');
     if (fx.opens === 'hangs') return new Promise(() => {});
     return fx.opens;
+  },
+}));
+vi.mock('../lib/market/gapAlertsStore', () => ({
+  getGapAlerts: async () => {
+    if (fx.alerts === 'down') throw new Error('redis down');
+    if (fx.alerts === 'hangs') return new Promise(() => {});
+    return fx.alerts;
   },
 }));
 // The saved-plan store (lib/agent/savedPlan.ts) on an in-memory Redis; the data cache passes through.
@@ -48,7 +55,9 @@ const row = (symbol: string): TapeRow => ({
 vi.mock('../lib/market/tape', () => ({
   getTape: async () => {
     if (fx.fail) throw new Error('rpc down');
+    fx.tapeReads++;
     return {
+      error: fx.tapeError,
       rows: ['NVDAc', 'MUc', 'AMDc'].map(row),
       fetchedAt: 0,
       session: { state: fx.state, label: 'Open', nyTime: '10:00', dateKey: '2026-11-16', nextOpenIso: '2026-11-17T14:30:00.000Z' },
@@ -119,6 +128,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.basisBp = 10;
     fx.saveFails = false;
     fx.opens = null;
+    fx.alerts = null;
     fx.state = 'open';
     fx.row = {};
   });
@@ -135,11 +145,11 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     expect(saved).toMatchObject({ kind: 'plan', via: 'x402', input: { symbols: ['NVDAc'], budgetUsd: 1000, maxPremiumBp: 50 } });
     expect(saved && 'input' in saved && 'note' in saved.input).toBe(false);
   });
-  it('past gaps sit beside the plan and change nothing in it, in the explanation or in the saved link', async () => {
+  it('past gaps sit beside the plan and change nothing in it or in the saved link', async () => {
     const path = '/api/v1/x402/plan?symbols=NVDAc,MUc&budgetUsd=1000';
     fx.state = 'closed-overnight';
     fx.basisBp = 20;
-    const strip = (b: { plan: { createdAt?: number }; pastGaps: unknown; planUrl: string; buyAt: string }) => ({ ...b, plan: { ...b.plan, createdAt: 0 }, pastGaps: 0, planUrl: 0, buyAt: 0 });
+    const strip = (b: { plan: { createdAt?: number }; pastGaps: unknown; explanation: string; planUrl: string; buyAt: string }) => ({ ...b, plan: { ...b.plan, createdAt: 0 }, pastGaps: 0, explanation: b.explanation.split(' The plan’s gaps')[0], planUrl: 0, buyAt: 0 });
     const without = await (await get(planGET, path)).json();
     expect(without.pastGaps).toBeNull();
     const all = { opens: 3, calls: 3, sameDirectionPct: 100, medianFollowedPct30: 90, medianAbsCallBp: 25, medianAbsGapAt30Bp: 4 };
@@ -169,6 +179,88 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
       const res = await get(planGET, path);
       expect([res.status, (await res.json()).pastGaps]).toEqual([200, null]);
     }
+  });
+  it('while the market is shut, the explanation ends with what the gap is after hours and how similar gaps ended', async () => {
+    const path = '/api/v1/x402/plan?symbols=NVDAc,MUc&budgetUsd=1000';
+    fx.state = 'closed-holiday';
+    fx.basisBp = -120;
+    const open = (gapBp: number, m: number) => ({ call: { ts: 1, gapBp, thinPool: false }, stockMove30Bp: m });
+    fx.opens = { at: 7, since: 1, pooled: {}, stocks: { NVDAc: { opens: [open(-100, -254), open(-80, -300), open(-200, -60), open(40, 9)], summary: { all: {} } }, MUc: { opens: [open(-100, -5), open(-90, 5)], summary: { all: {} } } } };
+    const refs = (over = {}) => ({ refs: { open: '2026-11-17T14:30:00.000Z', prices: { NVDAc: { usd: 99.33, at: 1, multiplier: 1 }, MUc: { usd: 100.05, at: 1, multiplier: 1 } }, ...over } });
+    fx.alerts = refs();
+    const none = 'The plan’s gaps are against the last regular close. Not compared with an after-hours price, because there is none to use: NVDAc, MUc; the real stock may have moved after the close, which those gaps don’t show.';
+    fx.tapeReads = 0;
+    const said = async () => (await (await get(planGET, path)).json()).explanation as string;
+    const body = await (await get(planGET, path)).json();
+    const after = 'The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: NVDAc -0.53%, not -1.20%.';
+    // MUc's gap is the same against both prices, so it isn't named there; it has only two similar opens.
+    const past = 'After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: NVDAc lower 3 of 3 times (median move -2.54%). A handful of opens, not a forecast. Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc.';
+    expect(body.explanation.endsWith(` ${after} ${past}`)).toBe(true);
+    // The plan's own tape, read once, and never in the answer.
+    expect(fx.tapeReads).toBe(1);
+    expect(body).not.toHaveProperty('rows');
+    // A failed build's old rows aren't compared with the after-hours price.
+    fx.tapeError = 'rpc down';
+    expect(await said()).toContain(none);
+    fx.tapeError = undefined;
+    expect(body.plan.legs[0]).toMatchObject({ verdict: 'buy', usd: 500, gapBp: expect.closeTo(-120, 5) });
+    // The link keeps the plan's own words.
+    const saved = await readSavedPlan(body.planUrl.split('/').pop());
+    expect(`${(saved as { explanation: string }).explanation} ${after} ${past}`).toBe(body.explanation);
+    // One stock without a price from this shut is named, never left to read as "no difference".
+    fx.alerts = refs({ prices: { NVDAc: { usd: 99.33, at: 1, multiplier: 1 } } });
+    expect(await said()).toContain('NVDAc -0.53%, not -1.20%. Not compared, because there is none to use: MUc; the real stock may have moved after the close, which that gap doesn’t show.');
+    // The night before's prices, an unread or changed multiplier, or no saved prices: none can be compared.
+    fx.alerts = refs({ open: '2026-11-16T14:30:00.000Z' });
+    expect(await said()).toContain(none);
+    fx.alerts = refs();
+    for (const row of [{ multiplierRead: false }, { multiplier: 1.02 }]) {
+      fx.row = row;
+      expect(await said()).toContain(none);
+    }
+    fx.row = {};
+    for (const alerts of [null, 'down', 'hangs']) {
+      fx.alerts = alerts;
+      const s = await said();
+      expect(s.endsWith(` ${none} ${past}`)).toBe(true);
+    }
+    // Not a buy, or the market isn't fully shut: nothing is added.
+    fx.alerts = refs();
+    fx.state = 'pre-market';
+    expect(await said()).not.toMatch(/similar gaps|after-hours price/);
+    fx.state = 'closed-holiday';
+    fx.basisBp = 200;
+    expect(await said()).not.toMatch(/similar gaps|after-hours price/);
+  });
+  it('every buy in that text is compared or named: alone, with no history, with none read, or with a tiny gap', async () => {
+    fx.state = 'closed-weekend';
+    const open = (gapBp: number, m: number) => ({ call: { ts: 1, gapBp, thinPool: false }, stockMove30Bp: m });
+    const added = async (sym: string) => {
+      const b = await (await get(planGET, `/api/v1/x402/plan?symbols=${sym}&budgetUsd=1000`)).json();
+      const own = ((await readSavedPlan(b.planUrl.split('/').pop())) as { explanation: string }).explanation;
+      expect(b.explanation.startsWith(own)).toBe(true);
+      return b.explanation.slice(own.length).trim();
+    };
+    const same = { refs: { open: '2026-11-17T14:30:00.000Z', prices: Object.fromEntries(['NVDAc', 'MUc'].map((s) => [s, { usd: 100, at: 1, multiplier: 1 }])) } };
+    fx.opens = { at: 7, since: 1, pooled: {}, stocks: { MUc: { opens: [open(-100, -5), open(-90, 5)], summary: { all: {} } } } };
+    fx.basisBp = -120;
+    fx.alerts = same;
+    // Two similar opens, with no other stock beside it.
+    expect(await added('MUc')).toBe('Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc.');
+    // Missing from the day's data (new, or its history unread that day): never "fewer than three".
+    expect(await added('NVDAc')).toBe('No past opens to compare with this time: NVDAc.');
+    expect(await added('MUc,NVDAc')).toBe('Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc. No past opens to compare with this time: NVDAc.');
+    fx.opens = null;
+    expect(await added('MUc')).toBe('No past opens to compare with this time: MUc.');
+    // The same gap against both prices and too small to look for others like it: nothing to say.
+    fx.basisBp = 5;
+    expect(await added('MUc')).toBe('');
+    // The same tiny gap with no after-hours price: still said, never left to read as checked.
+    fx.alerts = null;
+    expect(await added('MUc')).toMatch(/none to use: MUc; the real stock may have moved/);
+    // Tiny against the close, but the stock moved after hours.
+    fx.alerts = { refs: { open: '2026-11-17T14:30:00.000Z', prices: { MUc: { usd: 102, at: 1, multiplier: 1 } } } };
+    expect(await added('MUc')).toMatch(/Against its last after-hours price: MUc -1\.91%, not \+0\.05%\.$/);
   });
   it('a plan with no buy, or one that couldn’t be saved, has no link (the plan page instead)', async () => {
     fx.basisBp = 200;

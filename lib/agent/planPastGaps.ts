@@ -1,9 +1,13 @@
 // What each stock in a paid plan did at its past opens (2026-12-22), beside the plan and never part of it: it is added after
-// the plan is finished and saved, so it can't reach a verdict, a size, Claude's explanation or the plan link. From the daily
+// the plan is finished and saved, so it can't reach a verdict, a size, what Claude is given or the plan link. planGapContext
+// (2026-12-26) says the part a person needs in words, at the end of the paid answer's explanation. From the daily
 // open-gaps key (lib/market/openGapsStore.ts). Past behaviour, never a forecast.
-import { similarOpens, type OpenGapSummary, type SimilarOpens } from '../market/openGaps';
+import { bpPct } from '../format';
+import { CALL_MIN_BP, similarOpens, type OpenGapSummary, type SimilarOpens } from '../market/openGaps';
 import type { SavedOpenGaps } from '../market/openGapsStore';
 import { TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
+import { gapFromRef, type SavedGapAlerts } from '../market/gapAlerts';
+import type { TapeRow } from '../market/tape';
 import { NO_FRESH_PRICE, type Plan, type PlanLeg } from './plan';
 
 export const PLAN_PAST_GAPS_NOTE =
@@ -40,4 +44,49 @@ export function planPastGaps(plan: Pick<Plan, 'legs' | 'session'>, saved: SavedO
       }),
     ),
   };
+}
+
+/** A few sentences for the end of the paid plan's explanation, about its buys while the US market is fully shut, or
+ *  null: agents pass on the explanation and drop pastGaps, so a person saw "buy, 1.2% below the close" and neither that the
+ *  stock itself had already moved after hours nor how the last such gaps ended (the owner's test call, 2026-12-26). Written
+ *  by code after the plan is finished and saved, from its own gaps: no verdict, no size, nothing for Claude. A stock
+ *  without a price from this shut, or with under three similar opens, is named as such, never guessed; one not named had
+ *  the same gap (within 10 bp) against both prices, or a gap under 10 bp, too small to look for similar ones. */
+export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanPastGaps | null, alerts: Pick<SavedGapAlerts, 'refs'> | null, rows: Pick<TapeRow, 'symbol' | 'multiplier' | 'multiplierRead'>[] | null): string | null {
+  if (!plan.session.state.startsWith('closed')) return null;
+  const buys = plan.legs.flatMap((l) => {
+    const gap = l.verdict === 'buy' ? usableGap(l) : null;
+    return gap == null ? [] : [{ symbol: l.symbol, gap, priceUsd: l.priceUsd }];
+  });
+
+  if (!buys.length) return null;
+
+  // A buy left out reads as "checked, no difference", so one that couldn't be compared is named (review of #328).
+  const moved: string[] = [];
+  const unread: string[] = [];
+  for (const { symbol, gap, priceUsd } of buys) {
+    const row = rows?.find((r) => r.symbol === symbol);
+    // The plan's own price, so both gaps are of the same moment.
+    const now = row && alerts ? gapFromRef({ symbol, onchainMidUsd: priceUsd, multiplier: row.multiplier, multiplierRead: row.multiplierRead }, alerts.refs, plan.session.nextOpenIso) : null;
+    // Also with a tiny gap to the close: the stock may have moved after it and the token not.
+    if (now == null) unread.push(symbol);
+    else if (Math.abs(now - gap) >= CALL_MIN_BP) moved.push(`${symbol} ${bpPct(now)}, not ${bpPct(gap)}`);
+  }
+  const similar: string[] = [];
+  const few: string[] = [];
+  const noHistory: string[] = [];
+  for (const { symbol, gap } of buys) {
+    const s = past?.stocks[symbol]?.similar;
+    if (s && s.medianStockMove30Bp != null) similar.push(`${symbol} ${gap < 0 ? 'lower' : 'higher'} ${s.movedSameWay} of ${s.opens} times (median move ${bpPct(s.medianStockMove30Bp)})`);
+    // Too few is said only when they were counted: a stock missing from the daily key may be new, or its history unread that day.
+    else if (Math.abs(gap) >= CALL_MIN_BP) (s ? few : noHistory).push(symbol);
+  }
+
+  const parts: string[] = [];
+  if (moved.length) parts.push(`The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: ${moved.join('; ')}.`);
+  if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because there is none to use: ${unread.join(', ')}; the real stock may have moved after the close, which ${unread.length > 1 ? 'those gaps don’t' : 'that gap doesn’t'} show.`);
+  if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. A handful of opens, not a forecast.`);
+  if (few.length) parts.push(`Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${few.join(', ')}.`);
+  if (noHistory.length) parts.push(`No past opens to compare with this time: ${noHistory.join(', ')}.`);
+  return parts.length ? parts.join(' ') : null;
 }
