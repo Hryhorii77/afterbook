@@ -68,6 +68,7 @@ export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanP
     const row = rows?.find((r) => r.symbol === symbol);
     // The plan's own price, so both gaps are of the same moment.
     const now = row && alerts ? gapFromRef({ symbol, onchainMidUsd: priceUsd, multiplier: row.multiplier, multiplierRead: row.multiplierRead }, alerts.refs, plan.session.nextOpenIso) : null;
+    // Also with a tiny gap to the close: the stock may have moved after it and the token not.
     if (now == null) unread.push(symbol);
     else if (Math.abs(now - gap) >= CALL_MIN_BP) moved.push(`${symbol} ${bpPct(now)}, not ${bpPct(gap)}`);
   }
@@ -83,9 +84,9 @@ export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanP
 
   const parts: string[] = [];
   if (moved.length) parts.push(`The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: ${moved.join('; ')}.`);
-  if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because there is none to use: ${unread.join(', ')}; part of ${unread.length > 1 ? 'those gaps' : 'that gap'} may be the stock’s own move after the close.`);
+  if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because there is none to use: ${unread.join(', ')}; the real stock may have moved after the close, which ${unread.length > 1 ? 'those gaps don’t' : 'that gap doesn’t'} show.`);
   if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. A handful of opens, not a forecast.`);
   if (few.length) parts.push(`Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${few.join(', ')}.`);
-  if (noHistory.length) parts.push(`No past opens available to compare with: ${noHistory.join(', ')}.`);
+  if (noHistory.length) parts.push(`No past opens to compare with this time: ${noHistory.join(', ')}.`);
   return parts.length ? parts.join(' ') : null;
 }

@@ -188,7 +188,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.opens = { at: 7, since: 1, pooled: {}, stocks: { NVDAc: { opens: [open(-100, -254), open(-80, -300), open(-200, -60), open(40, 9)], summary: { all: {} } }, MUc: { opens: [open(-100, -5), open(-90, 5)], summary: { all: {} } } } };
     const refs = (over = {}) => ({ refs: { open: '2026-11-17T14:30:00.000Z', prices: { NVDAc: { usd: 99.33, at: 1, multiplier: 1 }, MUc: { usd: 100.05, at: 1, multiplier: 1 } }, ...over } });
     fx.alerts = refs();
-    const none = 'The plan’s gaps are against the last regular close. Not compared with an after-hours price, because there is none to use: NVDAc, MUc; part of those gaps may be the stock’s own move after the close.';
+    const none = 'The plan’s gaps are against the last regular close. Not compared with an after-hours price, because there is none to use: NVDAc, MUc; the real stock may have moved after the close, which those gaps don’t show.';
     fx.tapeReads = 0;
     const said = async () => (await (await get(planGET, path)).json()).explanation as string;
     const body = await (await get(planGET, path)).json();
@@ -209,7 +209,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     expect(`${(saved as { explanation: string }).explanation} ${after} ${past}`).toBe(body.explanation);
     // One stock without a price from this shut is named, never left to read as "no difference".
     fx.alerts = refs({ prices: { NVDAc: { usd: 99.33, at: 1, multiplier: 1 } } });
-    expect(await said()).toContain('NVDAc -0.53%, not -1.20%. Not compared, because there is none to use: MUc; part of that gap may be');
+    expect(await said()).toContain('NVDAc -0.53%, not -1.20%. Not compared, because there is none to use: MUc; the real stock may have moved after the close, which that gap doesn’t show.');
     // The night before's prices, an unread or changed multiplier, or no saved prices: none can be compared.
     fx.alerts = refs({ open: '2026-11-16T14:30:00.000Z' });
     expect(await said()).toContain(none);
@@ -248,13 +248,16 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     // Two similar opens, with no other stock beside it.
     expect(await added('MUc')).toBe('Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc.');
     // Missing from the day's data (new, or its history unread that day): never "fewer than three".
-    expect(await added('NVDAc')).toBe('No past opens available to compare with: NVDAc.');
-    expect(await added('MUc,NVDAc')).toBe('Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc. No past opens available to compare with: NVDAc.');
+    expect(await added('NVDAc')).toBe('No past opens to compare with this time: NVDAc.');
+    expect(await added('MUc,NVDAc')).toBe('Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc. No past opens to compare with this time: NVDAc.');
     fx.opens = null;
-    expect(await added('MUc')).toBe('No past opens available to compare with: MUc.');
+    expect(await added('MUc')).toBe('No past opens to compare with this time: MUc.');
     // The same gap against both prices and too small to look for others like it: nothing to say.
     fx.basisBp = 5;
     expect(await added('MUc')).toBe('');
+    // The same tiny gap with no after-hours price: still said, never left to read as checked.
+    fx.alerts = null;
+    expect(await added('MUc')).toMatch(/none to use: MUc; the real stock may have moved/);
     // Tiny against the close, but the stock moved after hours.
     fx.alerts = { refs: { open: '2026-11-17T14:30:00.000Z', prices: { MUc: { usd: 102, at: 1, multiplier: 1 } } } };
     expect(await added('MUc')).toMatch(/Against its last after-hours price: MUc -1\.91%, not \+0\.05%\.$/);
