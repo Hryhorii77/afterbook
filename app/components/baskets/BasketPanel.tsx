@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAccount, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { erc20Abi, formatUnits, parseUnits, type Hex } from 'viem';
@@ -73,6 +73,10 @@ const usd = (s: string) => `$${Number(s).toLocaleString('en-US', { minimumFracti
 
 export function BasketPanel() {
   const { address } = useAccount();
+  // The wallet connected now. A run or a read outlives a wallet switch, and must not write the old wallet's note, error or
+  // account into the new one's panel (its notifications still say how it ended).
+  const connected = useRef(address);
+  connected.current = address;
   const { notify } = useNotify();
   const { signMessageAsync } = useSignMessage();
   const { signTypedDataAsync } = useSignTypedData();
@@ -147,12 +151,13 @@ export function BasketPanel() {
     void refetchAccountUsdc();
     try {
       const data = await api<{ portfolio: Portfolio | null; positions: Positions | null }>(`/api/baskets/portfolio?owner=${address}`);
+      if (connected.current !== address) return;
       setPortfolio(data.portfolio);
       setPositions(data.positions);
     } catch (e) {
-      setError((e as Error).message);
+      if (connected.current === address) setError((e as Error).message);
     } finally {
-      setLoaded(true);
+      if (connected.current === address) setLoaded(true);
     }
   }, [address, refetchUsdc, refetchAccountUsdc, setError]);
 
@@ -178,13 +183,19 @@ export function BasketPanel() {
   const overBalance = amountUnits !== null && usdcBalance !== undefined && amountUnits > usdcBalance;
   const canSend = amountUnits !== null && amountUnits > BigInt(0) && !overBalance;
 
+  /** The panel's note, only while the wallet this step began with is still connected. */
+  const say = (n: ReactNode) => {
+    if (connected.current === address) setNotice(n);
+  };
   const run = (label: string, fn: () => Promise<void>) => {
     setNotice(null);
-    return txRun(label, fn);
+    return txRun(label, fn).then(() => {
+      if (connected.current !== address) setError(null);
+    });
   };
   /** An ending the panel only shows as a note: a person who left gets it as a notification. */
   const endNote = (title: string, body: string) => {
-    setNotice(body);
+    say(body);
     if (hasLeft()) notify({ kind: 'tx', tone: 'info', title, body, stay: true, href: '/baskets' });
   };
 
@@ -215,7 +226,7 @@ export function BasketPanel() {
         'enrollment',
       );
       setReview(null);
-      setNotice('Enrolled. Automation is on — send funds to the deposit address below and the first rebalance will allocate them.');
+      say('Enrolled. Automation is on — send funds to the deposit address below and the first rebalance will allocate them.');
       notify({ kind: 'tx', tone: 'success', title: 'Enrolled in Basis Tilt', body: 'Send USDC to your deposit address to get started.', stay: hasLeft() });
       settled();
       await refresh();
@@ -265,7 +276,7 @@ export function BasketPanel() {
       const sent = formatUnits(value, USDC.decimals);
       const link = (h: string) => `https://basescan.org/tx/${h}`;
       const note = (h: string, text: string) =>
-        setNotice(
+        say(
           <>
             {sent} USDC sent.{' '}
             <a href={link(h)} target="_blank" rel="noopener noreferrer" className="emph-link">View transaction&nbsp;<span className="ext-arrow">↗</span></a>.{text}
@@ -280,7 +291,7 @@ export function BasketPanel() {
         settled();
       } catch (e) {
         // The error line says how it ended; the note keeps only the transaction.
-        setNotice(
+        say(
           <a href={link(hash)} target="_blank" rel="noopener noreferrer" className="emph-link">View the transaction&nbsp;<span className="ext-arrow">↗</span></a>,
         );
         throw new AfterSigningError((e as Error).message, link(hash));
@@ -334,7 +345,7 @@ export function BasketPanel() {
       mustBeOnScreen(LEFT_PREPARED);
       const signature = await signTypedDataAsync({ domain, types, primaryType, message } as Parameters<typeof signTypedDataAsync>[0]);
       const { operationId } = await submitSigned<{ operationId: string }>('/api/baskets/withdraw', { owner: address, message, signature }, 'withdrawal');
-      setNotice('Withdrawal submitted — waiting for it to settle…');
+      say('Withdrawal submitted — waiting for it to settle…');
       notify({ kind: 'tx', tone: 'info', title: 'Withdrawal submitted', body: 'Waiting for it to settle.' });
       // Poll Glider's operation until it reaches a terminal state (every 3s,
       // up to ~2 min), then re-read balances instead of guessing with a timer.
@@ -352,7 +363,7 @@ export function BasketPanel() {
           return;
         }
         if (op.state === 'completed') {
-          setNotice('Withdrawal complete — the funds are in your wallet.');
+          say('Withdrawal complete — the funds are in your wallet.');
           notify({ kind: 'tx', tone: 'success', title: 'Withdrawal complete', body: 'The funds are in your wallet.', stay: hasLeft() });
           settled();
           await refresh();

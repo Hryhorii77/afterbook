@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { ToastLink } from './ToastLink';
 import { useNotify } from './notify';
 
 const ago = (at: number) => {
@@ -90,9 +91,9 @@ export function NotificationBell() {
                 <div key={e.id} className="bell-recent-item">
                   <div>
                     {e.href ? (
-                      <Link href={e.href} prefetch={false} onClick={() => setOpen(false)}>
+                      <ToastLink href={e.href} onClick={() => setOpen(false)}>
                         {e.title}
-                      </Link>
+                      </ToastLink>
                     ) : (
                       e.title
                     )}

@@ -1,7 +1,7 @@
 'use client';
 
-import Link from 'next/link';
 import { useNotify } from './notify';
+import { ToastLink } from './ToastLink';
 
 export function Toaster() {
   const { toasts, dismiss } = useNotify();
@@ -17,9 +17,9 @@ export function Toaster() {
             <div className="toast-title">{t.title}</div>
             {t.body && <div className="toast-body">{t.body}</div>}
             {t.href && (
-              <Link href={t.href} prefetch={false} className="toast-link" onClick={() => dismiss(t.id)}>
-                View →
-              </Link>
+              <ToastLink href={t.href} className="toast-link" onClick={() => dismiss(t.id)}>
+                View {/^https?:/.test(t.href) ? <span className="ext-arrow">↗</span> : '→'}
+              </ToastLink>
             )}
           </div>
           <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="Dismiss notification">
