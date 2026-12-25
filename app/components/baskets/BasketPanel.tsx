@@ -118,6 +118,9 @@ function WalletBasketPanel() {
   const asked = busy === null && !signedStep ? askedStep : null;
   const locked = busy !== null || signedStep !== null || askedStep !== null;
   const [notice, setNotice] = useState<ReactNode>(null);
+  // A failed balance read has its own line: it must not replace how a deposit or withdrawal ended ("check your wallet
+  // before trying again"), and it goes once a read works.
+  const [readError, setReadError] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
   const [ack, setAck] = useState(false);
   // The deposit was signed and is confirming.
@@ -175,12 +178,13 @@ function WalletBasketPanel() {
       const data = await api<{ portfolio: Portfolio | null; positions: Positions | null }>(`/api/baskets/portfolio?owner=${address}`);
       setPortfolio(data.portfolio);
       setPositions(data.positions);
+      setReadError(null);
     } catch (e) {
-      setError((e as Error).message);
+      setReadError((e as Error).message);
     } finally {
       setLoaded(true);
     }
-  }, [address, refetchUsdc, refetchAccountUsdc, setError]);
+  }, [address, refetchUsdc, refetchAccountUsdc]);
 
   useEffect(() => {
     setPortfolio(null);
@@ -188,6 +192,7 @@ function WalletBasketPanel() {
     setReview(null);
     setLoaded(false);
     setError(null);
+    setReadError(null);
     setNotice(null);
     void refresh();
   }, [refresh, setError]);
@@ -622,6 +627,7 @@ function WalletBasketPanel() {
       )}
       {notice && <p className="geo-note">{notice}</p>}
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
+      {readError && <p className="geo-note geo-note-blocked">{readError}</p>}
     </>
   );
 }
