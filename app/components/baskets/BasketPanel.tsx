@@ -167,7 +167,8 @@ function WalletBasketPanel() {
   });
 
   const refresh = useCallback(async () => {
-    if (!address) return;
+    // Also a late read (10 seconds after a deposit, or as a withdrawal ends): not for a panel, or a wallet, that is gone.
+    if (!address || hasLeft()) return;
     void refetchUsdc();
     void refetchAccountUsdc();
     try {
@@ -190,6 +191,10 @@ function WalletBasketPanel() {
     setNotice(null);
     void refresh();
   }, [refresh, setError]);
+
+  // The second read after a deposit, once Glider may have counted it; dropped when this panel closes.
+  const lateRefresh = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(lateRefresh.current), []);
 
   const hadEarlier = useRef(false);
   useEffect(() => {
@@ -323,19 +328,21 @@ function WalletBasketPanel() {
       try {
         const mined = await waitOk(publicClient, address, hash, 'The transfer didn\u2019t go through (it reverted or was cancelled), so your USDC didn\u2019t move; only the network fee was paid.');
         note(mined, ' It shows below as USDC in your account, and in your Balance once Glider has counted it.');
-        notify({ kind: 'tx', tone: 'success', title: 'USDC deposited', body: 'It is in your Basis Tilt account. Your balance there updates once Glider has counted it.', stay: hasLeft(), href: link(mined) });
+        notify({ kind: 'tx', tone: 'success', title: 'USDC deposited', body: `Your transfer of ${sent} USDC to your Basis Tilt account confirmed. Your balance there updates once Glider has counted it.`, stay: hasLeft(), href: link(mined) });
         settled();
       } catch (e) {
-        // The error line says how it ended; the note keeps only the transaction.
+        // The error line and the notification say how much and how it ended (the amount box is empty by now); "sent" would be
+        // wrong for a transfer that reverted, so the note keeps only the transaction.
         setNotice(
           <a href={link(hash)} target="_blank" rel="noopener noreferrer" className="emph-link">View the transaction&nbsp;<span className="ext-arrow">↗</span></a>,
         );
-        throw new AfterSigningError((e as Error).message, link(hash));
+        throw new AfterSigningError(`Deposit of ${sent} USDC: ${(e as Error).message}`, link(hash));
       } finally {
         ended();
         void refetchUsdc();
         void refetchAccountUsdc();
-        setTimeout(() => void refresh(), 10000);
+        clearTimeout(lateRefresh.current);
+        if (!hasLeft()) lateRefresh.current = setTimeout(() => void refresh(), 10000);
       }
     });
 
