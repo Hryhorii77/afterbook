@@ -194,7 +194,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     const body = await (await get(planGET, path)).json();
     const after = 'The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: NVDAc -0.53%, not -1.20%.';
     // MUc's gap is the same against both prices, so it isn't named there; it has only two similar opens.
-    const past = 'After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: NVDAc lower 3 of 3 times (median move -2.54%). Fewer than three such opens for MUc. A handful of opens, not a forecast.';
+    const past = 'After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: NVDAc lower 3 of 3 times (median move -2.54%). A handful of opens, not a forecast. Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc.';
     expect(body.explanation.endsWith(` ${after} ${past}`)).toBe(true);
     // The plan's own tape, read once, and never in the answer.
     expect(fx.tapeReads).toBe(1);
@@ -231,6 +231,30 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.state = 'closed-holiday';
     fx.basisBp = 200;
     expect(await said()).not.toMatch(/similar gaps|after-hours price/);
+  });
+  it('every buy in that text is compared or named: alone, with no history, with none read, or with a tiny gap', async () => {
+    fx.state = 'closed-weekend';
+    const open = (gapBp: number, m: number) => ({ call: { ts: 1, gapBp, thinPool: false }, stockMove30Bp: m });
+    const added = async (sym: string) => {
+      const b = await (await get(planGET, `/api/v1/x402/plan?symbols=${sym}&budgetUsd=1000`)).json();
+      const own = ((await readSavedPlan(b.planUrl.split('/').pop())) as { explanation: string }).explanation;
+      expect(b.explanation.startsWith(own)).toBe(true);
+      return b.explanation.slice(own.length).trim();
+    };
+    const same = { refs: { open: '2026-11-17T14:30:00.000Z', prices: Object.fromEntries(['NVDAc', 'MUc'].map((s) => [s, { usd: 100, at: 1, multiplier: 1 }])) } };
+    fx.opens = { at: 7, since: 1, pooled: {}, stocks: { MUc: { opens: [open(-100, -5), open(-90, 5)], summary: { all: {} } } } };
+    fx.basisBp = -120;
+    fx.alerts = same;
+    // Two similar opens, or no opens at all, with no other stock beside it.
+    for (const sym of ['MUc', 'NVDAc']) expect(await added(sym)).toBe(`Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${sym}.`);
+    fx.opens = null;
+    expect(await added('MUc')).toBe('How the stock moved after similar gaps could not be read this time: MUc.');
+    // The same gap against both prices and too small to look for others like it: nothing to say.
+    fx.basisBp = 5;
+    expect(await added('MUc')).toBe('');
+    // Tiny against the close, but the stock moved after hours.
+    fx.alerts = { refs: { open: '2026-11-17T14:30:00.000Z', prices: { MUc: { usd: 102, at: 1, multiplier: 1 } } } };
+    expect(await added('MUc')).toMatch(/Against its last after-hours price: MUc -1\.91%, not \+0\.05%\.$/);
   });
   it('a plan with no buy, or one that couldn’t be saved, has no link (the plan page instead)', async () => {
     fx.basisBp = 200;

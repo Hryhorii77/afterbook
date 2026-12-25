@@ -51,7 +51,7 @@ export function planPastGaps(plan: Pick<Plan, 'legs' | 'session'>, saved: SavedO
  *  stock itself had already moved after hours nor how the last such gaps ended (the owner's test call, 2026-12-26). Written
  *  by code after the plan is finished and saved, from its own gaps: no verdict, no size, nothing for Claude. A stock
  *  without a price from this shut, or with under three similar opens, is named as such, never guessed; one not named had
- *  the same gap (within 10 bp) against both prices. */
+ *  the same gap (within 10 bp) against both prices, or a gap under 10 bp, too small to look for similar ones. */
 export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanPastGaps | null, alerts: Pick<SavedGapAlerts, 'refs'> | null, rows: Pick<TapeRow, 'symbol' | 'multiplier' | 'multiplierRead'>[] | null): string | null {
   if (!plan.session.state.startsWith('closed')) return null;
   const buys = plan.legs.flatMap((l) => {
@@ -82,6 +82,7 @@ export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanP
   const parts: string[] = [];
   if (moved.length) parts.push(`The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: ${moved.join('; ')}.`);
   if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because there is none to use: ${unread.join(', ')}; part of ${unread.length > 1 ? 'those gaps' : 'that gap'} may be the stock’s own move after the close.`);
-  if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. ${few.length ? `Fewer than three such opens for ${few.join(', ')}. ` : ''}A handful of opens, not a forecast.`);
+  if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. A handful of opens, not a forecast.`);
+  if (few.length) parts.push(past ? `Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${few.join(', ')}.` : `How the stock moved after similar gaps could not be read this time: ${few.join(', ')}.`);
   return parts.length ? parts.join(' ') : null;
 }
