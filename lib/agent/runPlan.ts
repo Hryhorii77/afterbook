@@ -4,7 +4,7 @@
 // (/api/v1/x402/plan, /api/v1/x402/basket), so a paid plan runs exactly the same checks. Read-only:
 // nothing here builds anything a wallet could sign.
 import 'server-only';
-import { getTape } from '../market/tape';
+import { getTape, type TapeRow } from '../market/tape';
 import { getBuyQuoter } from '../market/lotQuote';
 import { getRecentDepthSamples, steadyDepth, type SteadyDepth } from '../market/depthSamples';
 import { getStock } from '../stocks/tokens';
@@ -44,6 +44,8 @@ export async function checkPlan(input: PlanInput, budgets?: Map<string, number>)
         costs.set(l.symbol, stock ? await withTimeout(getBuyQuoter(stock), QUOTE_TIMEOUT_MS).catch(() => null) : null);
       }),
   );
+  // The rows the checks ran on, null when the tape build failed and carried old ones over.
+  const rows = tape.error ? null : tape.rows;
   const fee = swapFee()?.bps ?? 0;
   if (budgets) {
     for (const leg of legs) {
@@ -51,9 +53,9 @@ export async function checkPlan(input: PlanInput, budgets?: Map<string, number>)
       // The recheck's input names only the budgeted stocks, so every leg has one.
       if (budgetUsd != null) sizeLegs([leg], { ...input, budgetUsd }, costs, fee);
     }
-    return { legs, session: tape.session };
+    return { legs, session: tape.session, rows };
   }
-  return { legs: sizeLegs(legs, input, costs, fee), session: tape.session };
+  return { legs: sizeLegs(legs, input, costs, fee), session: tape.session, rows };
 }
 
 /** What the buys should cost to trade, in dollars: each buy's amount times its estimated cost (price impact plus the
@@ -69,11 +71,15 @@ export interface RunOptions {
   paid?: boolean;
   /** false: fixed words, no Claude call (the free MCP tools, so they can't run up the Claude bill). */
   explain?: boolean;
+  /** Given the tape rows the plan ran on (null when they were old ones carried over): a caller that needs them must not
+   *  read the tape again beside the plan, which builds it twice on a cold instance. Not in the result, which routes send. */
+  onRows?: (rows: TapeRow[] | null) => void;
 }
 
 /** Throws when the tape or a read fails. */
-export async function runPlan(input: PlanInput, request: Request, { paid = false, explain = true }: RunOptions = {}) {
-  const { legs, session } = await checkPlan(input);
+export async function runPlan(input: PlanInput, request: Request, { paid = false, explain = true, onRows }: RunOptions = {}) {
+  const { legs, session, rows } = await checkPlan(input);
+  onRows?.(rows);
   const plan = summarize(legs, input, session);
   const blocked = explain ? await whyNotExplain(request) : 'not-requested';
   const explained = blocked ? { text: null, why: blocked } : await explainPlan(plan, input);
@@ -88,7 +94,7 @@ export async function runPlan(input: PlanInput, request: Request, { paid = false
   };
 }
 
-export async function runBrief(input: BriefInput, request: Request, { paid = false, explain = true }: RunOptions = {}) {
+export async function runBrief(input: BriefInput, request: Request, { paid = false, explain = true }: Omit<RunOptions, 'onRows'> = {}) {
   const now = Date.now();
   const [tape, samples] = await Promise.all([getTape(), getRecentDepthSamples(now)]);
   const steady = new Map<string, SteadyDepth>(tape.rows.map((r) => [r.symbol, steadyDepth(samples, r.symbol, now, r.depthUsd)]));

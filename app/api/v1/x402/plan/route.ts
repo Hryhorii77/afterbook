@@ -11,8 +11,9 @@ import { getStock } from '@/lib/stocks/tokens';
 import { planFromQuery } from '@/lib/agent/x402Input';
 import { runPlan } from '@/lib/agent/runPlan';
 import { orNullAfter, planGapContext, planPastGaps } from '@/lib/agent/planPastGaps';
-import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
+import { getOpenGaps } from '@/lib/market/openGapsStore';
 import { getGapAlerts } from '@/lib/market/gapAlertsStore';
+import type { TapeRow } from '@/lib/market/tape';
 import { saveStockPlan } from '@/lib/agent/savedPlan';
 import { planLinkPath } from '@/lib/agent/planLink';
 // The production address even on a preview deploy (same Redis), so a link an agent hands on always works.
@@ -34,13 +35,14 @@ async function handler(request: NextRequest) {
   try {
     // Read while the plan runs (seconds), then given 300 ms more at most.
     const reading = getOpenGaps().catch(() => null);
-    const readingRefs = Promise.all([getGapAlerts(), liveRows()]).catch(() => null);
-    const out = await runPlan(input, request, { paid: true });
-    const [opens, refs] = await Promise.all([orNullAfter(reading, 300), orNullAfter(readingRefs, 300)]);
+    const readingAlerts = getGapAlerts().catch(() => null);
+    let rows: TapeRow[] | null = null;
+    const out = await runPlan(input, request, { paid: true, onRows: (r) => (rows = r) });
+    const [opens, alerts] = await Promise.all([orNullAfter(reading, 300), orNullAfter(readingAlerts, 300)]);
     const id = await saveStockPlan(input, out, 'x402');
     const planUrl = id ? `${siteUrl}${planLinkPath(id)}` : null;
     const pastGaps = planPastGaps(out.plan, opens);
-    const context = planGapContext(out.plan, pastGaps, refs?.[0] ?? null, refs?.[1] ?? null);
+    const context = planGapContext(out.plan, pastGaps, alerts, rows);
     return NextResponse.json({
       ...out,
       // After the plan is saved, so the link keeps the plan's own words: what a person should know about these gaps, since

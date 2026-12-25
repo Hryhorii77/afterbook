@@ -9,15 +9,13 @@ import { getStock } from '../lib/stocks/tokens';
 // withX402 is stubbed to call the handler, so these test what a paid request gets back; the payment
 // itself (402, then settlement only on a success) is the library's, checked on the live site.
 vi.mock('server-only', () => ({}));
-const fx = vi.hoisted(() => ({ counted: [] as { paid?: boolean }[], fail: false, store: new Map<string, string>(), basisBp: 10, saveFails: false, opens: null as unknown, alerts: null as unknown, state: 'open', row: {} as object }));
+const fx = vi.hoisted(() => ({ counted: [] as { paid?: boolean }[], fail: false, store: new Map<string, string>(), basisBp: 10, saveFails: false, tapeReads: 0, tapeError: undefined as string | undefined, opens: null as unknown, alerts: null as unknown, state: 'open', row: {} as object }));
 vi.mock('../lib/market/openGapsStore', () => ({
   getOpenGaps: async () => {
     if (fx.opens === 'down') throw new Error('redis down');
     if (fx.opens === 'hangs') return new Promise(() => {});
     return fx.opens;
   },
-  // The tape's rows as the route reads them beside the plan.
-  liveRows: async () => ['NVDAc', 'MUc', 'AMDc'].map(row),
 }));
 vi.mock('../lib/market/gapAlertsStore', () => ({
   getGapAlerts: async () => {
@@ -57,7 +55,9 @@ const row = (symbol: string): TapeRow => ({
 vi.mock('../lib/market/tape', () => ({
   getTape: async () => {
     if (fx.fail) throw new Error('rpc down');
+    fx.tapeReads++;
     return {
+      error: fx.tapeError,
       rows: ['NVDAc', 'MUc', 'AMDc'].map(row),
       fetchedAt: 0,
       session: { state: fx.state, label: 'Open', nyTime: '10:00', dateKey: '2026-11-16', nextOpenIso: '2026-11-17T14:30:00.000Z' },
@@ -188,12 +188,20 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.opens = { at: 7, since: 1, pooled: {}, stocks: { NVDAc: { opens: [open(-100, -254), open(-80, -300), open(-200, -60), open(40, 9)], summary: { all: {} } }, MUc: { opens: [open(-100, -5), open(-90, 5)], summary: { all: {} } } } };
     const refs = (over = {}) => ({ refs: { open: '2026-11-17T14:30:00.000Z', prices: { NVDAc: { usd: 99.33, at: 1, multiplier: 1 }, MUc: { usd: 100.05, at: 1, multiplier: 1 } }, ...over } });
     fx.alerts = refs();
+    fx.tapeReads = 0;
     const said = async () => (await (await get(planGET, path)).json()).explanation as string;
     const body = await (await get(planGET, path)).json();
     const after = 'The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: NVDAc -0.53%, not -1.20%.';
     // MUc's gap is the same against both prices, and it has only two similar opens: neither is said.
     const past = 'After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: NVDAc lower 3 of 3 times (median move -2.54%). A handful of opens, not a forecast.';
     expect(body.explanation.endsWith(` ${after} ${past}`)).toBe(true);
+    // The plan's own tape, read once, and never in the answer.
+    expect(fx.tapeReads).toBe(1);
+    expect(body).not.toHaveProperty('rows');
+    // A failed build's old rows aren't compared with the after-hours price.
+    fx.tapeError = 'rpc down';
+    expect(await said()).not.toContain('after-hours');
+    fx.tapeError = undefined;
     expect(body.plan.legs[0]).toMatchObject({ verdict: 'buy', usd: 500, gapBp: expect.closeTo(-120, 5) });
     // The link keeps the plan's own words.
     const saved = await readSavedPlan(body.planUrl.split('/').pop());
