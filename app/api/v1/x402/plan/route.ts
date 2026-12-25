@@ -10,8 +10,9 @@ import { limitRead } from '@/lib/server/readGuard';
 import { getStock } from '@/lib/stocks/tokens';
 import { planFromQuery } from '@/lib/agent/x402Input';
 import { runPlan } from '@/lib/agent/runPlan';
-import { orNullAfter, planPastGaps } from '@/lib/agent/planPastGaps';
-import { getOpenGaps } from '@/lib/market/openGapsStore';
+import { orNullAfter, planGapContext, planPastGaps } from '@/lib/agent/planPastGaps';
+import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
+import { getGapAlerts } from '@/lib/market/gapAlertsStore';
 import { saveStockPlan } from '@/lib/agent/savedPlan';
 import { planLinkPath } from '@/lib/agent/planLink';
 // The production address even on a preview deploy (same Redis), so a link an agent hands on always works.
@@ -33,14 +34,20 @@ async function handler(request: NextRequest) {
   try {
     // Read while the plan runs (seconds), then given 300 ms more at most.
     const reading = getOpenGaps().catch(() => null);
+    const readingRefs = Promise.all([getGapAlerts(), liveRows()]).catch(() => null);
     const out = await runPlan(input, request, { paid: true });
-    const opens = await orNullAfter(reading, 300);
+    const [opens, refs] = await Promise.all([orNullAfter(reading, 300), orNullAfter(readingRefs, 300)]);
     const id = await saveStockPlan(input, out, 'x402');
     const planUrl = id ? `${siteUrl}${planLinkPath(id)}` : null;
+    const pastGaps = planPastGaps(out.plan, opens);
+    const context = planGapContext(out.plan, pastGaps, refs?.[0] ?? null, refs?.[1] ?? null);
     return NextResponse.json({
       ...out,
+      // After the plan is saved, so the link keeps the plan's own words: what a person should know about these gaps, since
+      // agents pass on the explanation and leave out pastGaps.
+      explanation: context ? `${out.explanation} ${context}` : out.explanation,
       // Beside the plan, never in it: how these stocks behaved at past opens (null when the day's data is missing).
-      pastGaps: planPastGaps(out.plan, opens),
+      pastGaps,
       // Where a person opens this plan and signs its buys (null with no buy, or if it couldn't be saved);
       // this API never builds a transaction. `buyAt` is the same link, or the plan page when there is none.
       planUrl,
