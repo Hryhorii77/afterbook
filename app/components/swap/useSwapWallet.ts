@@ -398,8 +398,8 @@ export interface RunTexts {
   declined: string;
   declinedTitle: string;
   declinedBody: string;
-  /** One title, or one per run label. */
-  failedTitle: string | ((label: string) => string);
+  /** One title, or one per run label and error. */
+  failedTitle: string | ((label: string, e: unknown) => string);
   /** Said at once when the panel goes away mid-run (not a /rules single buy, whose panel closes itself once the swap is sent). */
   leftTitle?: string;
 }
@@ -468,7 +468,7 @@ export function useTxRun(texts: RunTexts) {
       notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
-          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label), body: msg, stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
+          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: msg, stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
       );
     } finally {
       going.current = null;
