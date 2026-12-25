@@ -9,6 +9,7 @@ import { EligibilityText } from '../ui/EligibilityText';
 // eligibility box, ticked each visit) in front of AaveLendPanel.
 export function AaveLendSection({ geo, ...props }: AaveLendProps & { geo: GeoInfo }) {
   const [eligible, setEligible] = useState(false);
+  const [busy, setBusy] = useState(false);
   // A link from another page (the home card) navigates client-side while a loading placeholder is up, so
   // the browser's own jump to #lend-here finds nothing; scroll here once mounted.
   useEffect(() => {
@@ -23,11 +24,11 @@ export function AaveLendSection({ geo, ...props }: AaveLendProps & { geo: GeoInf
         never holds your USDC; it sends Aave&apos;s own contract calls for you to sign.
       </p>
       <label className="eligibility">
-        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
+        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={busy} />
         <EligibilityText action="lend USDC in Aave" extra="I can lose part of what I lend and may have to wait to withdraw" />
       </label>
       {unlocked ? (
-        <AaveLendPanel {...props} />
+        <AaveLendPanel {...props} onBusy={setBusy} />
       ) : (
         <p className={geo.nonUs === true ? 'geo-note' : 'geo-note geo-note-blocked'}>
           {geo.nonUs === true

@@ -3,7 +3,40 @@
 // says in a notification what went through and what didn't, since its own progress list left with the page.
 
 /** Stopped because the panel is no longer on screen. */
-export class LeftPageError extends Error {}
+export class LeftPageError extends Error {
+  /** Where the notification links: by default Portfolio's list of what the swap router may still spend. */
+  constructor(message: string, readonly href = '/portfolio#approvals') {
+    super(message);
+  }
+}
+
+/** Something that went wrong after the person signed: never a decline, whatever words its message holds ("rejected" by a server). */
+export class AfterSigningError extends Error {}
+
+/** A wallet request that ended without a clear decline (a dropped connection, an expired request): it may still have gone out. */
+const UNSURE = 'If your wallet shows a transaction for this, it may still go through: check there before trying again.';
+
+/** A wallet's own words for a no. Narrower than "rejected": a node or a server rejects things too, and that is no decline. */
+const WALLET_SAID_NO =
+  /\buser (has )?(rejected|denied|declined|refused|cancell?ed|disapproved)\b|\b(rejected|denied|declined|cancell?ed) by (the )?user\b|^(the )?((request|transaction|signature|signing) )?(was )?(rejected|denied|declined)\.?$/i;
+
+/** Whether a wallet request ended because the person said no, rather than for a reason that leaves its outcome open. A wallet
+ *  that sends no standard code gets viem's "An unknown RPC error occurred." with its own words only in the details or the
+ *  cause, so those are read too (never the full message, which also quotes the request). */
+export function isDecline(e: unknown): boolean {
+  if (e instanceof AfterSigningError || e instanceof LeftPageError) return false;
+  type Said = { name?: string; code?: unknown; shortMessage?: string; message?: string; details?: string; cause?: unknown };
+  const top = e as Said | null;
+  if (/reject|denied/i.test(top?.shortMessage ?? top?.message ?? '')) return true;
+  let at = top;
+  for (let depth = 0; at && typeof at === 'object' && depth < 10; depth++) {
+    // 4001: EIP-1193's "user rejected"; 5000: WalletConnect's.
+    if (at.name === 'UserRejectedRequestError' || at.code === 4001 || at.code === 5000) return true;
+    if ([at.shortMessage ?? at.message, at.details].some((t) => typeof t === 'string' && WALLET_SAID_NO.test(t.trim()))) return true;
+    at = at.cause as Said | null;
+  }
+  return false;
+}
 
 /** For any wallet step: one transaction may already be signed (an approval), this one was never asked for. */
 export const LEFT_PAGE = 'This panel was closed before this step, so your wallet wasn’t asked for it and it wasn’t sent. Any approval you already signed stays until it is used or revoked.';
@@ -15,7 +48,7 @@ export const LEFT_REVOKE = 'This panel was closed before your wallet was asked, 
 export function stopReason(e: unknown, what: string): string | null {
   if (e instanceof LeftPageError) return null;
   const msg = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message ?? 'It failed';
-  return /reject|denied/i.test(msg) ? `You declined ${what} in your wallet` : msg;
+  return isDecline(e) ? `You declined ${what} in your wallet` : msg;
 }
 
 /** A single swap left while its approval was confirming, whose outcome then couldn't be read. */
@@ -24,6 +57,19 @@ export const LEFT_APPROVAL_UNREAD = 'Nothing was swapped. Your approval was sent
 /** A single swap that ended after its approval was mined and the person had left: the approval is still open. */
 export const leftAfterApproval = (e: unknown) =>
   `${stopReason(e, 'the swap')!.replace(/\.?$/, '.')} The swap wasn’t sent, but the approval you signed stays until it is used or revoked; you can revoke it on Portfolio.`;
+
+/** An Aave action left part way. Its approval names Aave's spoke, which Portfolio's list (the swap router's) doesn't show. */
+export function leftAaveText(r: { reason: string | null; nothing: string; approved: string | null; unread: boolean; unsure?: boolean }): string {
+  return [
+    r.reason ? r.reason.replace(/\.?$/, '.') : null,
+    r.unsure ? UNSURE : r.nothing,
+    r.approved && r.unread ? `Your approval was sent, but whether it went through couldn’t be read, so Aave may be approved to take ${r.approved}.` : null,
+    r.approved && !r.unread ? `Aave is approved to take ${r.approved} for this.` : null,
+    r.approved ? 'That approval stays until you use it here or revoke it from your wallet.' : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 const list = (symbols: string[]) => symbols.join(', ');
 

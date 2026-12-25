@@ -2,10 +2,8 @@
 
 import { useState } from 'react';
 import { useAccount, usePublicClient, useReadContracts, useWriteContract } from 'wagmi';
-import { userOpOutcome } from '@/lib/wallet/userOps';
 import { base } from 'wagmi/chains';
 import { encodeFunctionData, erc20Abi, formatUnits, getAddress, type ContractFunctionParameters } from 'viem';
-import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import {
   AAVE_EQUITIES_HUB,
   AAVE_MAG7_SPOKE,
@@ -20,8 +18,9 @@ import {
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { fmt, usd } from '../swap/swapClient';
 import { useNotify } from '../notifications/notify';
-import { afterFeeReserve, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, TX_UNKNOWN, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
+import { afterFeeReserve, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { sendAaveOneSignature } from './aaveOneSignature';
+import { sendAaveTwoSteps } from './aaveTwoSteps';
 
 // Lend USDC into Aave V4's Equities pool through the MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Two actions:
@@ -30,7 +29,7 @@ import { sendAaveOneSignature } from './aaveOneSignature';
 // - Withdraw: take USDC back, at most what the pool has free right now.
 // Every call is on behalf of the signer and carries the Builder Code. The USDC reserve's token, decimals,
 // hub and asset id are checked against what the page expects, and a paused or frozen reserve stops it.
-// Spoke approvals: approveSpoke below (two steps) and, with Base Account, lib/lending/aaveBatch.ts (one signature,
+// Spoke approvals: aaveTwoSteps.ts (two steps) and, with Base Account, lib/lending/aaveBatch.ts (one signature,
 // checked by aaveBatchProblem); both spender only AAVE_MAG7_SPOKE, exact amount.
 
 export interface AaveLendProps {
@@ -40,24 +39,30 @@ export interface AaveLendProps {
   /** What lenders earn now (APR, before incentive programs) and how much of the pool is lent out. */
   supplyApr: number;
   utilization: number;
+  /** Lets the page lock its eligibility box while a step is with the wallet (unticking it closes this panel). */
+  onBusy?: (busy: boolean) => void;
 }
+
+const HERE = '/borrow#lend-here';
 
 type Tab = 'deposit' | 'withdraw';
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const ZERO = BigInt(0);
 
-export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization }: AaveLendProps) {
+export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBusy }: AaveLendProps) {
   const { address } = useAccount();
   const { notify } = useNotify();
   const wallet = useSwapWallet();
   const publicClient = usePublicClient({ chainId: base.id });
   const { writeContractAsync } = useWriteContract();
-  const { busy, setBusy, error, run } = useTxRun({
+  const { busy, setBusy, error, run, settled } = useTxRun({
     declined: 'Declined in your wallet. That step was not submitted.',
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
     failedTitle: 'Lending stopped',
+    leftTitle: 'You left during a lending step',
   });
+  useBusySignal(busy !== null, onBusy);
 
   const [tab, setTab] = useState<Tab>('deposit');
   const [depositText, setDepositText] = useState('');
@@ -151,40 +156,19 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization }: Aav
   const changed = depositRaw > ZERO || withdrawRaw > ZERO;
 
   // ---- wallet steps
-  const waitOk = async (hash: `0x${string}`, reverted: string) => {
-    if (!publicClient) throw new Error('Base is not reachable right now. Try again in a moment.');
-    // For a smart account the sender is the bundler's shared account, so viem's replacement match (same
-    // sender and nonce) says nothing about this call: any replacement not sent by the account is unknown.
-    let byBundler = false;
-    let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
-    const receipt = await publicClient.waitForTransactionReceipt({
-      hash,
-      onReplaced: (r) => {
-        replaced = r.reason;
-        byBundler = !address || getAddress(r.replacedTransaction.from) !== getAddress(address);
-      },
-    });
-    if (byBundler || replaced === 'replaced') throw new Error(TX_UNKNOWN);
-    if (replaced === 'cancelled') throw new Error(reverted);
-    // A smart account's call runs inside a bundler's transaction, which can succeed while the call reverted.
-    const outcome = userOpOutcome(receipt, address);
-    if (outcome === 'reverted') throw new Error(reverted);
-    if (outcome === 'unknown') throw new Error(TX_UNKNOWN);
-  };
-  /** Exactly `amount` USDC for the Aave spoke (the contract that pulls it), never unlimited. */
-  const approveSpoke = async (amount: bigint) => {
-    setBusy('approve');
-    const hash = await writeContractAsync({ address: usdc.token, abi: erc20Abi, functionName: 'approve', args: [AAVE_MAG7_SPOKE, amount], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX });
-    setBusy('confirming');
-    await waitOk(hash, 'The USDC approval reverted onchain. Nothing else was sent; only the network fee was paid.');
-  };
   const finish = async (hash: `0x${string}`, text: string, title: string) => {
     setDone({ hash, text });
-    notify({ kind: 'tx', tone: 'success', title, body: text });
+    notify({ kind: 'tx', tone: 'success', title, body: text, stay: wallet.hasLeft() });
+    settled();
     setDepositText('');
     setWithdrawText('');
     await refetch();
   };
+
+  // Any wallet that can't batch: the approval, then the call (aaveTwoSteps.ts).
+  type TwoSteps = Parameters<typeof sendAaveTwoSteps>[0];
+  const sendTwoSteps = (call: TwoSteps['call'], approval: TwoSteps['approval'], reverted: string, nothing: string) =>
+    sendAaveTwoSteps({ wallet, client: publicClient, address, write: writeContractAsync as TwoSteps['write'], approval, call, reverted, nothing, href: HERE, setBusy });
 
   const doDeposit = () =>
     run('start', async () => {
@@ -203,14 +187,13 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization }: Aav
           approval: now.allowance < depositRaw ? { token: usdc.token, amount: depositRaw } : null,
           reverted,
           wouldRevert: 'This deposit would revert right now.',
+          nothing: 'Nothing was lent.',
+          href: HERE,
           setBusy,
         });
       } else {
-        if (now.allowance < depositRaw) await approveSpoke(depositRaw);
-        setBusy('sign');
-        hash = await writeContractAsync({ ...spoke, functionName: 'supply', args: [id, depositRaw, address], dataSuffix: BUILDER_CODE_SUFFIX });
-        setBusy('confirming');
-        await waitOk(hash, reverted);
+        const approval = now.allowance < depositRaw ? { token: usdc.token, amount: depositRaw, symbol: 'USDC', text: `${fmt(depositRaw, 6, 2)} USDC` } : null;
+        hash = await sendTwoSteps({ functionName: 'supply', args: [id, depositRaw, address] }, approval, reverted, 'Nothing was lent.');
       }
       await finish(hash, `You lent ${fmt(depositRaw, 6, 2)} USDC to Aave's Equities pool.`, 'Deposited');
     });
@@ -234,18 +217,17 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization }: Aav
           approval: null,
           reverted,
           wouldRevert: 'This withdrawal would revert right now (borrowers may have drawn the pool down).',
+          nothing: 'Nothing was withdrawn.',
+          href: HERE,
           setBusy,
         });
       } else {
-        setBusy('sign');
-        hash = await writeContractAsync({ ...spoke, functionName: 'withdraw', args: [id, arg, address], dataSuffix: BUILDER_CODE_SUFFIX });
-        setBusy('confirming');
-        await waitOk(hash, reverted);
+        hash = await sendTwoSteps({ functionName: 'withdraw', args: [id, arg, address] }, null, reverted, 'Nothing was withdrawn.');
       }
       await finish(hash, arg === MAX_UINT256 ? `You withdrew everything you lent, about ${fmt(amount, 6, 2)} USDC with interest.` : `You withdrew ${fmt(amount, 6, 2)} USDC.`, 'Withdrawn');
     });
 
-  const busyLabel = busy === 'approve' ? 'Approve USDC in wallet…' : busy === 'simulate' ? 'Checking on Base…' : busy === 'sign' ? 'Confirm in wallet…' : busy === 'confirming' ? 'Confirming onchain…' : busy ? 'Preparing…' : null;
+  const busyLabel = busy === 'approve-USDC' ? 'Approve USDC in wallet…' : busy === 'simulate' ? 'Checking on Base…' : busy === 'sign' ? 'Confirm in wallet…' : busy === 'confirming' ? 'Confirming onchain…' : busy ? 'Preparing…' : null;
   const amountInput = (value: string, set: (v: string) => void, label: string) => (
     <input
       inputMode="decimal"

@@ -9,6 +9,7 @@ import { EligibilityText } from '../ui/EligibilityText';
 // ticked each visit) in front of AaveBorrowPanel.
 export function AaveBorrowSection({ geo, ...props }: AaveBorrowProps & { geo: GeoInfo }) {
   const [eligible, setEligible] = useState(false);
+  const [busy, setBusy] = useState(false);
   // A link from another page (the home card) navigates client-side while a loading placeholder is up, so
   // the browser's own jump to #borrow-here finds nothing; scroll here once mounted.
   useEffect(() => {
@@ -23,11 +24,11 @@ export function AaveBorrowSection({ geo, ...props }: AaveBorrowProps & { geo: Ge
         stock or the loan; it sends Aave&apos;s own contract calls for you to sign.
       </p>
       <label className="eligibility">
-        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} />
+        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={busy} />
         <EligibilityText action="borrow against tokenized stocks" extra="my collateral is sold if its price falls far enough" />
       </label>
       {unlocked ? (
-        <AaveBorrowPanel {...props} />
+        <AaveBorrowPanel {...props} onBusy={setBusy} />
       ) : (
         <p className={geo.nonUs === true ? 'geo-note' : 'geo-note geo-note-blocked'}>
           {geo.nonUs === true
