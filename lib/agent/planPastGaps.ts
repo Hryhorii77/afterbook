@@ -73,16 +73,19 @@ export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanP
   }
   const similar: string[] = [];
   const few: string[] = [];
+  const noHistory: string[] = [];
   for (const { symbol, gap } of buys) {
     const s = past?.stocks[symbol]?.similar;
     if (s && s.medianStockMove30Bp != null) similar.push(`${symbol} ${gap < 0 ? 'lower' : 'higher'} ${s.movedSameWay} of ${s.opens} times (median move ${bpPct(s.medianStockMove30Bp)})`);
-    else if (Math.abs(gap) >= CALL_MIN_BP) few.push(symbol);
+    // Too few is said only when they were counted: a stock missing from the daily key may be new, or its history unread that day.
+    else if (Math.abs(gap) >= CALL_MIN_BP) (s ? few : noHistory).push(symbol);
   }
 
   const parts: string[] = [];
   if (moved.length) parts.push(`The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: ${moved.join('; ')}.`);
   if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because there is none to use: ${unread.join(', ')}; part of ${unread.length > 1 ? 'those gaps' : 'that gap'} may be the stock’s own move after the close.`);
   if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. A handful of opens, not a forecast.`);
-  if (few.length) parts.push(past ? `Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${few.join(', ')}.` : `How the stock moved after similar gaps could not be read this time: ${few.join(', ')}.`);
+  if (few.length) parts.push(`Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${few.join(', ')}.`);
+  if (noHistory.length) parts.push(`No past opens available to compare with: ${noHistory.join(', ')}.`);
   return parts.length ? parts.join(' ') : null;
 }

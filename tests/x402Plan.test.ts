@@ -245,10 +245,13 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.opens = { at: 7, since: 1, pooled: {}, stocks: { MUc: { opens: [open(-100, -5), open(-90, 5)], summary: { all: {} } } } };
     fx.basisBp = -120;
     fx.alerts = same;
-    // Two similar opens, or no opens at all, with no other stock beside it.
-    for (const sym of ['MUc', 'NVDAc']) expect(await added(sym)).toBe(`Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${sym}.`);
+    // Two similar opens, with no other stock beside it.
+    expect(await added('MUc')).toBe('Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc.');
+    // Missing from the day's data (new, or its history unread that day): never "fewer than three".
+    expect(await added('NVDAc')).toBe('No past opens available to compare with: NVDAc.');
+    expect(await added('MUc,NVDAc')).toBe('Fewer than three opens after a similar gap in the last 30 days, too few to say anything: MUc. No past opens available to compare with: NVDAc.');
     fx.opens = null;
-    expect(await added('MUc')).toBe('How the stock moved after similar gaps could not be read this time: MUc.');
+    expect(await added('MUc')).toBe('No past opens available to compare with: MUc.');
     // The same gap against both prices and too small to look for others like it: nothing to say.
     fx.basisBp = 5;
     expect(await added('MUc')).toBe('');
