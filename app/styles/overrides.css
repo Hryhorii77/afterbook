@@ -37,12 +37,13 @@ section[id],
   main input[type='checkbox'] { width: 22px; height: 22px; }
   .stock-memes { min-height: 44px; display: inline-flex; align-items: center; }
 }
-/* Below 360px (the smallest phones) five 44px items don't fit one header row: keep the compact
-   40px icons and no extra hit area around the logo mark there. */
+/* Below 360px (the smallest phones) six 44px items don't fit one header row (the language button, 2026-12-26): keep the
+   compact 40px icons, less space in and between them, and no extra hit area around the logo mark, which never shrinks. */
 @media (max-width: 359px) {
   .theme-toggle { width: 40px; height: 40px; }
-  .site-header-actions .wallet-connect-btn { min-height: 40px; }
-  .site-brand { min-width: 0; }
+  .site-header-actions { gap: 4px; }
+  .site-header-actions .wallet-connect-btn { min-height: 40px; padding: 6px 9px; }
+  .site-brand { min-width: 0; flex-shrink: 0; }
 }
 /* Reading text at 14px (it was 12.5-13px). Labels, table headers, the ticker and chips stay compact:
    they are data, and larger type would crowd the tables. */
