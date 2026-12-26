@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 import { briefFacts, marketNow, numbersAllowed, planFacts, saysOpenWrongly } from '../lib/agent/explain';
 import type { Brief } from '../lib/agent/brief';
-import type { Plan, PlanInput } from '../lib/agent/plan';
+import { PREMIUM_ONLY, type Plan, type PlanInput } from '../lib/agent/plan';
 
 const syms = (n: number) => Array.from({ length: n }, (_, i) => `S${i}c`);
 const brief = {
@@ -22,6 +22,21 @@ describe('the facts', () => {
     expect(marketNow('closed-overnight')).toMatch(/last regular close/);
     const plan = { legs: [], plannedUsd: 0, session: { state: 'after-hours', label: 'After-hours' } } as unknown as Plan;
     expect(planFacts(plan, {} as PlanInput).marketNow).toMatch(/after-hours, not open/);
+  });
+  it('leave out the limit on paying more, except where a stock is above its price', () => {
+    const leg = (reason: string, decidedBy?: string) => ({ symbol: 'NVDAc', verdict: 'buy', gapAgainst: 'close', reasons: [reason, 'A $100 buy would cost about 0.02%.'], decidedBy });
+    const facts = (l: object) => planFacts({ legs: [l], plannedUsd: 0, session: { state: 'closed-weekend', label: 'Closed' } } as unknown as Plan, { budgetUsd: 100, maxPremiumBp: 50, maxCostBp: 30 } as PlanInput);
+    const below = facts(leg(`The token trades 0.73% (72.9 bp) below the cash close. Your 0.50% (50.0 bp) ${PREMIUM_ONLY} close.`));
+    expect(below.stocks[0].sideFacts).toEqual(['The token trades 0.73% (72.9 bp) below the cash close.', 'A $100 buy would cost about 0.02%.']);
+    expect(JSON.stringify(below)).not.toMatch(/0\.50?%|50/);
+    const above = 'The token trades 0.10% (10.0 bp) above the cash close, inside your 0.50% (50.0 bp) limit.';
+    expect(facts(leg(above)).stocks[0].sideFacts[0]).toBe(above);
+    const over = 'The token trades 0.80% (80.0 bp) above the cash close, more than the 0.50% (50.0 bp) you set.';
+    expect(facts({ ...leg(over, over), verdict: 'wait' }).stocks[0].verdictBecause).toBe(over);
+    // A basket's reply that names it anyway is refused, unless a stock was left out for it.
+    const says = 'NVDAc is below the close, inside your 0.50% limit.';
+    expect(numbersAllowed(says, briefFacts(brief))).toBe(false);
+    expect(numbersAllowed(says, briefFacts({ ...brief, dropped: [{ symbol: 'S1c', why: over }] } as Brief))).toBe(true);
   });
   it('count what each step left out, and all the dropped stocks', () => {
     const f = briefFacts(brief);

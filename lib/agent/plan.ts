@@ -129,6 +129,9 @@ export const NO_FRESH_PRICE = 'No fresh onchain or cash price right now, so the 
 
 /** Step 1: the checks that don't depend on size. Legs still marked 'buy' go on to sizing.
  *  Earnings come on each row: the announced date, or the day we last looked (lib/stocks/earningsDates.ts). */
+/** Ends a below-the-close reason; the explanation's facts are cut before it (planFacts in explain.ts). */
+export const PREMIUM_ONLY = 'limit is only for paying more than that';
+
 export function screen(
   input: PlanInput,
   tape: Pick<TapeResult, 'rows' | 'session'>,
@@ -167,7 +170,7 @@ export function screen(
     } else if (ref.bp <= 0) {
       // Not "inside" a limit it can be wider than: "0.73% below the close, inside your 0.50% limit" (owner's paid call, 2026-12-26).
       // It names the price compared with: after hours the stock itself may have gone lower than its close (review of #330).
-      leg.reasons.push(`The token trades ${gapText}. Your ${gapSizeText(input.maxPremiumBp)} limit is only for paying more than that ${ref.word}.`);
+      leg.reasons.push(`The token trades ${gapText}. Your ${gapSizeText(input.maxPremiumBp)} ${PREMIUM_ONLY} ${ref.word}.`);
     } else {
       leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }
