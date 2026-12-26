@@ -15,4 +15,5 @@
 @import './styles/swap.css';          /* swap panels, slippage, Portfolio's approvals */
 @import './styles/home.css';          /* the Trade home page */
 @import './styles/agent.css';         /* /plan, the trade plan */
+@import './styles/simple.css';       /* the Simple version */
 @import './styles/overrides.css';     /* touch targets, phone field sizes, reading text: must win */

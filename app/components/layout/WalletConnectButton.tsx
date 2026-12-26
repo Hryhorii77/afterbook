@@ -6,6 +6,7 @@ import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { ConnectPill } from './ConnectPill';
 import { useLang } from './Lang';
+import { useMode } from './Mode';
 
 const truncateAddr = (addr: string) => `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 
@@ -54,6 +55,7 @@ export function WalletConnectButton() {
   const { disconnect } = useDisconnect();
   const { switchChain, isPending: switching, error: switchError } = useSwitchChain();
   const { openConnectModal } = useConnectModal();
+  const { shown } = useMode();
 
   // Every device opens RainbowKit's list (lib/wallet/wagmiConfig.ts builds a short one for phones: Base
   // Account, then WalletConnect's All Wallets window). Until 2026-11-03 phones skipped the list and
@@ -67,6 +69,9 @@ export function WalletConnectButton() {
     window.ethereum?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }).catch(() => {});
     disconnect();
   };
+
+  // Simple's start screen has its own two buttons (StartScreen.tsx); a third in the header would only confuse.
+  if (shown === 'simple' && !address) return null;
 
   return (
     <WalletButtonView

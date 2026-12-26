@@ -1,4 +1,4 @@
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { getTape } from '@/lib/market/tape';
 import { getGeoInfo } from '@/lib/server/geo';
 import { buildTodaySnapshot } from '@/lib/market/todaySnapshot';
@@ -6,6 +6,7 @@ import TradeHome from '@/app/components/home/TradeHome';
 import { ModeSync } from '@/app/components/layout/Mode';
 import { SimpleHome } from '@/app/components/simple/SimpleHome';
 import { MODE_COOKIE, parseMode } from '@/lib/mode';
+import { passkeyName } from '@/lib/wallet/passkeyName';
 import { shareMetadata } from '@/lib/share/shareMeta';
 import { getAaveStockLending } from '@/lib/lending/aave';
 
@@ -22,10 +23,11 @@ export default async function Page() {
   // Only a browser in the Simple preview has this cookie (lib/mode.ts); everyone else gets the page below.
   const mode = parseMode((await cookies()).get(MODE_COOKIE)?.value);
   if (mode === 'simple') {
+    const geo = await getGeoInfo();
     return (
       <>
         <ModeSync mode={mode} />
-        <SimpleHome />
+        <SimpleHome passkey={passkeyName((await headers()).get('user-agent'))} region={geo.nonUs ? 'ok' : geo.us ? 'us' : 'unknown'} />
       </>
     );
   }
