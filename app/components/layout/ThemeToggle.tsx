@@ -1,12 +1,15 @@
 'use client';
 
+import { useLang } from './Lang';
 import { setStoredTheme, useTheme } from './theme';
 
 export function ThemeToggle() {
   const theme = useTheme();
   const next = theme === 'dark' ? 'light' : 'dark';
+  const { t } = useLang();
+  const label = next === 'light' ? t.header.toLight : t.header.toDark;
   return (
-    <button type="button" className="theme-toggle" onClick={() => setStoredTheme(next)} aria-label={`Switch to ${next} mode`} title={`Switch to ${next} mode`}>
+    <button type="button" className="theme-toggle" onClick={() => setStoredTheme(next)} aria-label={label} title={label}>
       {theme === 'dark' ? (
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="4" />

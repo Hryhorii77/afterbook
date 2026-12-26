@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MarketsFooter } from '../app/components/markets/MarketsFooter';
 import { isActiveTab, NAV_TAB_HREFS } from '../app/components/layout/navTabs';
 import { STOCKS } from '../lib/stocks/tokens';
+import { en } from '../lib/i18n/en';
 
 // 2026-12-10 (owner): each footer links the terms once (the "Terms" link in its row; the disclaimer sentence doesn't
 // repeat it), and the More tab is the current one on /terms.
@@ -28,7 +29,8 @@ describe('terms in the footers', () => {
     expect(end).toBeGreaterThan(start);
     const footer = code.slice(start, end);
     expect(footer.match(TERMS_LINK)).toHaveLength(1);
-    expect(footer).toContain('Not for US persons or sanctioned places.');
+    expect(footer).toContain('{text.legal}');
+    expect(en.home.legal).toContain('Not for US persons or sanctioned places.');
   });
 
   it('the link pattern catches every way of writing it', () => {

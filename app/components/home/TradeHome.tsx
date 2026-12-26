@@ -5,13 +5,15 @@ import Link from 'next/link';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import type { GeoInfo } from '@/lib/server/geo';
 import { STOCKS, getStock } from '@/lib/stocks/tokens';
-import { NO_MARKET_LABEL, TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
-import { bpClass, bpPct, formatNextOpen, usd } from '@/lib/format';
+import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
+import { bpClass, bpPct, usd } from '@/lib/format';
 import { heroGapBp } from '@/lib/share/shareText';
 import { SwapPanel } from '../swap/SwapPanel';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { SymbolTile } from '../ui/SymbolTile';
 import { EligibilityText } from '../ui/EligibilityText';
+import { useLang } from '../layout/Lang';
+import type { StockPriceKind } from '@/lib/i18n/en';
 
 // The home page (owner, 2026-11-03, from an external review): one sentence on what the site is,
 // the market's state, the five deepest stocks and one action card (Swap, Borrow, Lend). The tape,
@@ -27,11 +29,11 @@ type CardTab = 'swap' | 'borrow' | 'lend';
 
 /** The real stock's price the gap is measured against, and what it is. Labels come from the row's
  *  data (cashPriceType), never from the clock alone (CLAUDE.md). */
-function stockReference(row: TapeRow, state: string): { usd: number | null; label: string } {
-  if (state === 'open') return { usd: row.cashLastUsd, label: 'Real stock' };
-  const extended = row.cashPriceType === 'pre-market' || row.cashPriceType === 'after-hours';
-  if (state.startsWith('closed') || !extended) return { usd: row.closeUsd ?? row.cashLastUsd, label: 'Real stock, last close' };
-  return { usd: row.cashLastUsd, label: `Real stock, ${row.cashPriceType}` };
+function stockReference(row: TapeRow, state: string): { usd: number | null; kind: StockPriceKind } {
+  if (state === 'open') return { usd: row.cashLastUsd, kind: 'live' };
+  const { cashPriceType } = row;
+  if (!state.startsWith('closed') && (cashPriceType === 'pre-market' || cashPriceType === 'after-hours')) return { usd: row.cashLastUsd, kind: cashPriceType };
+  return { usd: row.closeUsd ?? row.cashLastUsd, kind: 'close' };
 }
 
 function gapClass(gapBp: number | null): string {
@@ -50,6 +52,8 @@ export default function TradeHome({
   /** What lenders in Aave's Equities pool earn now (APR, before incentive programs); null if unread. */
   lendApr?: number | null;
 }) {
+  const { lang, t: strings } = useLang();
+  const text = strings.home;
   const [tape, setTape] = useState(initialTape);
   const geo = initialGeo;
   /** The stock whose swap panel is preparing, approving or sending right now. */
@@ -109,21 +113,15 @@ export default function TradeHome({
   };
 
   const others = Math.max(0, STOCKS.length - 3);
-  const marketLine =
-    state === 'open'
-      ? `US stock market: open · ${tape.session.nyTime} ET`
-      : `US stock market: ${tape.session.label.toLowerCase()} · opens ${formatNextOpen(tape.session.nextOpenIso)}`;
+  const marketLine = state === 'open' ? text.marketOpen(tape.session.nyTime) : text.marketShut(state, tape.session.nextOpenIso);
 
   return (
-    <main className="trade-home">
+    <main className="trade-home" lang={lang}>
       <div className="trade-home-grid">
         <div className="trade-home-main">
           <header className="trade-home-intro">
-            <h1>Buy, borrow and earn with tokenized stocks on Base 24/7</h1>
-            <p>
-              Apple, Nvidia, Google and {others} more, priced next to the real stock market. Trade from your own wallet;
-              Afterbook never holds your funds.
-            </p>
+            <h1>{text.title}</h1>
+            <p>{text.intro(others)}</p>
             <p className="trade-home-status">
               <span className={`dot ${state}`} aria-hidden="true" />
               {marketLine}
@@ -132,18 +130,18 @@ export default function TradeHome({
 
           <section className="panel trade-top" aria-labelledby="top-stocks">
             <div className="trade-top-head">
-              <h2 id="top-stocks">Top stocks on Base</h2>
-              <span className="trade-top-note">Biggest pools first</span>
+              <h2 id="top-stocks">{text.topTitle}</h2>
+              <span className="trade-top-note">{text.topNote}</span>
             </div>
             <table className="trade-top-table">
               <thead>
                 <tr>
-                  <th scope="col">Stock</th>
-                  <th scope="col" className="num">On Base</th>
-                  <th scope="col" className="num col-ref">Real stock</th>
-                  <th scope="col" className="num">Gap</th>
+                  <th scope="col">{text.stock}</th>
+                  <th scope="col" className="num">{text.onBase}</th>
+                  <th scope="col" className="num col-ref">{text.realStock}</th>
+                  <th scope="col" className="num">{text.gap}</th>
                   <th scope="col">
-                    <span className="sr-only">Buy</span>
+                    <span className="sr-only">{text.buy}</span>
                   </th>
                 </tr>
               </thead>
@@ -161,7 +159,7 @@ export default function TradeHome({
                             <span className="trade-top-name">{r.name}</span>
                             {AUTO_PICK_HOLD[r.symbol] && (
                               <span className="trade-top-new">
-                                Settling
+                                {text.settling}
                               </span>
                             )}
                           </span>
@@ -171,8 +169,8 @@ export default function TradeHome({
                       <td className="num col-ref">{usd(rr.usd)}</td>
                       <td className={`num ${gapClass(g)}`}>{bpPct(g)}</td>
                       <td className="trade-top-action">
-                        <button type="button" className="btn btn-secondary" onClick={() => buy(r.symbol)} aria-label={`Buy ${r.cashTicker}`}>
-                          Buy
+                        <button type="button" className="btn btn-secondary" onClick={() => buy(r.symbol)} aria-label={text.buyStock(r.cashTicker)}>
+                          {text.buy}
                         </button>
                       </td>
                     </tr>
@@ -181,48 +179,46 @@ export default function TradeHome({
               </tbody>
             </table>
             <p className="trade-top-foot">
-              Gap: how far the price on Base is from the real stock&apos;s. Green: the token costs more; red: less.
-              {top.some((r) => AUTO_PICK_HOLD[r.symbol]) && (
-                <> &ldquo;Settling&rdquo;: the amount in its pool still changes a lot, so check the cost before you buy.</>
-              )}
+              {text.gapNote}
+              {top.some((r) => AUTO_PICK_HOLD[r.symbol]) && <> {text.settlingNote}</>}
             </p>
             <Link href="/markets" className="page-link">
-              See all {STOCKS.length}
+              {text.seeAll(STOCKS.length)}
               <span className="arrow">→</span>
             </Link>
           </section>
 
           <section className="panel trade-tools" aria-labelledby="plan-tools">
-            <h2 id="plan-tools">Plan before you buy</h2>
-            <p className="trade-tools-note">Afterbook&apos;s code checks and sizes each planned buy; Claude explains it. You sign each one.</p>
+            <h2 id="plan-tools">{text.planTitle}</h2>
+            <p className="trade-tools-note">{text.planNote}</p>
             <ul className="trade-tools-list">
               <li>
                 <Link href="/plan" className="page-link">
-                  Plan a trade
+                  {text.planTrade}
                   <span className="arrow">→</span>
                 </Link>
-                <span>Pick stocks and your limits. Each one is checked for its gap, earnings and cost, then sized.</span>
+                <span>{text.planTradeBody}</span>
               </li>
               <li>
                 <Link href="/plan#basket" className="page-link">
-                  Describe a basket
+                  {text.basket}
                   <span className="arrow">→</span>
                 </Link>
-                <span>Choose a theme, such as AI chips. Afterbook picks 2 to 4 stocks with deep pools and splits your budget.</span>
+                <span>{text.basketBody}</span>
               </li>
               <li>
                 <Link href="/rules" className="page-link">
-                  Stock rules
+                  {text.rules}
                   <span className="arrow">→</span>
                 </Link>
-                <span>Repeat a buy weekly or monthly, or keep a basket at its target weights. Each run is checked again.</span>
+                <span>{text.rulesBody}</span>
               </li>
             </ul>
           </section>
         </div>
 
-        <aside className="panel action-card" ref={cardRef} aria-label="Swap, borrow or lend">
-          <div className="carry-direction-toggle swap-side-toggle action-tabs" role="tablist" aria-label="What to do">
+        <aside className="panel action-card" ref={cardRef} aria-label={text.cardLabel}>
+          <div className="carry-direction-toggle swap-side-toggle action-tabs" role="tablist" aria-label={text.tabsLabel}>
             {(['swap', 'borrow', 'lend'] as const).map((t) => (
               <button
                 key={t}
@@ -232,17 +228,17 @@ export default function TradeHome({
                 className={tab === t ? 'carry-direction-tab carry-direction-tab-active' : 'carry-direction-tab'}
                 onClick={() => setTab(t)}
               >
-                {t === 'swap' ? 'Swap' : t === 'borrow' ? 'Borrow' : 'Lend'}
+                {text[t]}
               </button>
             ))}
           </div>
 
           {tab === 'swap' && row && stock && (
-            <div role="tabpanel" aria-label="Swap">
+            <div role="tabpanel" aria-label={text.swap}>
               <label className="action-field">
-                <span className="action-field-label">Stock</span>
-                <select value={row.symbol} onChange={(e) => setSymbol(e.target.value)} aria-label="Stock">
-                  <optgroup label="Deep pools">
+                <span className="action-field-label">{text.stock}</span>
+                <select value={row.symbol} onChange={(e) => setSymbol(e.target.value)} aria-label={text.stock}>
+                  <optgroup label={text.deepPools}>
                     {liquid.map((r) => (
                       <option key={r.symbol} value={r.symbol}>
                         {r.cashTicker} · {r.name}
@@ -250,7 +246,7 @@ export default function TradeHome({
                     ))}
                   </optgroup>
                   {thin.length > 0 && (
-                    <optgroup label="Smaller pools">
+                    <optgroup label={text.smallPools}>
                       {thin.map((r) => (
                         <option key={r.symbol} value={r.symbol}>
                           {r.cashTicker} · {r.name}
@@ -263,128 +259,124 @@ export default function TradeHome({
               {/* The card opens on the day's biggest liquid gap (owner, 2026-11-03), which needn't be one of the five
                   deepest in the table: say so rather than look like a mismatch (review, 2026-11-26). */}
               {row.symbol === initialSymbol && !top.some((t) => t.symbol === row.symbol) && (
-                <p className="action-hint">Today&apos;s biggest gap. Pick any stock above, or Buy one from the table.</p>
+                <p className="action-hint">{text.biggestGap}</p>
               )}
 
               <dl className="action-prices">
                 <div>
                   {/* "On Base", like the table beside it (owner, 2026-12-20: "On Aero"/"On Aerodrome" per pool read as two
                       names for one price here; stock pages, Lot Lab and share cards still name the pool's venue). */}
-                  <dt>On Base</dt>
-                  <dd>{row.noMarket ? NO_MARKET_LABEL : usd(row.onchainMidUsd)}</dd>
+                  <dt>{text.onBase}</dt>
+                  <dd>{row.noMarket ? text.noMarket : usd(row.onchainMidUsd)}</dd>
                 </div>
                 <div>
-                  <dt>{ref?.label}</dt>
+                  <dt>{ref && text.priceKind[ref.kind]}</dt>
                   <dd>{usd(ref?.usd ?? null)}</dd>
                 </div>
                 <div>
-                  <dt>Gap</dt>
+                  <dt>{text.gap}</dt>
                   <dd className={gapClass(gap)}>{bpPct(gap)}</dd>
                 </div>
               </dl>
 
               {geo.nonUs === true ? (
                 <>
+                  {text.formInEnglish && <p className="action-hint">{text.formInEnglish}</p>}
                   <label className="eligibility">
                     <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={swapBusy} />
-                    <EligibilityText />
+                    <span lang="en">
+                      <EligibilityText />
+                    </span>
                   </label>
                   {unlocked ? (
-                    <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} onBusy={(b) => {
-                      swapping.current = b ? stock.symbol : null;
-                      setSwapBusy(b);
-                      // The card may be showing a fallback for a missing row: stay on the stock being swapped if that row returns.
-                      if (b) setSymbol(stock.symbol);
-                    }} />
+                    <div lang="en">
+                      <SwapPanel key={stock.symbol} stock={stock} noMarket={row.noMarket} onBusy={(b) => {
+                        swapping.current = b ? stock.symbol : null;
+                        setSwapBusy(b);
+                        // The card may be showing a fallback for a missing row: stay on the stock being swapped if that row returns.
+                        if (b) setSymbol(stock.symbol);
+                      }} />
+                    </div>
                   ) : (
-                    <p className="geo-note">Tick the box above to {row.noMarket ? 'sell' : 'buy or sell'} {row.cashTicker}.</p>
+                    <p className="geo-note">{text.tickBox(row.cashTicker, !!row.noMarket)}</p>
                   )}
                 </>
               ) : (
                 <p className="geo-note geo-note-blocked">
-                  {geo.us
-                    ? "Trading is off in the United States: Coinbase's stock tokens aren't offered there. Prices and everything else still work."
-                    : "Trading is off because we couldn't tell which country you're in (a VPN or privacy setting can hide it). Prices and everything else still work."}
+                  {geo.us ? text.offUs : text.offUnknown}
                 </p>
               )}
               <p className="action-foot">
-                Signed in your own wallet. The swap goes through KyberSwap&apos;s router, and Afterbook checks it before your wallet sees it.{' '}
+                {text.swapFoot}{' '}
                 <Link href={`/${stock.symbol}`} className="emph-link">
-                  {row.cashTicker} details
+                  {text.details(row.cashTicker)}
                 </Link>
               </p>
             </div>
           )}
 
           {tab === 'borrow' && (
-            <div role="tabpanel" aria-label="Borrow">
-              <h2 className="action-title">Borrow USDC against your stock tokens</h2>
+            <div role="tabpanel" aria-label={text.borrow}>
+              <h2 className="action-title">{text.borrowTitle}</h2>
               <p className="geo-note" style={{ marginTop: 0 }}>
-                Keep your stocks and borrow dollars against them on Aave, right here from your own wallet. See the health of the loan and
-                the fall that would liquidate it before you sign.
+                {text.borrowBody}
               </p>
               <div className="basket-row">
                 <Link href="/borrow#borrow-here" className="btn">
-                  Borrow
+                  {text.borrow}
                 </Link>
                 <Link href="/borrow#check" className="btn btn-secondary">
-                  Check a loan
+                  {text.checkLoan}
                 </Link>
               </div>
               <p className="action-foot">
-                In-app loans use Aave&apos;s Equities pool, which has the USDC to lend; Morpho&apos;s stock markets are on its own site. If
-                the stock&apos;s price falls far enough, the loan is liquidated and you lose part of the stock.
+                {text.borrowFoot}
               </p>
               <a href={MORPHO_URL} target="_blank" rel="noopener noreferrer" className="emph-link action-link">
-                Open on Morpho&nbsp;<span className="ext-arrow">↗</span>
+                {text.openMorpho}&nbsp;<span className="ext-arrow">↗</span>
               </a>
             </div>
           )}
 
           {tab === 'lend' && (
-            <div role="tabpanel" aria-label="Lend">
-              <h2 className="action-title">Earn on idle USDC</h2>
+            <div role="tabpanel" aria-label={text.lend}>
+              <h2 className="action-title">{text.lendTitle}</h2>
               <p className="geo-note" style={{ marginTop: 0 }}>
-                Lend USDC to people who borrow against stock tokens, and earn their interest. It goes into Aave&apos;s Equities pool on
-                Base (not Aave&apos;s main USDC market), from your own wallet.{' '}
-                {lendApr != null && lendApr > 0
-                  ? `Lenders earn about ${(lendApr * 100).toFixed(1)}% a year right now; it changes with how much is borrowed.`
-                  : 'You see the current rate before you deposit.'}
+                {text.lendBody} {lendApr != null && lendApr > 0 ? text.lendRate((lendApr * 100).toFixed(1)) : text.lendNoRate}
               </p>
               <div className="basket-row">
                 <Link href="/borrow#lend-here" className="btn">
-                  Lend
+                  {text.lend}
                 </Link>
                 <a href={AAVE_URL} target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
-                  Open on Aave&nbsp;<span className="ext-arrow">↗</span>
+                  {text.openAave}&nbsp;<span className="ext-arrow">↗</span>
                 </a>
               </div>
               <p className="action-foot">
-                It is not risk-free: withdrawals can wait while borrowers use most of the pool, and if a loan&apos;s stock can&apos;t be
-                sold fast enough when its price falls, lenders can lose money.
+                {text.lendFoot}
               </p>
             </div>
           )}
         </aside>
       </div>
 
-      <ol className="how-steps trade-home-steps" aria-label="How Afterbook works">
+      <ol className="how-steps trade-home-steps" aria-label={text.howLabel}>
         <li>
           <span className="how-step-n">1</span>
           <span>
-            <strong>See the price.</strong> Each stock&apos;s price on Base, next to the real stock&apos;s.
+            <strong>{text.step1}</strong> {text.step1Body}
           </span>
         </li>
         <li>
           <span className="how-step-n">2</span>
           <span>
-            <strong>Connect a wallet.</strong> Base Account works with a passkey, no seed phrase.
+            <strong>{text.step2}</strong> {text.step2Body}
           </span>
         </li>
         <li>
           <span className="how-step-n">3</span>
           <span>
-            <strong>Trade, borrow or lend.</strong> Every transaction is signed by you. No sign-up.
+            <strong>{text.step3}</strong> {text.step3Body}
           </span>
         </li>
       </ol>
@@ -394,11 +386,11 @@ export default function TradeHome({
           <a href="https://x.com/afterbookapp" target="_blank" rel="noopener noreferrer">X</a>
           <a href="https://github.com/Hryhorii77/afterbook" target="_blank" rel="noopener noreferrer">GitHub</a>
           <a href="https://github.com/Hryhorii77/afterbook#readme" target="_blank" rel="noopener noreferrer">README</a>
-          <a href="/terms">Terms</a>
+          <a href="/terms">{text.terms}</a>
         </div>
         <div className="footer-legal">
-          <p>Not investment advice. Not for US persons or sanctioned places.</p>
-          <p>Company logos are the token icons published by Coinbase and belong to their owners. Afterbook is not affiliated with them.</p>
+          <p>{text.legal}</p>
+          <p>{text.logos}</p>
         </div>
       </footer>
     </main>

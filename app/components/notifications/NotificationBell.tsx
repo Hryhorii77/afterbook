@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ToastLink } from './ToastLink';
 import { useNotify } from './notify';
+import { useLang } from '../layout/Lang';
 
-const ago = (at: number) => {
-  const m = Math.max(0, Math.round((Date.now() - at) / 60_000));
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
-};
+const minutesAgo = (at: number) => Math.max(0, Math.round((Date.now() - at) / 60_000));
 
 export function NotificationBell() {
   const { liveOn, setLiveOn, recent, ready } = useNotify();
+  const { lang, t: strings } = useLang();
+  const t = strings.bell;
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -32,12 +32,12 @@ export function NotificationBell() {
   }, [open]);
 
   return (
-    <div className="bell-wrap" ref={wrapRef}>
+    <div className="bell-wrap" ref={wrapRef} lang={lang}>
       <button
         type="button"
         className="theme-toggle bell-btn"
         onClick={() => setOpen((o) => !o)}
-        aria-label={`Notifications, live alerts ${liveOn ? 'on' : 'off'}`}
+        aria-label={t.button(liveOn)}
         aria-expanded={open}
         aria-haspopup="dialog"
       >
@@ -50,25 +50,25 @@ export function NotificationBell() {
       </button>
 
       {open && (
-        <div className="bell-panel" role="dialog" aria-label="Notifications">
+        <div className="bell-panel" role="dialog" aria-label={t.title}>
           <div className="bell-head">
-            <h2>Notifications</h2>
-            <button type="button" className="toast-close" onClick={() => setOpen(false)} aria-label="Close">
+            <h2>{t.title}</h2>
+            <button type="button" className="toast-close" onClick={() => setOpen(false)} aria-label={t.close}>
               ×
             </button>
           </div>
-          <p className="bell-sub">Choose what interrupts your browsing.</p>
+          <p className="bell-sub">{t.sub}</p>
 
           <div className="bell-row">
             <div>
-              <div className="bell-row-title">Live market alerts</div>
-              <div className="bell-row-body">Popups when a gap passes 100 bp, or the cash market opens or closes.</div>
+              <div className="bell-row-title">{t.live}</div>
+              <div className="bell-row-body">{t.liveBody}</div>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={liveOn}
-              aria-label="Live market alerts"
+              aria-label={t.live}
               className={`switch${liveOn ? ' switch-on' : ''}`}
               onClick={() => setLiveOn(!liveOn)}
             >
@@ -78,18 +78,19 @@ export function NotificationBell() {
 
           <div className="bell-row bell-row-fixed">
             <div>
-              <div className="bell-row-title">Your transactions</div>
-              <div className="bell-row-body">Confirmations and important notices still appear.</div>
+              <div className="bell-row-title">{t.yours}</div>
+              <div className="bell-row-body">{t.yoursBody}</div>
             </div>
-            <span className="bell-always">Always on</span>
+            <span className="bell-always">{t.always}</span>
           </div>
 
           {recent.length > 0 && (
             <div className="bell-recent">
-              <div className="bell-recent-title">Recent</div>
+              <div className="bell-recent-title">{t.recent}</div>
               {recent.map((e) => (
                 <div key={e.id} className="bell-recent-item">
-                  <div>
+                  {/* Alert texts are English only for now. */}
+                  <div lang="en">
                     {e.href ? (
                       <ToastLink href={e.href} onClick={() => setOpen(false)}>
                         {e.title}
@@ -99,13 +100,13 @@ export function NotificationBell() {
                     )}
                     {e.body && <div className="bell-row-body">{e.body}</div>}
                   </div>
-                  <span className="bell-ago">{ago(e.at)}</span>
+                  <span className="bell-ago">{t.ago(minutesAgo(e.at))}</span>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="bell-foot">Saved in this browser. Alerts only appear while Afterbook is open.</div>
+          <div className="bell-foot">{t.foot}</div>
         </div>
       )}
     </div>

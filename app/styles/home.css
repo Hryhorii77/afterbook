@@ -60,6 +60,8 @@
 .action-tabs { display: flex; width: 100%; }
 .action-tabs { min-height: 48px; }
 .action-tabs .carry-direction-tab { flex: 1 1 0; min-height: 44px; }
+/* Ukrainian tab names are longer: less padding, or the last one touches the edge on a 320px phone. */
+.action-tabs:lang(uk) .carry-direction-tab { padding: 0 8px; }
 .action-title { font-size: 18px; margin: 0 0 8px; }
 .action-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 .action-field-label { font-size: 13px; font-weight: 700; color: var(--text-dim); }
@@ -101,6 +103,7 @@
   white-space: nowrap;
   color: var(--info);
 }
+.trade-top-new:lang(uk) { padding: 0 3px; }
 .trade-top-action { text-align: right; width: 1%; }
 /* Table layout (wider than 600px). Every table is table-layout: fixed (base.css), so with no widths set the five
    columns were equal, the stock column was a fifth of the table, and a long name ran out of it under the price (SPCX's
@@ -110,6 +113,8 @@
   .trade-top-table th.num { width: 104px; }
   .trade-top-table th:last-child { width: 88px; }
   .trade-top-table td:first-child { overflow: hidden; }
+  .trade-top-table:lang(uk) th:last-child { width: 104px; } /* "Купити" is wider than "Buy" */
+  .trade-top-table:lang(uk) th.col-ref { width: 112px; } /* "Справжня акція" */
 }
 /* 601-900px, one column: the table is narrowest at its low end, where the cell cut the "New listing" badge (it
    doesn't shrink) to "New listin" at 601-625px (review, 2026-12-11). The 36px logo and gap used beside the card, and
@@ -139,8 +144,10 @@
   /* Beside the card the table is narrow: tighter number and Buy columns and a smaller logo keep the ticker whole. */
   .trade-top-table th.num { width: 84px; }
   .trade-top-table th:last-child { width: 76px; }
+  .trade-top-table:lang(uk) th:last-child { width: 86px; }
   .trade-top-table .num { padding-left: 4px; }
   .trade-top-action .btn { padding: 0 14px; }
+  .trade-top-action .btn:lang(uk) { padding: 0 9px; }
   .trade-top-stock { gap: 8px; }
   .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 36px; height: 36px; }
 }
@@ -188,6 +195,7 @@
   .trade-top-stock .symbol-icon, .trade-top-stock .symbol-tile { width: 30px; height: 30px; border-radius: 9px; }
   .trade-top-table td { font-size: 14px; }
   .trade-top-action .btn { padding: 0 12px; }
+  .trade-top-action .btn:lang(uk) { padding: 0 8px; }
 }
 @media (max-width: 420px) {
   .action-prices { grid-template-columns: 1fr 1fr; }

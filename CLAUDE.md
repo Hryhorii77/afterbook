@@ -21,6 +21,7 @@ why; that file is the product/architecture reference, not this one.
 | `lib/alerts/` | Telegram alerts and the in-page toasts |
 | `lib/agent/` | The trade plan (`/plan`): checks and sizing in code, "Describe a basket" (`brief.ts`), Claude's explanation; stock rules (`/rules`, `rules.ts`) |
 | `lib/server/` | Server plumbing: Redis, rate limits, the shared-secret check, region lookup, x402, the click log |
+| `lib/i18n/` | Every translated text, English and Ukrainian (`en.ts`, `uk.ts`), and the language cookie (`lang.ts`) |
 | `lib/format.ts`, `lib/brand.ts` | Shared number formatting and the logo |
 
 `app/components/` is grouped the same way (2026-11-04):
@@ -103,6 +104,7 @@ No lint script yet. CI (`.github/workflows/ci.yml`) runs `npm audit --omit=dev -
 ## UI conventions
 
 - **Font: Manrope** (owner, 2026-12-23; `app/layout.tsx`, self-hosted by next/font), because Poppins has no Cyrillic letters. Bold is 700 (Manrope's 600 looks too thin), medium 500. A replacement must have the Ukrainian letters (і ї є ґ) and equal-width digits for the price columns.
+- **Languages** (2026-12-26): a text on a translated part of the site (header, tabs, wallet and bell panels, home page) goes in `lib/i18n/en.ts` and `uk.ts`, read with `useLang()` (`app/components/layout/Lang.tsx`), never written in the component. Ukrainian speaks to the reader as "ти". English is the default; never guess the language. When a page is translated, add it to `isTranslated` (`lang.ts`). The legal tick box and terms stay English until a lawyer has seen a translation. Ukrainian words are longer: check 320, 390, 901 and 1280px in both.
 - Tokens, not hard-coded colours: dark values on `:root`, light on
   `:root[data-theme='light']` in `app/styles/tokens.css`. New surfaces use the
   existing variables so both themes work. Colour roles (owner, 2026-10-19): green and red only for market movement and financial status; `--info` (neutral) for explanations and system states such as notices; the accent for links, the primary button and what is selected (the selected tape row and card get a 7% accent tint, the hero's Onchain price card an accent edge). New inline links that must

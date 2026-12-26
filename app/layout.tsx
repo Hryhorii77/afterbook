@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Manrope } from 'next/font/google';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import '@rainbow-me/rainbowkit/styles.css';
 import './globals.css';
 import { QueryProvider } from './QueryProvider';
@@ -12,6 +12,8 @@ import { getTokenIcons } from '@/lib/stocks/coinbaseIcons';
 import { Analytics } from '@vercel/analytics/next';
 import { siteUrl } from '@/lib/share/siteUrl';
 import { THEME_INIT_SCRIPT } from './components/layout/theme';
+import { LangProvider } from './components/layout/Lang';
+import { LANG_COOKIE, parseLang } from '@/lib/i18n/lang';
 import { cardPath } from '@/lib/share/cardUrl';
 import { OG_ALT, OG_SIZE } from '@/lib/share/ogImage';
 
@@ -54,11 +56,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // this, the CSP nonce in the response header wouldn't match anything in
   // a statically-baked page and hydration would still be blocked.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
+  const lang = parseLang((await cookies()).get(LANG_COOKIE)?.value);
   const icons = await getTokenIcons();
 
   return (
     // suppressHydrationWarning: the init script sets data-theme on <html>
     // before React hydrates, which would otherwise read as a mismatch.
+    // lang stays "en" while most pages are only in English; the translated parts carry their own `lang`.
     <html lang="en" className={manrope.variable} suppressHydrationWarning>
       <head>
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
@@ -68,19 +72,21 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <link rel="alternate" type="text/plain" href="/llms.txt" title="Afterbook index for LLMs" />
       </head>
       <body>
-        <QueryProvider>
-          <NotifyProvider>
-            <TokenIconsProvider icons={icons}>
-              {/* The header and ticker are in each route group's layout: app/(wallet) (pages that trade, with the wallet
-                  providers) and app/(light) (pages without wallet code); error and not-found draw their own (SiteChrome). */}
-              {children}
-              <Toaster />
-              <LiveAlerts />
-              {/* Vercel Web Analytics: cookieless page views and visitor counts, no personal data. */}
-              <Analytics />
-            </TokenIconsProvider>
-          </NotifyProvider>
-        </QueryProvider>
+        <LangProvider initial={lang}>
+          <QueryProvider>
+            <NotifyProvider>
+              <TokenIconsProvider icons={icons}>
+                {/* The header and ticker are in each route group's layout: app/(wallet) (pages that trade, with the wallet
+                    providers) and app/(light) (pages without wallet code); error and not-found draw their own (SiteChrome). */}
+                {children}
+                <Toaster />
+                <LiveAlerts />
+                {/* Vercel Web Analytics: cookieless page views and visitor counts, no personal data. */}
+                <Analytics />
+              </TokenIconsProvider>
+            </NotifyProvider>
+          </QueryProvider>
+        </LangProvider>
       </body>
     </html>
   );
