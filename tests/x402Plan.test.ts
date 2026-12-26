@@ -88,6 +88,8 @@ import { GET as planGET } from '../app/api/v1/x402/plan/route';
 import { GET as basketGET } from '../app/api/v1/x402/basket/route';
 import { readSavedPlan } from '../lib/agent/savedPlan';
 import { recheckSavedPlan } from '../lib/agent/runPlan';
+import { fallbackBriefExplanation } from '../lib/agent/brief';
+import { usdExact } from '../lib/format';
 
 let ip = 0;
 const get = (handler: (r: NextRequest) => Promise<Response>, path: string) =>
@@ -313,7 +315,17 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.basisBp = 10;
     const basket = await (await get(basketGET, '/api/v1/x402/basket?theme=AI+chips&budgetUsd=900&minStocks=3')).json();
     const savedBasket = (await readSavedPlan(basket.buyUrl.split('/').pop()))!;
-    expect((await recheckSavedPlan(savedBasket)).basket).toEqual({ ok: true, usd: basket.brief.investedUsd });
+    const passes = await recheckSavedPlan(savedBasket);
+    expect(passes.basket).toEqual({ ok: true, usd: basket.brief.investedUsd });
+    // Each stock is checked and shown at the exact amount the basket buys, cents included (a card said $99, the list $100, for $99.96).
+    const picks = basket.brief.picks as { symbol: string; usd: number }[];
+    expect(picks.some((p) => !Number.isInteger(p.usd))).toBe(true);
+    for (const p of picks) {
+      expect(fallbackBriefExplanation(basket.brief)).toContain(`${p.symbol.replace(/c$/, '')} ${usdExact(p.usd)}`); // the fixed words above the list
+      const leg = passes.legs.find((l) => l.symbol === p.symbol)!;
+      expect(leg.usd).toBe(p.usd);
+      expect(leg.reasons.join(' ')).toContain(`A ${usdExact(p.usd)} buy would cost about`);
+    }
     fx.basisBp = 200;
     const no = (await recheckSavedPlan(savedBasket)).basket;
     expect(no?.ok).toBe(false);

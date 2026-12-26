@@ -166,6 +166,12 @@ describe('sizeLegs', () => {
       const c = input({ symbols: ['NVDAc'], budgetUsd: v, minLegUsd: 1 });
       expect(sizeLegs(screen(c, tape), c, new Map([['NVDAc', linear]]))[0].usd).toBe(v);
     }
+    expect(sizeLegs(screen(cents, tape), cents, new Map([['NVDAc', linear]]))[0].reasons.join(' ')).toContain('A $1.99 buy would cost');
+    // A basket link's recheck: the usual $10 minimum, sized and worded to the cent.
+    const share = input({ symbols: ['NVDAc'], budgetUsd: 99.96 });
+    expect(sizeLegs(screen(share, tape), share, new Map([['NVDAc', linear]]), 0, true)[0].usd).toBe(99.96);
+    const under = input({ symbols: ['NVDAc'], budgetUsd: 9.99 });
+    expect(sizeLegs(screen(under, tape), under, new Map([['NVDAc', linear]]), 0, true)[0].verdict).toBe('skip');
     const whole = input({ symbols: ['NVDAc'], budgetUsd: 12.99 });
     expect(sizeLegs(screen(whole, tape), whole, new Map([['NVDAc', linear]]))[0].usd).toBe(12);
     // The parser: $5 is under a plan's minimum; with the route's own minimum it is fine, and $0.50 still isn't.

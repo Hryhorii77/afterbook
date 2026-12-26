@@ -9,7 +9,7 @@ import type { TapeResult, TapeRow } from '../market/tape';
 import { todayReference } from '../market/todaySnapshot';
 import { noMarketText, TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
 import { MAX_SWAP_USD, MAX_BUY_DEPTH_SHARE } from '../swap/swap';
-import { gapSizeText, gapVsText, isFlatBp, usd, formatNextOpen } from '../format';
+import { gapSizeText, gapVsText, isFlatBp, usd, usdExact, formatNextOpen } from '../format';
 import { isFund } from '../stocks/tokens';
 import { AUTO_PICK_HOLD, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
 
@@ -201,7 +201,7 @@ export interface CostModel {
 /** Step 2: split the budget equally over the legs that passed, within the swap's own caps and the
  *  person's cost limit. `feeBps` is Afterbook's own swap fee (lib/swap/swap.ts swapFee, 0 while off),
  *  counted in the cost so the plan never looks cheaper than the swap. Mutates and returns the legs. */
-export function sizeLegs(legs: PlanLeg[], input: PlanInput, costs: Map<string, CostModel | null>, feeBps = 0): PlanLeg[] {
+export function sizeLegs(legs: PlanLeg[], input: PlanInput, costs: Map<string, CostModel | null>, feeBps = 0, toCent = input.minLegUsd != null): PlanLeg[] {
   const buys = legs.filter((l) => l.verdict === 'buy');
   if (!buys.length) return legs;
   const share = input.budgetUsd / buys.length;
@@ -239,22 +239,22 @@ export function sizeLegs(legs: PlanLeg[], input: PlanInput, costs: Map<string, C
       block(leg, 'skip', `Even a ${usd(minLeg, 0)} buy would cost more than your ${costPct(input.maxCostBp)} limit to trade in this pool.`);
       continue;
     }
-    // Whole dollars, as plans have always been sized; to the cent when the input sets its own minimum (only the agent trade
-    // route, down to $1: a $1.99 buy must not become $1, review of #269).
+    // Whole dollars, as plans have always been sized; `toCent` for the agent trade route (the only input with its
+    // own minimum, down to $1: a $1.99 buy must not become $1, review of #269) and a basket link's recheck (shares like $99.96).
     // (The 1e-8 nudge keeps float error from turning 1.15 into 1.14; it can never add a whole cent.)
-    size = input.minLegUsd != null ? Math.floor(size * 100 + 1e-8) / 100 : Math.floor(size);
+    size = toCent ? Math.floor(size * 100 + 1e-8) / 100 : Math.floor(size);
     est = model.estimate(size);
     leg.usd = size;
     leg.shares = est.sharesOut;
     leg.costBp = est.impactBp + feeBps;
     leg.reasons.push(
       feeBps > 0
-        ? `A ${usd(size, 0)} buy would cost about ${costPct(leg.costBp)}: ${costPct(est.impactBp)} of price impact and pool fee, plus Afterbook’s ${costPct(feeBps)} fee.`
-        : `A ${usd(size, 0)} buy would cost about ${costPct(est.impactBp)} (price impact plus the pool fee; Afterbook charges no fee).`,
+        ? `A ${usdExact(size)} buy would cost about ${costPct(leg.costBp)}: ${costPct(est.impactBp)} of price impact and pool fee, plus Afterbook’s ${costPct(feeBps)} fee.`
+        : `A ${usdExact(size)} buy would cost about ${costPct(est.impactBp)} (price impact plus the pool fee; Afterbook charges no fee).`,
     );
     leg.cutBy = shrunk ? 'cost limit' : capped ? 'swap caps' : undefined;
-    if (shrunk) leg.reasons.push(`Sized down from ${usd(share, 0)} to stay inside your ${costPct(input.maxCostBp)} limit to trade.`);
-    else if (capped) leg.reasons.push(`Capped at ${usd(size, 0)}: one swap is at most ${usd(MAX_SWAP_USD, 0)} and 10% of the pool.`);
+    if (shrunk) leg.reasons.push(`Sized down from ${toCent ? usdExact(share) : usd(share, 0)} to stay inside your ${costPct(input.maxCostBp)} limit to trade.`);
+    else if (capped) leg.reasons.push(`Capped at ${usdExact(size)}: one swap is at most ${usd(MAX_SWAP_USD, 0)} and 10% of the pool.`);
   }
   return legs;
 }

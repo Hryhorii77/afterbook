@@ -31,6 +31,9 @@ export const formatWindow = (days: number) => (days < 1 ? `${(days * 24).toFixed
 export const usd = (n: number | null, digits = 2) =>
   n == null ? '—' : n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits });
 
+/** A buy's amount: whole dollars as they are, anything else to the cent, so $99.96 never reads as $99 or $100. */
+export const usdExact = (n: number) => usd(n, Number.isInteger(n) ? 0 : 2);
+
 export const usdCompact = (n: number | null) => {
   if (n == null) return '—';
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
