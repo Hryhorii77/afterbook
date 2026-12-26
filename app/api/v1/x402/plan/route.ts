@@ -10,7 +10,7 @@ import { limitRead } from '@/lib/server/readGuard';
 import { getStock } from '@/lib/stocks/tokens';
 import { planFromQuery } from '@/lib/agent/x402Input';
 import { runPlan } from '@/lib/agent/runPlan';
-import { orNullAfter, planGapContext, planPastGaps } from '@/lib/agent/planPastGaps';
+import { orNullAfter, planGapNotes, planPastGaps } from '@/lib/agent/planPastGaps';
 import { getOpenGaps } from '@/lib/market/openGapsStore';
 import { getGapAlerts } from '@/lib/market/gapAlertsStore';
 import type { TapeRow } from '@/lib/market/tape';
@@ -42,12 +42,12 @@ async function handler(request: NextRequest) {
     const id = await saveStockPlan(input, out, 'x402');
     const planUrl = id ? `${siteUrl}${planLinkPath(id)}` : null;
     const pastGaps = planPastGaps(out.plan, opens);
-    const context = planGapContext(out.plan, pastGaps, alerts, rows);
+    const notes = planGapNotes(out.plan, pastGaps, alerts, rows);
     return NextResponse.json({
       ...out,
-      // After the plan is saved, so the link keeps the plan's own words: what a person should know about these gaps, since
+      // After the plan is saved, so the link keeps the plan's own words (its page writes these fresh on each view): what a person should know about these gaps, since
       // agents pass on the explanation and leave out pastGaps.
-      explanation: context ? `${out.explanation} ${context}` : out.explanation,
+      explanation: [out.explanation, ...notes].join(' '),
       // Beside the plan, never in it: how these stocks behaved at past opens (null when the day's data is missing).
       pastGaps,
       // Where a person opens this plan and signs its buys (null with no buy, or if it couldn't be saved);

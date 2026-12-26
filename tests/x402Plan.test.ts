@@ -18,6 +18,12 @@ vi.mock('../lib/market/openGapsStore', () => ({
   },
 }));
 vi.mock('../lib/market/gapAlertsStore', () => ({
+  getShutPrices: async (open: string) => {
+    if (fx.alerts === 'down') throw new Error('redis down');
+    if (fx.alerts === 'hangs') return new Promise(() => {});
+    const refs = (fx.alerts as { refs?: { open: string } } | null)?.refs;
+    return refs?.open === open ? refs : null;
+  },
   getGapAlerts: async () => {
     if (fx.alerts === 'down') throw new Error('redis down');
     if (fx.alerts === 'hangs') return new Promise(() => {});
@@ -310,6 +316,48 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     fx.basisBp = 200;
     const no = (await recheckSavedPlan(savedBasket)).basket;
     expect(no?.ok).toBe(false);
+  });
+  it('the link’s page says the same about the gaps, fresh, and only for what it offers', async () => {
+    const open = (gapBp: number, m: number) => ({ call: { ts: 1, gapBp, thinPool: false }, stockMove30Bp: m });
+    const down = { opens: [open(-100, -254), open(-80, -300), open(-200, -60)], summary: { all: {} } };
+    const plan = await (await get(planGET, '/api/v1/x402/plan?symbols=NVDAc,MUc&budgetUsd=1000')).json();
+    const saved = (await readSavedPlan(plan.planUrl.split('/').pop()))!;
+    // Made in open hours, opened while the market is shut, with other gaps than when it was made.
+    expect((await recheckSavedPlan(saved)).gapNotes).toEqual([]);
+    fx.state = 'closed-weekend';
+    fx.basisBp = -120;
+    fx.opens = { at: 7, since: 1, pooled: {}, stocks: { NVDAc: down, MUc: down } };
+    fx.alerts = { refs: { open: '2026-11-17T14:30:00.000Z', prices: { NVDAc: { usd: 99.33, at: 1, multiplier: 1 }, MUc: { usd: 99.33, at: 1, multiplier: 1 } } } };
+    fx.tapeReads = 0;
+    const again = await recheckSavedPlan(saved);
+    expect(fx.tapeReads).toBe(1);
+    expect(again).not.toHaveProperty('rows');
+    expect(again.buys.map((b) => b.symbol)).toEqual(['NVDAc', 'MUc']);
+    expect(again.gapNotes).toEqual([
+      'The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: NVDAc -0.53%, not -1.20%; MUc -0.53%, not -1.20%.',
+      expect.stringMatching(/^After similar gaps .*: NVDAc lower 3 of 3 times \(median move -2\.54%\); MUc lower 3 of 3 times/),
+    ]);
+    // Reads that fail or hang are said, and the buys stay.
+    for (const v of ['down', 'hangs']) {
+      fx.opens = v;
+      fx.alerts = v;
+      const r = await recheckSavedPlan(saved);
+      expect(r.buys).toHaveLength(2);
+      expect(r.gapNotes.join(' ')).toMatch(/there is none to use: NVDAc, MUc;.*No past opens to compare with this time: NVDAc, MUc\.$/);
+    }
+    // Nothing offered, nothing said.
+    fx.basisBp = 200;
+    expect(await recheckSavedPlan(saved)).toMatchObject({ buys: [], gapNotes: [] });
+    // A basket: about all of it, or nothing when it isn't offered.
+    fx.state = 'open';
+    fx.basisBp = 10;
+    const basket = await (await get(basketGET, '/api/v1/x402/basket?theme=AI+chips&budgetUsd=900&minStocks=3')).json();
+    const savedBasket = (await readSavedPlan(basket.buyUrl.split('/').pop()))!;
+    fx.state = 'closed-weekend';
+    fx.alerts = null;
+    expect((await recheckSavedPlan(savedBasket)).gapNotes[0]).toMatch(/none to use: (\w+, ){2}\w+;/);
+    fx.basisBp = 200;
+    expect((await recheckSavedPlan(savedBasket)).gapNotes).toEqual([]);
   });
   it('one caller is held to 10 a minute (a 429 isn’t charged)', async () => {
     const codes: number[] = [];

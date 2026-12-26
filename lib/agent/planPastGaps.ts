@@ -1,6 +1,7 @@
-// What each stock in a paid plan did at its past opens (2026-12-22), beside the plan and never part of it: it is added after
-// the plan is finished and saved, so it can't reach a verdict, a size, what Claude is given or the plan link. planGapContext
-// (2026-12-26) says the part a person needs in words, at the end of the paid answer's explanation. From the daily
+// What each stock in a plan did at its past opens (2026-12-22), beside the plan and never part of it: it is worked out after
+// the plan is finished, so it can't reach a verdict, a size, what Claude is given or what a plan link saves. planGapNotes
+// (2026-12-26) says the part a person needs in words, at the end of the paid answer's explanation and, written fresh on
+// each view, on every plan link's page (paid, MCP and Telegram plans and baskets). From the daily
 // open-gaps key (lib/market/openGapsStore.ts). Past behaviour, never a forecast.
 import { bpPct } from '../format';
 import { CALL_MIN_BP, similarOpens, type OpenGapSummary, type SimilarOpens } from '../market/openGaps';
@@ -46,20 +47,20 @@ export function planPastGaps(plan: Pick<Plan, 'legs' | 'session'>, saved: SavedO
   };
 }
 
-/** A few sentences for the end of the paid plan's explanation, about its buys while the US market is fully shut, or
- *  null: agents pass on the explanation and drop pastGaps, so a person saw "buy, 1.2% below the close" and neither that the
+/** A few sentences about a plan's buys while the US market is fully shut (none otherwise), for the end of the paid plan's
+ *  explanation and above the buy on a plan link's page: agents pass on the explanation and drop pastGaps, so a person saw "buy, 1.2% below the close" and neither that the
  *  stock itself had already moved after hours nor how the last such gaps ended (the owner's test call, 2026-12-26). Written
  *  by code after the plan is finished and saved, from its own gaps: no verdict, no size, nothing for Claude. A stock
  *  without a price from this shut, or with under three similar opens, is named as such, never guessed; one not named had
  *  the same gap (within 10 bp) against both prices, or a gap under 10 bp, too small to look for similar ones. */
-export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanPastGaps | null, alerts: Pick<SavedGapAlerts, 'refs'> | null, rows: Pick<TapeRow, 'symbol' | 'multiplier' | 'multiplierRead'>[] | null): string | null {
-  if (!plan.session.state.startsWith('closed')) return null;
+export function planGapNotes(plan: Pick<Plan, 'legs' | 'session'>, past: PlanPastGaps | null, alerts: Pick<SavedGapAlerts, 'refs'> | null, rows: Pick<TapeRow, 'symbol' | 'multiplier' | 'multiplierRead'>[] | null): string[] {
+  if (!plan.session.state.startsWith('closed')) return [];
   const buys = plan.legs.flatMap((l) => {
     const gap = l.verdict === 'buy' ? usableGap(l) : null;
     return gap == null ? [] : [{ symbol: l.symbol, gap, priceUsd: l.priceUsd }];
   });
 
-  if (!buys.length) return null;
+  if (!buys.length) return [];
 
   // A buy left out reads as "checked, no difference", so one that couldn't be compared is named (review of #328).
   const moved: string[] = [];
@@ -88,5 +89,5 @@ export function planGapContext(plan: Pick<Plan, 'legs' | 'session'>, past: PlanP
   if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. A handful of opens, not a forecast.`);
   if (few.length) parts.push(`Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${few.join(', ')}.`);
   if (noHistory.length) parts.push(`No past opens to compare with this time: ${noHistory.join(', ')}.`);
-  return parts.length ? parts.join(' ') : null;
+  return parts;
 }

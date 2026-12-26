@@ -9,11 +9,14 @@ import { getBuyQuoter } from '../market/lotQuote';
 import { getRecentDepthSamples, steadyDepth, type SteadyDepth } from '../market/depthSamples';
 import { getStock } from '../stocks/tokens';
 import { swapFee } from '../swap/swap';
-import { screen, sizeLegs, summarize, fallbackExplanation, type CostModel, type PlanInput, type PlanLeg } from './plan';
+import { screen, sizeLegs, summarize, fallbackExplanation, type CostModel, type Plan, type PlanInput, type PlanLeg } from './plan';
 import { briefShortlist, buildBrief, fallbackBriefExplanation, type BriefInput } from './brief';
 import { explainPlan, explainBrief } from './explain';
 import { whyNotExplain } from './explainGate';
 import { countPlanBriefly } from './planStats';
+import { orNullAfter, planGapNotes, planPastGaps } from './planPastGaps';
+import { getOpenGaps } from '../market/openGapsStore';
+import { getShutPrices } from '../market/gapAlertsStore';
 import { recheckInput, savedBuys, cappedBuys, basketRecheck, type SavedPlan, type RecheckedBuy } from './planLink';
 
 // Each pool read in a brief gets this long; one the RPC is slow on counts as unreadable (the brief then
@@ -121,6 +124,20 @@ export async function runBrief(input: BriefInput, request: Request, { paid = fal
   };
 }
 
+/** The notes on these legs' gaps. Two reads through the data cache, 500 ms at most, and only while the market is fully shut;
+ *  what couldn't be read is said in the notes, and nothing here can stop the page or a buy. */
+async function gapNotes(legs: PlanLeg[], session: Plan['session'], rows: TapeRow[] | null): Promise<string[]> {
+  if (!legs.length || !session.state.startsWith('closed')) return [];
+  try {
+    const [opens, refs] = await Promise.all([orNullAfter(getOpenGaps(), 500), orNullAfter(getShutPrices(session.nextOpenIso), 500)]);
+    const plan = { legs, session };
+    return planGapNotes(plan, planPastGaps(plan, opens), refs && { refs }, rows);
+  } catch (err) {
+    console.error('[plan link] gap notes', err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
 /** The saved-plan page (/plan/<id>): the same checks again, now, on the stocks the plan said to buy, with
  *  the same limits. A stock plan offers each stock that still passes, at most its saved amount; a basket
  *  is offered whole or not at all. Throws when the tape or a read fails (the page then offers no buy). */
@@ -129,11 +146,15 @@ export async function recheckSavedPlan(saved: SavedPlan): Promise<{
   checkedAt: number;
   buys: RecheckedBuy[];
   basket: ReturnType<typeof basketRecheck> | null;
+  /** What to know about the gaps of what is offered, while the US market is fully shut (planGapNotes). Text only. */
+  gapNotes: string[];
 }> {
   const input = recheckInput(saved);
   const checkedAt = Date.now();
-  if (!input) return { legs: [], checkedAt, buys: [], basket: null };
-  const { legs } = await checkPlan(input, savedBuys(saved));
-  if (saved.kind === 'plan') return { legs, checkedAt, buys: cappedBuys(saved, legs), basket: null };
-  return { legs, checkedAt, buys: [], basket: basketRecheck(saved, legs) };
+  if (!input) return { legs: [], checkedAt, buys: [], basket: null, gapNotes: [] };
+  const { legs, session, rows } = await checkPlan(input, savedBuys(saved));
+  const buys = saved.kind === 'plan' ? cappedBuys(saved, legs) : [];
+  const basket = saved.kind === 'plan' ? null : basketRecheck(saved, legs);
+  const offered = legs.filter((l) => basket?.ok || buys.some((b) => b.symbol === l.symbol));
+  return { legs, checkedAt, buys, basket, gapNotes: await gapNotes(offered, session, rows) };
 }

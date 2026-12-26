@@ -22,7 +22,7 @@ import { LocalTime } from '../ui/LocalTime';
 import type { ReceiptView } from '@/lib/agent/planReceipt';
 import { EligibilityText } from '../ui/EligibilityText';
 
-type Recheck = { legs: PlanLeg[]; checkedAt: number; buys: RecheckedBuy[]; basket: ReturnType<typeof basketRecheck> | null };
+type Recheck = { legs: PlanLeg[]; checkedAt: number; buys: RecheckedBuy[]; basket: ReturnType<typeof basketRecheck> | null; gapNotes: string[] };
 type Props =
   | { state: 'missing' | 'error' }
   | { state: 'ok'; saved: SavedPlan; recheck: Recheck | null; geo: GeoInfo; receipts?: ReceiptView[] };
@@ -135,6 +135,18 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
           </p>
         ) : (
           <>
+            {/* How much of a gap is the stock's own move, and how similar ones ended (lib/agent/planPastGaps.ts). Above the cards: a
+                card's Review button scrolls to the buy, past anything under them. */}
+            {recheck.gapNotes.length > 0 && (
+              <div className="plan-swap">
+                <h3>Before you buy: about these gaps</h3>
+                <ul className="plan-reasons">
+                  {recheck.gapNotes.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <ul className="plan-legs">
               {recheck.legs.map((leg) => {
                 const buy = recheck.buys.find((b) => b.symbol === leg.symbol);

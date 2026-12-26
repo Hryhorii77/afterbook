@@ -1,7 +1,8 @@
 // The gap alerts' one Redis key (gapAlerts.ts). Written only by the 5-minute alerts cron, under its lock: while the US market
 // is fully shut (about half the week), and in the last 20 minutes of after-hours to note the tokens' multipliers. One
 // read and at most one write a run then, about 9,000 requests a month. Read straight from Redis, one request per call: a
-// cached copy could be hours old on a quiet route, and "nothing new" would be wrong. Only a paid call reaches it.
+// cached copy could be hours old on a quiet route, and "nothing new" would be wrong. Only a paid call reaches it (a plan link's page reads only the last prices, cached: getShutPrices).
+import { unstable_cache } from 'next/cache';
 import { redis } from '../server/redis';
 import { getNextOpen, sessionStateAt } from './marketClock';
 import { catchRefs, nextGapAlerts, noteMultipliers, shutSince, type SavedGapAlerts } from './gapAlerts';
@@ -65,4 +66,22 @@ export async function getGapAlerts(): Promise<SavedGapAlerts | null> {
   if (!redis) return null;
   const v = await redis.get<unknown>(KEY).catch(() => null);
   return isSavedGapAlerts(v) ? v : null;
+}
+
+const cachedRefs = unstable_cache(
+  // `_slot` only names the 10 minutes, so a copy is never served after them (Next hands out an expired one first).
+  async (open: string, _slot: number) => {
+    const refs = (await getGapAlerts())?.refs;
+    if (refs?.open !== open) throw new Error('no last prices for this shut yet');
+    return refs;
+  },
+  ['gapalerts-refs-v1'],
+  { revalidate: 600 },
+);
+
+/** The real stocks' last trades before the shut that ends at `open`, or null: for a page, through the data cache, so
+ *  views don't each read Redis. Kept per open, so another night's prices are never served, and for 10 minutes at most: the
+ *  cron goes on adding stocks for hours after the shut. A miss is not cached, so until there are prices each view reads once. */
+export async function getShutPrices(open: string): Promise<SavedGapAlerts['refs'] | null> {
+  return cachedRefs(open, Math.floor(Date.now() / 600_000)).catch(() => null);
 }
