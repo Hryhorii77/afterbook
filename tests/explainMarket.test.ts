@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-import { briefFacts, marketNow, numbersAllowed, percentsAllowed, planFacts, saysOpenWrongly, withoutLimits } from '../lib/agent/explain';
+import { briefFacts, marketNow, numbersAllowed, percentsAllowed, planFacts, saysOpenWrongly, withoutLimits, withoutPercents } from '../lib/agent/explain';
 import type { Brief } from '../lib/agent/brief';
 import { screen, sizeLegs, type Plan, type PlanInput } from '../lib/agent/plan';
 import type { TapeRow } from '../lib/market/tape';
@@ -68,10 +68,17 @@ describe('the facts', () => {
     expect(legs[0].reasons.join(' ')).toMatch(/Your 0\.50%.*Sized down from \$9,000 to stay inside your 0\.5% limit/);
     const f = planFacts({ legs, plannedUsd: 0, session } as unknown as Plan, input);
     expect(percentsAllowed('NVDAc trades 0.73% below the close, inside your 0.50% limit.', f)).toBe(false);
-    for (const t of ['inside your 0.5% limit', 'inside your 0.50% (50 bp) limit', 'inside the 0.5% price limit', 'inside your limit of 0.5%'])
-      expect(percentsAllowed(`NVDAc trades 0.73% below the close, ${t}.`, f), t).toBe(false);
-    for (const t of ['NVDAc trades 0.73% below the close.', 'It costs about 0.49% to trade, within your limit.', 'It costs 0.49% within your limit.', 'It costs 0.5%.', 'It costs 49 bp and was sized down to stay inside your limit.'])
+    for (const t of ['NVDAc trades 0.73% below the close.', 'It costs about 0.49% to trade, within your limit.', 'It costs 0.49% within your limit.', 'It costs 0.5%.', 'It costs 49 bp and was sized down to stay inside your limit.', 'NVDAc is inside your limit and costs about 0.49% to trade.', 'It trades 0.73% below the close, not above your limit.'])
       expect(percentsAllowed(t, f), t).toBe(true);
+  });
+  it('never carry a percent or bp figure from the person’s note', () => {
+    expect(withoutPercents('at most 0.5% over, 50 bp or 0,5 percent; $500 in 3 stocks')).toBe('at most a set amount over, a set amount or a set amount; $500 in 3 stocks');
+  });
+  it('the basket’s own words for its weights are not figures', () => {
+    // As cashWhy and the prompt say it.
+    for (const t of ['$118 stays as cash because of whole-percent weights.', 'The weights are whole percents.', 'A small percentage stays as cash.'])
+      expect(percentsAllowed(t, {}), t).toBe(true);
+    expect(percentsAllowed('Inside your half a percentage point limit.', {})).toBe(false);
   });
   it('a figure rounded the normal way is one of the facts', () => {
     // Every tenth of a bp up to 3%, as the plan gives it, rounded half up to two decimals and to whole bp.

@@ -123,6 +123,7 @@ describe('explainPlan', () => {
     // The limit on paying more, taken from the note: a gap below the close was called "inside your 0.50% limit" (#330).
     reply.text = 'NVDAc trades below the last close, inside your 0.50% limit. Sign it in your own wallet.';
     expect(await m.explainPlan(plan, { ...input, note: 'at most 0.50% over' })).toEqual({ text: null, why: 'refused-by-check' });
+    expect((reply.calls.at(-1) as { messages: { content: string }[] }).messages[0].content).toContain('<note>at most a set amount over</note>');
     reply.text = 'Two buys pass your limits and';
     reply.stop = 'max_tokens';
     expect(await m.explainPlan(plan, input)).toEqual({ text: null, why: 'cut-off' });
