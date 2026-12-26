@@ -11,7 +11,7 @@ import {
 } from '@rainbow-me/rainbowkit/wallets';
 // RainbowKit's Base Account wallet, wrapped so a page reload reconnects without opening a window.
 import { baseAccountWallet } from './baseAccountWallet';
-import { hadWalletConnection } from './savedConnection';
+import { WALLET_MARK, hadWalletConnection } from './savedConnection';
 import { fallback, http } from 'viem';
 import { base } from 'viem/chains';
 
@@ -122,17 +122,20 @@ export const wagmiConfig = getDefaultConfig({
   },
 });
 
-if (restoring) {
-  // wagmi's reconnect goes 'disconnected' -> 'connecting' -> 'connected', or back to 'disconnected' if the wallet refused.
-  const stop = wagmiConfig.subscribe(
-    (s) => s.status,
-    (status) => {
-      if (status !== 'connected' && status !== 'disconnected') return;
-      restoring = false;
-      stop();
-    },
-  );
-}
+// wagmi's reconnect goes 'disconnected' -> 'connecting' -> 'connected', or back to 'disconnected' if the wallet refused.
+wagmiConfig.subscribe(
+  (s) => s.status,
+  (status) => {
+    if (status !== 'connected' && status !== 'disconnected') return;
+    restoring = false;
+    try {
+      if (status === 'connected') window.localStorage.setItem(WALLET_MARK, '1');
+      else window.localStorage.removeItem(WALLET_MARK);
+    } catch {
+      // Storage is blocked: the next load just can't tell that a wallet is coming back.
+    }
+  },
+);
 
 /** True from the page's load until wagmi has finished bringing back the wallet this browser had connected; until then
  *  "no address" does not mean "no wallet". False when none was saved. */

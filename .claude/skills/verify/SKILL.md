@@ -228,7 +228,7 @@ loads later, so after touching a light page, its links, the header or `LightWall
 - Tap the header's "Connect wallet": it says "Opening…" while the code downloads, then RainbowKit's list opens.
 - A returning wallet: before the page loads, set `localStorage['wagmi.store']` to
   `{"state":{"connections":{"__type":"Map","value":[["u1",{"accounts":["0x…"],"chainId":8453,"connector":{"id":"x","name":"x","type":"x","uid":"u1"}}]]},"chainId":8453,"current":"u1"},"version":2}`:
-  wallet code must load only after the `load` event. With `current` naming no saved connection, it must not load at all.
+  wallet code must load only after the `load` event. With `current` naming no saved connection and no `afterbook-wallet-connected` key, it must not load at all.
 - Click from a light page to `/markets` and back: no full reload (a value set on `window` survives).
 
 ## Verifying the deployed site
