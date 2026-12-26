@@ -15,17 +15,28 @@ vi.mock('../lib/stocks/tokens', () => ({ STOCKS: [{ tokenAddress: '0xnvda', cash
 beforeEach(() => Object.assign(fx, { wait: 0, fail: false, calls: 0, url: 'https://metadata.coinbase.com/equity_icons/nvda.png', symbol: 'NVDAc' }));
 
 describe('getTokenIcons', () => {
-  it('a slow list: the page gets letter tiles after the wait, and the next page gets the icons the read brought back', async () => {
+  it('a slow list: the page gets each stock’s address by symbol after the wait (it was letter tiles until 2026-12-26), and the next page gets the icons the read brought back', async () => {
     vi.resetModules();
     const { getTokenIcons } = await import('../lib/stocks/coinbaseIcons');
     fx.wait = 200;
     const t0 = Date.now();
-    expect(await getTokenIcons(20)).toEqual({});
+    expect(await getTokenIcons(20)).toEqual({ NVDA: 'https://api.coinbase.com/v1/tokenized-stocks/images/NVDAc.png' });
     expect(Date.now() - t0).toBeLessThan(150);
     await new Promise((r) => setTimeout(r, 250));
     fx.wait = 1000; // the next read is slow too: the last good map is used meanwhile
     const icons = await getTokenIcons(20);
-    expect(Object.keys(icons)).toEqual(['NVDA']);
+    expect(icons).toEqual({ NVDA: 'https://metadata.coinbase.com/equity_icons/nvda.png' });
+    fx.wait = 0; // a failed read keeps it too
+    fx.fail = true;
+    await new Promise((r) => setTimeout(r, 1050));
+    expect(await getTokenIcons(200)).toEqual(icons);
+  });
+  it('a list that can’t be read on a new server: addresses by symbol, each one the check accepts', async () => {
+    vi.resetModules();
+    fx.fail = true;
+    const { getTokenIcons, iconsBySymbol, trustedIconUrl } = await import('../lib/stocks/coinbaseIcons');
+    expect(await getTokenIcons(200)).toEqual(iconsBySymbol());
+    expect(trustedIconUrl(iconsBySymbol().NVDA, 'NVDAc')).toBe(iconsBySymbol().NVDA);
   });
   it('a quick list is returned as is; one read at a time', async () => {
     vi.resetModules();
@@ -59,7 +70,7 @@ describe('getTokenIcons with the list as Coinbase serves it since 2026-12-16', (
     vi.resetModules();
     fx.url = 'https://api.coinbase.com/v1/tokenized-stocks/images/TSLAc.png';
     const again = await import('../lib/stocks/coinbaseIcons');
-    expect(await again.getTokenIcons(500)).toEqual({});
+    expect(await again.getTokenIcons(500)).toEqual({ NVDA: 'https://api.coinbase.com/v1/tokenized-stocks/images/NVDAc.png' }); // its own, never TSLA's
   });
 });
 
