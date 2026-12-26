@@ -43,6 +43,7 @@ export const en = {
   },
   mode: { label: 'Simple or Pro', simple: 'Simple', pro: 'Pro' },
   simple: {
+    loading: 'Loading…',
     title: 'You’re in. Buying here is on its way',
     body: 'Your money, your stocks and a Buy button will be here. Until then, everything works in Pro: switch above.',
     /** The first screen, with no wallet connected. */

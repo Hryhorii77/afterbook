@@ -3,6 +3,12 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 vi.mock('@rainbow-me/rainbowkit', () => ({ useConnectModal: () => ({}) }));
+vi.mock('wagmi', async (original) => ({
+  ...(await original<typeof import('wagmi')>()),
+  useAccount: () => ({ status: 'disconnected' }),
+}));
+vi.mock('../lib/wallet/wagmiConfig', () => ({ isRestoringWallet: () => false, onWalletStatus: () => () => {} }));
+const { SimpleHome } = await import('../app/components/simple/SimpleHome');
 const { StartView, isDeclined } = await import('../app/components/simple/StartScreen');
 const { passkeyName } = await import('../lib/wallet/passkeyName');
 import type { StartViewProps } from '../app/components/simple/StartScreen';
@@ -29,6 +35,11 @@ describe('the start screen', () => {
     expect(isDeclined({ name: 'UserRejectedRequestError' })).toBe(true);
     expect(isDeclined({ code: 4001, message: 'User rejected the request' })).toBe(true);
     expect(isDeclined({ code: -32603, message: 'Popup window was blocked' })).toBe(false);
+  });
+  it('the server HTML never offers sign-up: it cannot know whether a wallet is connected', () => {
+    const page = renderToStaticMarkup(createElement(SimpleHome, { passkey: 'faceId', region: 'ok' }));
+    expect(page).toContain('Loading…');
+    expect(page).not.toContain('Create account');
   });
   it('every state says what happened, and Create stays tappable while waiting', () => {
     expect(new Set((['idle', 'waiting', 'closed', 'failed'] as const).map((state) => html({ state }))).size).toBe(4);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hadWalletConnection } from '../app/components/layout/LightWalletButton';
+import { hadWalletConnection } from '../lib/wallet/savedConnection';
 
 // What wagmi writes to localStorage['wagmi.store'] (@wagmi/core createConfig partialize: connections as a serialized Map
 // of uid -> connection, current = a uid), read on light pages to decide whether to reconnect quietly.

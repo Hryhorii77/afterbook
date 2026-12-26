@@ -11,6 +11,7 @@ import {
 } from '@rainbow-me/rainbowkit/wallets';
 // RainbowKit's Base Account wallet, wrapped so a page reload reconnects without opening a window.
 import { baseAccountWallet } from './baseAccountWallet';
+import { hadWalletConnection } from './savedConnection';
 import { fallback, http } from 'viem';
 import { base } from 'viem/chains';
 
@@ -87,6 +88,15 @@ const wallets = extensionWalletsUseless
         : []),
     ];
 
+// Read before the config is made: making it overwrites the saved connection with an empty one until the wallet is back.
+let restoring = (() => {
+  try {
+    return typeof window !== 'undefined' && hadWalletConnection(window.localStorage);
+  } catch {
+    return false;
+  }
+})();
+
 export const wagmiConfig = getDefaultConfig({
   appName: 'Afterbook',
   projectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || '00000000000000000000000000000000',
@@ -111,3 +121,20 @@ export const wagmiConfig = getDefaultConfig({
     },
   },
 });
+
+if (restoring) {
+  // wagmi's reconnect goes 'disconnected' -> 'connecting' -> 'connected', or back to 'disconnected' if the wallet refused.
+  const stop = wagmiConfig.subscribe(
+    (s) => s.status,
+    (status) => {
+      if (status !== 'connected' && status !== 'disconnected') return;
+      restoring = false;
+      stop();
+    },
+  );
+}
+
+/** True from the page's load until wagmi has finished bringing back the wallet this browser had connected; until then
+ *  "no address" does not mean "no wallet". False when none was saved. */
+export const isRestoringWallet = () => restoring;
+export const onWalletStatus = (fn: () => void) => wagmiConfig.subscribe((s) => s.status, fn);
