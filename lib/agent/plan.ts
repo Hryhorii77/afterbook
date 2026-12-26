@@ -166,7 +166,8 @@ export function screen(
       block(leg, 'wait', `The token trades ${gapText}, more than the ${gapSizeText(input.maxPremiumBp)} you set.`);
     } else if (ref.bp <= 0) {
       // Not "inside" a limit it can be wider than: "0.73% below the close, inside your 0.50% limit" (owner's paid call, 2026-12-26).
-      leg.reasons.push(`The token trades ${gapText}. Your ${gapSizeText(input.maxPremiumBp)} limit is only for paying more than the real stock.`);
+      // It names the price compared with: after hours the stock itself may have gone lower than its close (review of #330).
+      leg.reasons.push(`The token trades ${gapText}. Your ${gapSizeText(input.maxPremiumBp)} limit is only for paying more than that ${ref.word}.`);
     } else {
       leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }

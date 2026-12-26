@@ -72,8 +72,11 @@ describe('screen', () => {
       expect(leg.verdict).toBe('buy');
       return leg.reasons[0];
     };
-    expect(say(-72.9)).toBe('The token trades 0.73% (72.9 bp) below the cash price. Your 0.50% (50.0 bp) limit is only for paying more than the real stock.');
-    expect(say(0)).toBe('The token trades level with the cash price. Your 0.50% (50.0 bp) limit is only for paying more than the real stock.');
+    expect(say(-72.9)).toBe('The token trades 0.73% (72.9 bp) below the cash price. Your 0.50% (50.0 bp) limit is only for paying more than that price.');
+    expect(say(0)).toBe('The token trades level with the cash price. Your 0.50% (50.0 bp) limit is only for paying more than that price.');
+    // Shut: measured against the last close, which the stock may have left after hours, so only that close is named.
+    const [shut] = screen(input({ symbols: ['NVDAc'] }), { rows: [row({ onchainMidUsd: 99.271, closeUsd: 100 })], session: session('closed-weekend') });
+    expect(shut.reasons[0]).toBe('The token trades 0.73% (72.9 bp) below the cash close. Your 0.50% (50.0 bp) limit is only for paying more than that close.');
     expect(say(10)).toBe('The token trades 0.10% (10.0 bp) above the cash price, inside your 0.50% (50.0 bp) limit.');
   });
   it('waits before earnings inside the window, ignores them at 0 days', () => {
