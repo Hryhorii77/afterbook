@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WALLET_MARK } from '../lib/wallet/savedConnection';
+import { WALLET_MARK, forgetWallet } from '../lib/wallet/savedConnection';
 
 // lib/wallet/wagmiConfig.ts: "a wallet is still coming back" (2026-12-26). While it is, Simple says "Loading…", not the
 // sign-up buttons. The fake config does what wagmi's does: making it empties the saved connection.
@@ -73,14 +73,27 @@ describe('a saved wallet coming back', () => {
     expect(restoring()).toBe(false);
     expect((await load())()).toBe(true);
   });
-  it('is forgotten when the person disconnects, also while wagmi is still trying other wallets', async () => {
-    for (const s of ['connected', 'connecting']) {
-      await load();
-      answers(s);
-      expect(kept.has(WALLET_MARK)).toBe(true);
-      disconnects();
-      expect(kept.has(WALLET_MARK)).toBe(false);
-    }
+  it('a wallet that goes away by itself while the page is open is still expected; our Disconnect forgets it', async () => {
+    await load();
+    answers('connected');
+    disconnects(); // what wagmi does when an extension locks and reports no accounts
+    expect((await load())()).toBe(true);
+    answers('connected');
+    forgetWallet();
+    disconnects();
+    expect((await load())()).toBe(false);
+  });
+  it('starts again when wagmi re-reads a store another tab emptied, and ends with that reconnect', async () => {
+    const restoring = await load();
+    answers('connected');
+    config.setState((x) => ({ ...x, current: null, connections: new Map() })); // the re-read: status unchanged
+    expect(restoring()).toBe(true);
+    status('connecting');
+    expect(restoring()).toBe(true);
+    answers('connected');
+    expect(restoring()).toBe(false);
+    disconnects();
+    expect(restoring()).toBe(false);
   });
   it('a wallet that answers after a cancelled connect is connected; one only read from storage is not', async () => {
     await load();

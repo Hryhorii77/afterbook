@@ -11,7 +11,7 @@ import {
 } from '@rainbow-me/rainbowkit/wallets';
 // RainbowKit's Base Account wallet, wrapped so a page reload reconnects without opening a window.
 import { baseAccountWallet } from './baseAccountWallet';
-import { WALLET_MARK, hadWalletConnection } from './savedConnection';
+import { hadWalletConnection, markWallet } from './savedConnection';
 import { fallback, http } from 'viem';
 import { base } from 'viem/chains';
 
@@ -122,7 +122,7 @@ export const wagmiConfig = getDefaultConfig({
   },
 });
 
-// wagmi's reconnect goes 'disconnected' -> 'connecting' -> 'connected', or back to 'disconnected' if the wallet refused.
+// wagmi's reconnect goes through 'connecting' or 'reconnecting' to 'connected', or to 'disconnected' if the wallet refused.
 wagmiConfig.subscribe(
   (s) => s.status,
   (status) => {
@@ -130,27 +130,23 @@ wagmiConfig.subscribe(
   },
 );
 
-let live = false;
 wagmiConfig.subscribe(
   (s) => s.current,
   (current) => {
     const { status, connections } = wagmiConfig.state;
     // A connector wagmi only read from storage has no emitter: that wallet hasn't answered yet.
     const answered = !!current && !!connections.get(current)?.connector.emitter;
-    try {
-      if (answered) window.localStorage.setItem(WALLET_MARK, String(Date.now()));
-      else if (!current && live) window.localStorage.removeItem(WALLET_MARK);
-    } catch {
-      // Storage is blocked: the next load just can't tell that a wallet is coming back.
-    }
-    live = answered;
+    if (answered) markWallet();
+    // Emptied without a disconnect (that sets the status too): wagmi re-read its store, as it does each time a trading page
+    // is opened from a page without wallet code, and another tab had emptied it. It reconnects right after.
+    if (!current && status !== 'disconnected') restoring = true;
     // A connect cancelled while a slow saved wallet is still coming back leaves wagmi 'disconnected', and when that wallet
     // then answers wagmi keeps the connection but not the status, so the person looked signed out until a reload.
     if (answered && status === 'disconnected') wagmiConfig.setState((s) => ({ ...s, status: 'connected' }));
   },
 );
 
-/** True from the page's load until wagmi has finished bringing back the wallet this browser had connected; until then
- *  "no address" does not mean "no wallet". False when none was saved. */
+/** True while wagmi is bringing back the wallet this browser had connected, on the page's load or later; until it has
+ *  finished, "no address" does not mean "no wallet". False when none was saved. */
 export const isRestoringWallet = () => restoring;
 export const onWalletStatus = (fn: () => void) => wagmiConfig.subscribe((s) => s.status, fn);

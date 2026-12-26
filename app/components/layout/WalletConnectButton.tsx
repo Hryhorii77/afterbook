@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { forgetWallet } from '@/lib/wallet/savedConnection';
 import { ConnectPill } from './ConnectPill';
 import { useLang } from './Lang';
 import { useMode } from './Mode';
@@ -67,6 +68,7 @@ export function WalletConnectButton() {
   // show a real fresh picker instead of silently reusing this address.
   const handleDisconnect = () => {
     window.ethereum?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }).catch(() => {});
+    forgetWallet();
     disconnect();
   };
 

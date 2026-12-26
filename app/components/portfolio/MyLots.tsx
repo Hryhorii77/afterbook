@@ -7,6 +7,7 @@ import { parseWalletInput } from '@/lib/wallet/walletInput';
 import { formatWindow } from '@/lib/format';
 import { getStock } from '@/lib/stocks/tokens';
 import { NO_MARKET_LABEL } from '@/lib/market/liquidity';
+import { forgetWallet } from '@/lib/wallet/savedConnection';
 import { SymbolTile } from '../ui/SymbolTile';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 
@@ -320,6 +321,7 @@ export function MyLots({ title = 'My Lots' }: { title?: string } = {}) {
   // own disconnect() below still runs either way.
   const handleDisconnect = () => {
     window.ethereum?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }).catch(() => {});
+    forgetWallet();
     disconnect();
   };
   // Each answer is kept with the address it belongs to and shown only while that address is on screen (review of
