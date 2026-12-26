@@ -126,14 +126,27 @@ export const wagmiConfig = getDefaultConfig({
 wagmiConfig.subscribe(
   (s) => s.status,
   (status) => {
-    if (status !== 'connected' && status !== 'disconnected') return;
-    restoring = false;
+    if (status === 'connected' || status === 'disconnected') restoring = false;
+  },
+);
+
+let live = false;
+wagmiConfig.subscribe(
+  (s) => s.current,
+  (current) => {
+    const { status, connections } = wagmiConfig.state;
+    // A connector wagmi only read from storage has no emitter: that wallet hasn't answered yet.
+    const answered = !!current && !!connections.get(current)?.connector.emitter;
     try {
-      if (status === 'connected') window.localStorage.setItem(WALLET_MARK, '1');
-      else window.localStorage.removeItem(WALLET_MARK);
+      if (answered) window.localStorage.setItem(WALLET_MARK, String(Date.now()));
+      else if (!current && live) window.localStorage.removeItem(WALLET_MARK);
     } catch {
       // Storage is blocked: the next load just can't tell that a wallet is coming back.
     }
+    live = answered;
+    // A connect cancelled while a slow saved wallet is still coming back leaves wagmi 'disconnected', and when that wallet
+    // then answers wagmi keeps the connection but not the status, so the person looked signed out until a reload.
+    if (answered && status === 'disconnected') wagmiConfig.setState((s) => ({ ...s, status: 'connected' }));
   },
 );
 

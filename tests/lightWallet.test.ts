@@ -22,7 +22,10 @@ describe('hadWalletConnection', () => {
   it('is true with our mark while wagmi has emptied its store (a reload before the wallet answered)', () => {
     const emptied = store(null, []).getItem();
     const storage = (mark: string | null) => ({ getItem: (k: string) => (k === WALLET_MARK ? mark : emptied) });
-    expect(hadWalletConnection(storage('1'))).toBe(true);
+    const daysAgo = (d: number) => String(Date.now() - d * 86_400_000);
+    expect(hadWalletConnection(storage(daysAgo(1)))).toBe(true);
+    expect(hadWalletConnection(storage(daysAgo(31)))).toBe(false);
+    expect(hadWalletConnection(storage('junk'))).toBe(false);
     expect(hadWalletConnection(storage(null))).toBe(false);
   });
   it('is false with nothing saved, unreadable JSON or no storage', () => {
