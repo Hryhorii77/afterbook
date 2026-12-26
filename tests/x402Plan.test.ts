@@ -195,6 +195,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     const refs = (over = {}) => ({ refs: { open: '2026-11-17T14:30:00.000Z', prices: { NVDAc: { usd: 99.33, at: 1, multiplier: 1 }, MUc: { usd: 100.05, at: 1, multiplier: 1 } }, ...over } });
     fx.alerts = refs();
     const none = 'The plan’s gaps are against the last regular close. Not compared with an after-hours price, because there is none to use: NVDAc, MUc; the real stock may have moved after the close, which those gaps don’t show.';
+    const unavailable = none.replace('there is none to use', 'those prices weren’t available this time');
     fx.tapeReads = 0;
     const said = async () => (await (await get(planGET, path)).json()).explanation as string;
     const body = await (await get(planGET, path)).json();
@@ -207,7 +208,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     expect(body).not.toHaveProperty('rows');
     // A failed build's old rows aren't compared with the after-hours price.
     fx.tapeError = 'rpc down';
-    expect(await said()).toContain(none);
+    expect(await said()).toContain(unavailable);
     fx.tapeError = undefined;
     expect(body.plan.legs[0]).toMatchObject({ verdict: 'buy', usd: 500, gapBp: expect.closeTo(-120, 5) });
     // The link keeps the plan's own words.
@@ -228,7 +229,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     for (const alerts of [null, 'down', 'hangs']) {
       fx.alerts = alerts;
       const s = await said();
-      expect(s.endsWith(` ${none} ${past}`)).toBe(true);
+      expect(s.endsWith(` ${unavailable} ${past}`)).toBe(true);
     }
     // Not a buy, or the market isn't fully shut: nothing is added.
     fx.alerts = refs();
@@ -263,7 +264,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     expect(await added('MUc')).toBe('');
     // The same tiny gap with no after-hours price: still said, never left to read as checked.
     fx.alerts = null;
-    expect(await added('MUc')).toMatch(/none to use: MUc; the real stock may have moved/);
+    expect(await added('MUc')).toMatch(/weren’t available this time: MUc; the real stock may have moved/);
     // Tiny against the close, but the stock moved after hours.
     fx.alerts = { refs: { open: '2026-11-17T14:30:00.000Z', prices: { MUc: { usd: 102, at: 1, multiplier: 1 } } } };
     expect(await added('MUc')).toMatch(/Against its last after-hours price: MUc -1\.91%, not \+0\.05%\.$/);
@@ -343,7 +344,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
       fx.alerts = v;
       const r = await recheckSavedPlan(saved);
       expect(r.buys).toHaveLength(2);
-      expect(r.gapNotes.join(' ')).toMatch(/there is none to use: NVDAc, MUc;.*No past opens to compare with this time: NVDAc, MUc\.$/);
+      expect(r.gapNotes.join(' ')).toMatch(/those prices weren’t available this time: NVDAc, MUc;.*No past opens to compare with this time: NVDAc, MUc\.$/);
     }
     // Nothing offered, nothing said.
     fx.basisBp = 200;
@@ -355,7 +356,7 @@ describe('GET /api/v1/x402/plan and /basket (payment stubbed)', () => {
     const savedBasket = (await readSavedPlan(basket.buyUrl.split('/').pop()))!;
     fx.state = 'closed-weekend';
     fx.alerts = null;
-    expect((await recheckSavedPlan(savedBasket)).gapNotes[0]).toMatch(/none to use: (\w+, ){2}\w+;/);
+    expect((await recheckSavedPlan(savedBasket)).gapNotes[0]).toMatch(/available this time: (\w+, ){2}\w+;/);
     fx.basisBp = 200;
     expect((await recheckSavedPlan(savedBasket)).gapNotes).toEqual([]);
   });

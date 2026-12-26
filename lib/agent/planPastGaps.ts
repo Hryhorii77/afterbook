@@ -85,7 +85,9 @@ export function planGapNotes(plan: Pick<Plan, 'legs' | 'session'>, past: PlanPas
 
   const parts: string[] = [];
   if (moved.length) parts.push(`The plan’s gaps are against the last regular close, and the real stock has traded since. Against its last after-hours price: ${moved.join('; ')}.`);
-  if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because there is none to use: ${unread.join(', ')}; the real stock may have moved after the close, which ${unread.length > 1 ? 'those gaps don’t' : 'that gap doesn’t'} show.`);
+  // No answer at all (a failed or slow read, or nothing saved yet) must not read as "this stock has no such price" (review of #329).
+  const why = alerts && rows ? 'there is none to use' : 'those prices weren’t available this time';
+  if (unread.length) parts.push(`${moved.length ? 'Not compared' : 'The plan’s gaps are against the last regular close. Not compared with an after-hours price'}, because ${why}: ${unread.join(', ')}; the real stock may have moved after the close, which ${unread.length > 1 ? 'those gaps don’t' : 'that gap doesn’t'} show.`);
   if (similar.length) parts.push(`After similar gaps in the last 30 days, where the real stock was 30 minutes into the next session, against its close before: ${similar.join('; ')}. A handful of opens, not a forecast.`);
   if (few.length) parts.push(`Fewer than three opens after a similar gap in the last 30 days, too few to say anything: ${few.join(', ')}.`);
   if (noHistory.length) parts.push(`No past opens to compare with this time: ${noHistory.join(', ')}.`);
