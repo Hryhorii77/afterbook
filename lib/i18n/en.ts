@@ -43,8 +43,24 @@ export const en = {
   },
   mode: { label: 'Simple or Pro', simple: 'Simple', pro: 'Pro' },
   simple: {
-    title: 'The simple version is on its way',
+    title: 'You’re in. Buying here is on its way',
     body: 'Your money, your stocks and a Buy button will be here. Until then, everything works in Pro: switch above.',
+    /** The first screen, with no wallet connected. */
+    start: {
+      title: 'Invest in NVIDIA from $5',
+      body: 'Buy stock tokens of real companies day or night, even on weekends. They stay in your own wallet.',
+      create: {
+        faceId: 'Create account with Face ID',
+        fingerprint: 'Create account with your fingerprint',
+        passkey: 'Create account with a passkey',
+      },
+      haveWallet: 'I have a wallet',
+      how: 'The first button opens Base Account, Coinbase’s wallet. No password or secret phrase to write down: you confirm with your face, fingerprint or device PIN. If you already have one, sign in there.',
+      waiting: 'Finish in the Base Account window. If you don’t see it, tap the first button again.',
+      closed: 'The window was closed, so you’re not signed in. You can try again.',
+      failed: 'The Base Account window couldn’t open or finish. Allow pop-ups for this site and try again, or use a wallet you have.',
+      risk: 'These are tokens, not company shares. Prices can fall.',
+    },
   },
   wallet: {
     connect: 'Connect wallet',
