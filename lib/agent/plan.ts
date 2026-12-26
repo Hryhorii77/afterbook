@@ -9,7 +9,7 @@ import type { TapeResult, TapeRow } from '../market/tape';
 import { todayReference } from '../market/todaySnapshot';
 import { noMarketText, TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
 import { MAX_SWAP_USD, MAX_BUY_DEPTH_SHARE } from '../swap/swap';
-import { gapSizeText, gapVsText, usd, formatNextOpen } from '../format';
+import { gapSizeText, gapVsText, isFlatBp, usd, formatNextOpen } from '../format';
 import { isFund } from '../stocks/tokens';
 import { AUTO_PICK_HOLD, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
 
@@ -176,7 +176,7 @@ export function screen(
       block(leg, 'wait', `The token trades ${gapText}, over ${gapSizeText(PLAN_LIMITS.maxAbsGapBp)} either way: the pool’s price may be stale, or something happened to the stock. Check it before buying.`);
     } else if (ref.bp > input.maxPremiumBp) {
       block(leg, 'wait', `The token trades ${gapText}, ${premiumWords(input.maxPremiumBp).over}.`);
-    } else if (ref.bp <= 0) {
+    } else if (ref.bp <= 0 || isFlatBp(ref.bp)) {
       // Not "inside" a limit it can be wider than: "0.73% below the close, inside your 0.50% limit" (owner's paid call, 2026-12-26).
       // It names the price compared with: after hours the stock itself may have gone lower than its close (review of #330).
       leg.reasons.push(`The token trades ${gapText}.${premiumWords(input.maxPremiumBp, ref.word).below}.`);

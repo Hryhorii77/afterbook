@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-import { briefFacts, marketNow, numbersAllowed, planFacts, saysOpenWrongly } from '../lib/agent/explain';
+import { briefFacts, marketNow, namesPremiumLimit, numbersAllowed, planFacts, saysOpenWrongly } from '../lib/agent/explain';
 import type { Brief } from '../lib/agent/brief';
 import { screen, type Plan, type PlanInput } from '../lib/agent/plan';
 import type { TapeRow } from '../lib/market/tape';
@@ -38,6 +38,14 @@ describe('the facts', () => {
       'The token trades 0.80% (80.0 bp) above the cash close, more than you allowed.',
     ]);
     expect(JSON.stringify(f)).not.toMatch(/0\.50?%|\b50\b/);
+    // Nor can a plan's reply give it, from the person's note; every other number stays fine.
+    for (const t of ['NVDAc is inside your 0.50% limit.', 'You set a 0.5 percent limit.', 'Your limit is 50 bp.', 'Within 50 basis points.'])
+      expect(namesPremiumLimit(t, f, input), t).toBe(true);
+    for (const t of ['NVDAc is 0.73% (72.9 bp) below the close.', 'You kept $50 of $300.', 'The cost limit is 0.30%.', 'It is 50 days away.', 'About 10.50% of it.'])
+      expect(namesPremiumLimit(t, f, input), t).toBe(false);
+    // A gap or a cost limit of the same size is a number of its own.
+    expect(namesPremiumLimit('It trades 0.50% below the close.', { gap: 'trades 0.50% (50.0 bp) below' }, input)).toBe(false);
+    expect(namesPremiumLimit('Your cost limit is 0.50%.', f, { ...input, maxCostBp: 50 })).toBe(false);
     // A basket's reply that names it anyway is refused, also when a stock was left out for it.
     const b = briefFacts({ ...brief, dropped: [{ symbol: 'METAc', why: legs[2].reasons[0] }] } as Brief);
     expect(numbersAllowed('NVDAc is below the close, inside your 0.50% limit.', b)).toBe(false);

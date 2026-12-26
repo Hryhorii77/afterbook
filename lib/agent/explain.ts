@@ -138,7 +138,12 @@ export type FixedWhy = 'not-requested' | 'not-configured' | 'no-limiter' | 'rate
 export type Explained = { text: string } | { text: null; why: FixedWhy };
 
 export async function explainPlan(plan: Plan, input: PlanInput): Promise<Explained> {
-  const r = await ask(SYSTEM, `The plan, as JSON:\n${JSON.stringify(planFacts(plan, input))}`, input.note);
+  const facts = planFacts(plan, input);
+  const r = await ask(SYSTEM, `The plan, as JSON:\n${JSON.stringify(facts)}`, input.note);
+  if (r.text != null && namesPremiumLimit(r.text, facts, input)) {
+    console.error('[agent] explanation not used: it names the limit on paying more');
+    return { text: null, why: 'refused-by-check' };
+  }
   return r.text != null && saysOpenWrongly(r.text, plan.session.state) ? refusedOpen() : r;
 }
 
@@ -270,6 +275,18 @@ function withoutDates(text: string, dates: string[]): string {
     out = out.replace(new RegExp(`(?<![$\\d.,+−-])(?:${iso}|${month}\\s${day}(?:,?\\s${y})?|${day}\\s${month}(?:,?\\s${y})?)${end}`, 'gi'), ' ');
   }
   return out;
+}
+
+/** A plan's reply that gives the limit on paying more as a figure ("0.50%", "50 bp"). It isn't in the facts, but can be in the
+ *  person's note. Only that figure is looked for, and not when a fact or the cost limit is the same number. */
+export function namesPremiumLimit(text: string, facts: unknown, input: Pick<PlanInput, 'maxPremiumBp' | 'maxCostBp'>): boolean {
+  const bp = input.maxPremiumBp;
+  if (!bp || bp === input.maxCostBp) return false;
+  return [...text.normalize('NFKC').matchAll(NUMBER)].some((m) => {
+    const unit = m[4]?.trim().toLowerCase() ?? '';
+    const inBp = /^(?:%|p)/.test(unit) ? Number(m[3]) * 100 : /^b/.test(unit) ? Number(m[3]) : NaN;
+    return Math.abs(inBp - bp) < 1e-6 && !numbersAllowed(m[0], facts);
+  });
 }
 
 /** Every number in the text must be one of the facts' numbers (or a number written inside one of its
