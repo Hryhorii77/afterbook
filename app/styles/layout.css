@@ -107,6 +107,8 @@
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease;
 }
+.lang-toggle { font: inherit; font-size: 13px; font-weight: 700; }
+.lang-note { margin: 0; padding: 8px 16px; text-align: center; font-size: 14px; color: var(--info); border-bottom: 1px solid var(--panel-border); }
 .theme-toggle:hover { color: var(--text); border-color: var(--secondary-border-hover); }
 /* Once the page is scrolled, the full-width bar condenses into a floating,
    centred pill (the site-header element keeps its height, so nothing below it
@@ -135,6 +137,11 @@
   .site-header[data-scrolled='true'] .site-nav { margin-left: 8px; }
   .site-header[data-scrolled='true'] .wallet-connect-btn { min-height: 36px; padding: 4px 14px; }
   .site-header[data-scrolled='true'] .theme-toggle { width: 36px; height: 36px; }
+}
+/* The language button took 52px of this row (2026-12-26): narrower tabs keep all five whole on small laptops. */
+@media (min-width: 901px) and (max-width: 1040px) {
+  .site-nav { margin-left: 12px; gap: 0; }
+  .site-nav a { padding: 0 11px; }
 }
 .site-brand-text { transition: max-width 0.3s ease, margin-left 0.3s ease, opacity 0.2s ease; }
 .site-header .wallet-connect-btn {

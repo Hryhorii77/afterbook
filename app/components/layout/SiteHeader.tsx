@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ThemeToggle } from './ThemeToggle';
+import { LangToggle, PageLangNote, useLang } from './Lang';
+import type { Strings } from '@/lib/i18n/en';
 import { NotificationBell } from '../notifications/NotificationBell';
 import { isActiveTab, NAV_TAB_HREFS, type NavTabHref } from './navTabs';
 
@@ -21,12 +23,12 @@ const icon = (d: string) => (
 
 // One entry per tab in NAV_TAB_HREFS (navTabs.ts): a Record, so a tab added there doesn't build until it has a label and
 // icon here, and the bar shows them in that list's order.
-const TAB_LOOK: Record<NavTabHref, { label: string; icon: React.ReactNode }> = {
-  '/': { label: 'Trade', icon: icon('M7 10h13l-4-4M17 14H4l4 4') },
-  '/markets': { label: 'Markets', icon: icon('M4 19V5M4 19h16M8 15l3-4 3 2 5-6') },
-  '/borrow': { label: 'Borrow', icon: icon('M12 3v18M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.6 5 3 5 1.3 5 3.2-2.2 3-5 3-5-1.1-5-3') },
-  '/portfolio': { label: 'Portfolio', icon: icon('M4 7h16v12H4zM8 7V5h8v2M4 12h16') },
-  '/more': { label: 'More', icon: icon('M5 12h.01M12 12h.01M19 12h.01') },
+const TAB_LOOK: Record<NavTabHref, { label: keyof Strings['header']; icon: React.ReactNode }> = {
+  '/': { label: 'trade', icon: icon('M7 10h13l-4-4M17 14H4l4 4') },
+  '/markets': { label: 'markets', icon: icon('M4 19V5M4 19h16M8 15l3-4 3 2 5-6') },
+  '/borrow': { label: 'borrow', icon: icon('M12 3v18M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.6 5 3 5 1.3 5 3.2-2.2 3-5 3-5-1.1-5-3') },
+  '/portfolio': { label: 'portfolio', icon: icon('M4 7h16v12H4zM8 7V5h8v2M4 12h16') },
+  '/more': { label: 'more', icon: icon('M5 12h.01M12 12h.01M19 12h.01') },
 };
 
 const TABS = NAV_TAB_HREFS.map((href) => ({ href, ...TAB_LOOK[href] }));
@@ -37,6 +39,8 @@ const TABS = NAV_TAB_HREFS.map((href) => ({ href, ...TAB_LOOK[href] }));
  *  leads to a page with the wallet libraries, which would then download during the light page's own load (2026-12-16). */
 export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; prefetch?: false }) {
   const pathname = usePathname() ?? '/';
+  const { lang, t: strings } = useLang();
+  const text = strings.header;
 
   // Condense into the floating pill after a short scroll (desktop). Different on/off thresholds
   // (32px down, 8px back up) so it doesn't flicker near the edge.
@@ -57,31 +61,33 @@ export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; pref
 
   return (
     <>
-      <header className="site-header" data-scrolled={scrolled}>
+      <header className="site-header" lang={lang} data-scrolled={scrolled}>
         <div className="site-header-inner">
-          <Link href="/" className="site-brand" aria-label="Afterbook home" prefetch={prefetch}>
+          <Link href="/" className="site-brand" aria-label={text.home} prefetch={prefetch}>
             <BrandMark size={26} />
             <span className="site-brand-text">Afterbook</span>
           </Link>
-          <nav className="site-nav" aria-label="Main">
+          <nav className="site-nav" aria-label={text.main}>
             {TABS.map((t) => (
               <Link key={t.href} href={t.href} prefetch={prefetch} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
-                {t.label}
+                {text[t.label]}
               </Link>
             ))}
           </nav>
           <div className="site-header-actions">
             {wallet}
             <NotificationBell />
+            <LangToggle />
             <ThemeToggle />
           </div>
         </div>
       </header>
-      <nav className="tab-bar" aria-label="Main">
+      <PageLangNote />
+      <nav className="tab-bar" aria-label={text.main} lang={lang}>
         {TABS.map((t) => (
           <Link key={t.href} href={t.href} prefetch={prefetch} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
             {t.icon}
-            <span>{t.label}</span>
+            <span>{text[t.label]}</span>
           </Link>
         ))}
       </nav>

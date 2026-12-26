@@ -5,6 +5,7 @@ import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { ConnectPill } from './ConnectPill';
+import { useLang } from './Lang';
 
 const truncateAddr = (addr: string) => `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 
@@ -104,6 +105,8 @@ export function WalletButtonView({
   switching,
   switchFailed,
 }: WalletButtonViewProps) {
+  const { lang, t: strings } = useLang();
+  const t = strings.wallet;
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -146,17 +149,17 @@ export function WalletButtonView({
   const wrongNetwork = chainId !== undefined && chainId !== base.id;
 
   return (
-    <div className="wallet-wrap" ref={wrapRef}>
+    <div className="wallet-wrap" ref={wrapRef} lang={lang}>
       <button
         type="button"
         className={`wallet-connect-btn wallet-connect-btn-connected${wrongNetwork ? ' wallet-connect-btn-wrong' : ''}`}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title="Wallet"
+        title={t.wallet}
       >
         {wrongNetwork ? (
-          'Wrong network'
+          t.wrongNetwork
         ) : (
           <>
             {truncateAddr(address)}
@@ -166,13 +169,13 @@ export function WalletButtonView({
       </button>
 
       {open && (
-        <div className="wallet-panel" role="dialog" aria-label="Wallet">
+        <div className="wallet-panel" role="dialog" aria-label={t.wallet}>
           <div className="bell-head">
             <span className="wallet-status">
               <span className="wallet-status-dot" aria-hidden="true" />
-              Connected wallet
+              {t.connected}
             </span>
-            <button type="button" className="toast-close" onClick={() => setOpen(false)} aria-label="Close">
+            <button type="button" className="toast-close" onClick={() => setOpen(false)} aria-label={t.close}>
               ×
             </button>
           </div>
@@ -186,7 +189,7 @@ export function WalletButtonView({
           <div className="wallet-actions">
             <button type="button" className="wallet-action" onClick={copy}>
               {copied ? <CheckIcon /> : <CopyIcon />}
-              {copied ? 'Copied' : 'Copy address'}
+              {copied ? t.copied : t.copy}
             </button>
             <a className="wallet-action" href={`https://basescan.org/address/${address}`} target="_blank" rel="noopener noreferrer">
               <ExternalIcon />
@@ -195,21 +198,19 @@ export function WalletButtonView({
           </div>
 
           <div className="wallet-section">
-            <div className="wallet-section-title">Network</div>
+            <div className="wallet-section-title">{t.network}</div>
             {wrongNetwork ? (
               <>
-                <p className="wallet-warn">
-                  Your wallet is on another network. Afterbook reads and transacts on Base only.
-                </p>
+                <p className="wallet-warn">{t.otherNetwork}</p>
                 <button
                   type="button"
                   className="wallet-switch"
                   disabled={switching}
                   onClick={onSwitch}
                 >
-                  {switching ? 'Check your wallet…' : 'Switch to Base'}
+                  {switching ? t.checkWallet : t.switchToBase}
                 </button>
-                {switchFailed && <p className="wallet-warn">Couldn’t switch. Change the network in your wallet.</p>}
+                {switchFailed && <p className="wallet-warn">{t.switchFailed}</p>}
               </>
             ) : (
               <div className="wallet-net-ok">
@@ -222,9 +223,9 @@ export function WalletButtonView({
           <button type="button" className="wallet-disconnect" onClick={handleDisconnect}>
             <span className="wallet-disconnect-label">
               <ExitIcon />
-              Disconnect
+              {t.disconnect}
             </span>
-            <span className="wallet-disconnect-note">This site only</span>
+            <span className="wallet-disconnect-note">{t.thisSiteOnly}</span>
           </button>
         </div>
       )}
