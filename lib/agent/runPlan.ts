@@ -35,7 +35,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  *  tape. runPlan uses it, and so does the saved-plan page's recheck with `budgets`: then each stock is
  *  sized on its own against its saved amount (so a fresh size is never more than the link showed, and
  *  its reasons name the amount offered), instead of an equal split of `input.budgetUsd`. */
-export async function checkPlan(input: PlanInput, budgets?: Map<string, number>) {
+export async function checkPlan(input: PlanInput, budgets?: Map<string, number>, toCent?: boolean) {
   const tape = await getTape();
   const legs = screen(input, tape);
   const costs = new Map<string, CostModel | null>();
@@ -54,7 +54,7 @@ export async function checkPlan(input: PlanInput, budgets?: Map<string, number>)
     for (const leg of legs) {
       const budgetUsd = budgets.get(leg.symbol);
       // The recheck's input names only the budgeted stocks, so every leg has one.
-      if (budgetUsd != null) sizeLegs([leg], { ...input, budgetUsd }, costs, fee);
+      if (budgetUsd != null) sizeLegs([leg], { ...input, budgetUsd }, costs, fee, toCent);
     }
     return { legs, session: tape.session, rows };
   }
@@ -152,7 +152,8 @@ export async function recheckSavedPlan(saved: SavedPlan): Promise<{
   const input = recheckInput(saved);
   const checkedAt = Date.now();
   if (!input) return { legs: [], checkedAt, buys: [], basket: null, gapNotes: [] };
-  const { legs, session, rows } = await checkPlan(input, savedBuys(saved));
+  // A basket is bought in its exact shares ($99.96, not $99), so they are what is checked and shown.
+  const { legs, session, rows } = await checkPlan(input, savedBuys(saved), saved.kind === 'basket');
   const buys = saved.kind === 'plan' ? cappedBuys(saved, legs) : [];
   const basket = saved.kind === 'plan' ? null : basketRecheck(saved, legs);
   const offered = legs.filter((l) => basket?.ok || buys.some((b) => b.symbol === l.symbol));

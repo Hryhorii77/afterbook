@@ -11,7 +11,7 @@ import { LIQUID_DEPTH_THRESHOLD_USD, TAPE_MAIN_DEPTH_USD } from '../market/liqui
 import { normalizeLegs, type BasketLeg } from '../build/customBasket';
 import { STOCKS } from '../stocks/tokens';
 import { PROFILES, SECTORS, THEMES, type Sector, type Theme } from '../stocks/sectors';
-import { usd } from '../format';
+import { usd, usdExact } from '../format';
 import { AUTO_PICK_HOLD, BRIEF_DEFAULTS, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
 import { given, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg } from './plan';
 
@@ -444,7 +444,7 @@ export function fallbackBriefExplanation(brief: Brief): string {
   const parts: string[] = [];
   if (brief.picks) {
     parts.push(
-      `Your basket: ${brief.picks.map((p) => `${p.symbol.replace(/c$/, '')} ${usd(p.usd, 0)}`).join(', ')}, ${usd(brief.investedUsd, 0)} in all, with ${usd(brief.cashUsd, 0)} kept as cash.`,
+      `Your basket: ${brief.picks.map((p) => `${p.symbol.replace(/c$/, '')} ${usdExact(p.usd)}`).join(', ')}, ${usd(brief.investedUsd, 0)} in all, with ${usdExact(brief.cashUsd)} kept as cash.`,
     );
     parts.push('The deepest pools that passed your limits come first, with equal amounts in each.');
   } else {

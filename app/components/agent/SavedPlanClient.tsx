@@ -12,7 +12,7 @@ import type { PlanLeg } from '@/lib/agent/plan';
 import type { RecheckedBuy, SavedPlan, basketRecheck } from '@/lib/agent/planLink';
 import { getStock } from '@/lib/stocks/tokens';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
-import { usd } from '@/lib/format';
+import { usd, usdExact } from '@/lib/format';
 import { SwapPanel } from '../swap/SwapPanel';
 import { BasketBuyPanel } from '../baskets/BasketBuyPanel';
 import { PlanLegCard } from './PlanLegCard';
@@ -304,7 +304,7 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
             <ul className="plan-reasons">
               {(saved.brief.picks ?? []).map((p) => (
                 <li key={p.symbol}>
-                  <strong>{ticker(p.symbol)}</strong>: {usd(p.usd, 0)}
+                  <strong>{ticker(p.symbol)}</strong>: {usdExact(p.usd)}
                 </li>
               ))}
             </ul>
