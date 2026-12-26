@@ -14,6 +14,8 @@ import { siteUrl } from '@/lib/share/siteUrl';
 import { THEME_INIT_SCRIPT } from './components/layout/theme';
 import { LangProvider } from './components/layout/Lang';
 import { LANG_COOKIE, parseLang } from '@/lib/i18n/lang';
+import { ModeProvider } from './components/layout/Mode';
+import { MODE_COOKIE, parseMode } from '@/lib/mode';
 import { cardPath } from '@/lib/share/cardUrl';
 import { OG_ALT, OG_SIZE } from '@/lib/share/ogImage';
 
@@ -56,7 +58,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // this, the CSP nonce in the response header wouldn't match anything in
   // a statically-baked page and hydration would still be blocked.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
-  const lang = parseLang((await cookies()).get(LANG_COOKIE)?.value);
+  const jar = await cookies();
+  const lang = parseLang(jar.get(LANG_COOKIE)?.value);
+  const mode = parseMode(jar.get(MODE_COOKIE)?.value);
   const icons = await getTokenIcons();
 
   return (
@@ -73,19 +77,21 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <LangProvider initial={lang}>
-          <QueryProvider>
-            <NotifyProvider>
-              <TokenIconsProvider icons={icons}>
-                {/* The header and ticker are in each route group's layout: app/(wallet) (pages that trade, with the wallet
-                    providers) and app/(light) (pages without wallet code); error and not-found draw their own (SiteChrome). */}
-                {children}
-                <Toaster />
-                <LiveAlerts />
-                {/* Vercel Web Analytics: cookieless page views and visitor counts, no personal data. */}
-                <Analytics />
-              </TokenIconsProvider>
-            </NotifyProvider>
-          </QueryProvider>
+          <ModeProvider initial={mode}>
+            <QueryProvider>
+              <NotifyProvider>
+                <TokenIconsProvider icons={icons}>
+                  {/* The header and ticker are in each route group's layout: app/(wallet) (pages that trade, with the wallet
+                      providers) and app/(light) (pages without wallet code); error and not-found draw their own (SiteChrome). */}
+                  {children}
+                  <Toaster />
+                  <LiveAlerts />
+                  {/* Vercel Web Analytics: cookieless page views and visitor counts, no personal data. */}
+                  <Analytics />
+                </TokenIconsProvider>
+              </NotifyProvider>
+            </QueryProvider>
+          </ModeProvider>
         </LangProvider>
       </body>
     </html>

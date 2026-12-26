@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ThemeToggle } from './ThemeToggle';
 import { LangToggle, PageLangNote, useLang } from './Lang';
+import { ModeSwitch, useMode } from './Mode';
 import type { Strings } from '@/lib/i18n/en';
 import { NotificationBell } from '../notifications/NotificationBell';
 import { isActiveTab, NAV_TAB_HREFS, type NavTabHref } from './navTabs';
@@ -41,6 +42,11 @@ export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; pref
   const pathname = usePathname() ?? '/';
   const { lang, t: strings } = useLang();
   const text = strings.header;
+  // Simple has no tabs until its own screens exist (plan tasks 8 to 10); the five below are Pro's.
+  const { mode, shown, setMode } = useMode();
+  const tabs = shown === 'pro' ? TABS : [];
+  // Pro's Trade tab opens Pro's home page, also for someone who chose Simple and came here by a link.
+  const toPro = (href: NavTabHref) => (href === '/' && mode === 'simple' ? () => setMode('pro') : undefined);
 
   // Condense into the floating pill after a short scroll (desktop). Different on/off thresholds
   // (32px down, 8px back up) so it doesn't flicker near the edge.
@@ -68,8 +74,8 @@ export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; pref
             <span className="site-brand-text">Afterbook</span>
           </Link>
           <nav className="site-nav" aria-label={text.main}>
-            {TABS.map((t) => (
-              <Link key={t.href} href={t.href} prefetch={prefetch} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
+            {tabs.map((t) => (
+              <Link key={t.href} href={t.href} prefetch={prefetch} onClick={toPro(t.href)} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
                 {text[t.label]}
               </Link>
             ))}
@@ -83,14 +89,15 @@ export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; pref
         </div>
       </header>
       <PageLangNote />
-      <nav className="tab-bar" aria-label={text.main} lang={lang}>
-        {TABS.map((t) => (
-          <Link key={t.href} href={t.href} prefetch={prefetch} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
+      <ModeSwitch />
+      {tabs.length > 0 && <nav className="tab-bar" aria-label={text.main} lang={lang}>
+        {tabs.map((t) => (
+          <Link key={t.href} href={t.href} prefetch={prefetch} onClick={toPro(t.href)} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
             {t.icon}
             <span>{text[t.label]}</span>
           </Link>
         ))}
-      </nav>
+      </nav>}
     </>
   );
 }

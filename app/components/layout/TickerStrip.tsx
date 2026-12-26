@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import type { TapeRow } from '@/lib/market/tape';
 import { bp, usd } from '@/lib/format';
 import { SymbolTile } from '../ui/SymbolTile';
+import { useMode } from './Mode';
 
 const POLL_MS = 30_000;
 /** The strip's speed. One loop used to take a fixed 60 s, so every stock added made it faster (about 100 px/s with
@@ -16,6 +17,11 @@ const PX_PER_SEC = 28;
 // Reads the same cached /api/tape the page uses. The strip reserves its height
 // before data arrives, so nothing shifts when it fills in.
 export function TickerStrip() {
+  // Pro only: Simple shows no gaps in bp, and doesn't load the tape for them.
+  return useMode().shown === 'pro' ? <Ticker /> : null;
+}
+
+function Ticker() {
   const [rows, setRows] = useState<TapeRow[] | null>(null);
   // After a click the strip must run again even if the pointer is still over it
   // (until the pointer leaves), so a tap never leaves it frozen.

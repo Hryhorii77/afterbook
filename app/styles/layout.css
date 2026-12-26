@@ -205,6 +205,12 @@
 }
 .wallet-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent); }
 
+/* Simple | Pro, a row under the header, only in the Simple preview (lib/mode.ts). */
+.mode-bar { display: flex; justify-content: center; padding: 8px 16px; border-bottom: 1px solid var(--panel-border); }
+.mode-bar .carry-direction-toggle { margin: 0; }
+.mode-bar .carry-direction-tab { min-width: 104px; }
+.mode-bar[aria-busy='true'] { opacity: 0.7; }
+
 /* Phones and tablets (900px and narrower): one header row (logo, wallet, bell, theme) that scrolls
    away, and the five tabs in a bar fixed to the bottom of the screen (owner, 2026-11-03; a menu
    panel held the links from 2026-10-19 until then). */
