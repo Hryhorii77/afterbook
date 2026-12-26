@@ -3,9 +3,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-import { briefFacts, marketNow, numbersAllowed, percentsAllowed, planFacts, saysOpenWrongly } from '../lib/agent/explain';
+import { briefFacts, marketNow, numbersAllowed, percentsAllowed, planFacts, saysOpenWrongly, withoutLimits } from '../lib/agent/explain';
 import type { Brief } from '../lib/agent/brief';
-import { screen, type Plan, type PlanInput } from '../lib/agent/plan';
+import { screen, sizeLegs, type Plan, type PlanInput } from '../lib/agent/plan';
 import type { TapeRow } from '../lib/market/tape';
 
 const syms = (n: number) => Array.from({ length: n }, (_, i) => `S${i}c`);
@@ -39,7 +39,7 @@ describe('the facts', () => {
     ]);
     expect(JSON.stringify(f)).not.toMatch(/0\.50?%|\b50\b/);
     // Nor can a reply give it, from the person's note, however it is written; the plan's own figures stay fine.
-    for (const t of ['0.50%', '0.5 percent', '50 bp', '50 basis points', '0.50-percent', '0.50 percentage points', 'half a percent', 'half of one percent', 'fifty basis points', '0,50%', '1%', '3%', '300 bp', '0%', '0.33%'])
+    for (const t of ['0.50%', '0.5 percent', '50 bp', '50 basis points', '0.50-percent', '0.50 percentage points', 'half a percent', 'half of one percent', 'fifty basis points', 'fifteen bp', 'five tenths of a percent', 'three quarters of a percent', '0.5 of a percent', '0,50%', '1%', '3%', '300 bp', '0%', '0.33%'])
       expect(percentsAllowed(`NVDAc is inside your ${t} limit.`, f), t).toBe(false);
     for (const t of ['about 0.73% (72.9 basis points) below', 'about 0.7% below', '73 bp below', '0.10% above, or 10 bp', '0.8% above', '$50 of $300 in 3 stocks, 50 days away', 'one stock'])
       expect(percentsAllowed(t, f), t).toBe(true);
@@ -48,6 +48,30 @@ describe('the facts', () => {
     expect(numbersAllowed('NVDAc is below the close, inside your 0.50% limit.', b)).toBe(false);
     expect(percentsAllowed('NVDAc is inside your 2% limit.', briefFacts({ ...brief, input: { ...brief.input, minStocks: 2 } } as Brief))).toBe(false);
     expect(numbersAllowed('METAc trades 0.80% above the close, more than you allowed.', b)).toBe(true);
+  });
+  it('never carry the cost limit either, in any sentence that names it', () => {
+    // As written in plan.ts and brief.ts (their own tests pin the wording); both limits the same number.
+    for (const [said, sent] of [
+      ['Sized down from $500 to stay inside your 0.5% limit to trade.', 'Sized down from $500 to stay inside your limit to trade.'],
+      ['Even a $10 buy would cost more than your 0.5% limit to trade in this pool.', 'Even a $10 buy would cost more than your limit to trade in this pool.'],
+      ['Only 1 stock passes (AMD), your 0.5% cost limit left out NVDA.', 'Only 1 stock passes (AMD), your cost limit left out NVDA.'],
+      ['Your 0.5% limit on what you’ll pay to trade leaves out NVDA.', 'Your limit on what you’ll pay to trade leaves out NVDA.'],
+      ['Your $25.00 is too little. Your 0.5% cost limit also left out NVDA.', 'Your $25.00 is too little. Your cost limit also left out NVDA.'],
+      ['The token trades 0.3 bp above the cash price, inside your 0.5 bp limit.', 'The token trades 0.3 bp above the cash price, inside your limit.'],
+    ])
+      expect(withoutLimits({ a: [said] })).toEqual({ a: [sent] });
+    const row = { symbol: 'NVDAc', cashTicker: 'NVDA', name: 'NVIDIA', onchainMidUsd: 99.271, closeUsd: 100, basisBp: 0, depthUsd: 5e6, multiplier: 1, cashStale: false } as unknown as TapeRow;
+    const session = { state: 'closed-weekend', label: 'Closed' };
+    const input = { symbols: ['NVDAc'], budgetUsd: 9000, maxPremiumBp: 50, maxCostBp: 50, earningsDays: 0 } as unknown as PlanInput;
+    const model = { estimate: (u: number) => ({ sharesOut: u / 100, impactBp: u / 100 }), sizeForImpact: (bp: number) => bp * 100 };
+    const legs = sizeLegs(screen(input, { rows: [row], session } as never), input, new Map([['NVDAc', model]]));
+    expect(legs[0].reasons.join(' ')).toMatch(/Your 0\.50%.*Sized down from \$9,000 to stay inside your 0\.5% limit/);
+    const f = planFacts({ legs, plannedUsd: 0, session } as unknown as Plan, input);
+    expect(percentsAllowed('NVDAc trades 0.73% below the close, inside your 0.50% limit.', f)).toBe(false);
+    for (const t of ['inside your 0.5% limit', 'inside your 0.50% (50 bp) limit', 'inside the 0.5% price limit', 'inside your limit of 0.5%'])
+      expect(percentsAllowed(`NVDAc trades 0.73% below the close, ${t}.`, f), t).toBe(false);
+    for (const t of ['NVDAc trades 0.73% below the close.', 'It costs about 0.49% to trade, within your limit.', 'It costs 0.49% within your limit.', 'It costs 0.5%.', 'It costs 49 bp and was sized down to stay inside your limit.'])
+      expect(percentsAllowed(t, f), t).toBe(true);
   });
   it('a figure rounded the normal way is one of the facts', () => {
     // Every tenth of a bp up to 3%, as the plan gives it, rounded half up to two decimals and to whole bp.

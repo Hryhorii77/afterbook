@@ -129,18 +129,6 @@ export const NO_FRESH_PRICE = 'No fresh onchain or cash price right now, so the 
 
 /** Step 1: the checks that don't depend on size. Legs still marked 'buy' go on to sizing.
  *  Earnings come on each row: the announced date, or the day we last looked (lib/stocks/earningsDates.ts). */
-/** The gap reasons' words about the limit on paying more. Together so withoutPremiumLimit always matches them. */
-const premiumWords = (bp: number, word = '') => ({
-  below: ` Your ${gapSizeText(bp)} limit is only for paying more than that ${word}`,
-  inside: `inside your ${gapSizeText(bp)} limit`,
-  over: `more than the ${gapSizeText(bp)} you set`,
-});
-/** A reason as Claude gets it (explain.ts), without the limit's figure. */
-export function withoutPremiumLimit(reason: string, maxPremiumBp: number): string {
-  const w = premiumWords(maxPremiumBp);
-  return reason.split(w.below)[0].replace(w.inside, 'inside your limit').replace(w.over, 'more than you allowed');
-}
-
 export function screen(
   input: PlanInput,
   tape: Pick<TapeResult, 'rows' | 'session'>,
@@ -175,13 +163,13 @@ export function screen(
       // bargain: say so rather than let a discount pass as "inside your limit".
       block(leg, 'wait', `The token trades ${gapText}, over ${gapSizeText(PLAN_LIMITS.maxAbsGapBp)} either way: the pool’s price may be stale, or something happened to the stock. Check it before buying.`);
     } else if (ref.bp > input.maxPremiumBp) {
-      block(leg, 'wait', `The token trades ${gapText}, ${premiumWords(input.maxPremiumBp).over}.`);
+      block(leg, 'wait', `The token trades ${gapText}, more than the ${gapSizeText(input.maxPremiumBp)} you set.`);
     } else if (ref.bp <= 0 || isFlatBp(ref.bp)) {
       // Not "inside" a limit it can be wider than: "0.73% below the close, inside your 0.50% limit" (owner's paid call, 2026-12-26).
       // It names the price compared with: after hours the stock itself may have gone lower than its close (review of #330).
-      leg.reasons.push(`The token trades ${gapText}.${premiumWords(input.maxPremiumBp, ref.word).below}.`);
+      leg.reasons.push(`The token trades ${gapText}. Your ${gapSizeText(input.maxPremiumBp)} limit is only for paying more than that ${ref.word}.`);
     } else {
-      leg.reasons.push(`The token trades ${gapText}, ${premiumWords(input.maxPremiumBp).inside}.`);
+      leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }
     if (input.earningsDays > 0 && isFund(row.symbol)) {
       leg.reasons.push(`${row.cashTicker} is an index fund, so it has no earnings report of its own.`);
