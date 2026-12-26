@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 import { briefFacts, marketNow, numbersAllowed, planFacts, saysOpenWrongly } from '../lib/agent/explain';
 import type { Brief } from '../lib/agent/brief';
-import { PREMIUM_ONLY, type Plan, type PlanInput } from '../lib/agent/plan';
+import { screen, type Plan, type PlanInput } from '../lib/agent/plan';
+import type { TapeRow } from '../lib/market/tape';
 
 const syms = (n: number) => Array.from({ length: n }, (_, i) => `S${i}c`);
 const brief = {
@@ -23,20 +24,24 @@ describe('the facts', () => {
     const plan = { legs: [], plannedUsd: 0, session: { state: 'after-hours', label: 'After-hours' } } as unknown as Plan;
     expect(planFacts(plan, {} as PlanInput).marketNow).toMatch(/after-hours, not open/);
   });
-  it('leave out the limit on paying more, except where a stock is above its price', () => {
-    const leg = (reason: string, decidedBy?: string) => ({ symbol: 'NVDAc', verdict: 'buy', gapAgainst: 'close', reasons: [reason, 'A $100 buy would cost about 0.02%.'], decidedBy });
-    const facts = (l: object) => planFacts({ legs: [l], plannedUsd: 0, session: { state: 'closed-weekend', label: 'Closed' } } as unknown as Plan, { budgetUsd: 100, maxPremiumBp: 50, maxCostBp: 30 } as PlanInput);
-    const below = facts(leg(`The token trades 0.73% (72.9 bp) below the cash close. Your 0.50% (50.0 bp) ${PREMIUM_ONLY} close.`));
-    expect(below.stocks[0].sideFacts).toEqual(['The token trades 0.73% (72.9 bp) below the cash close.', 'A $100 buy would cost about 0.02%.']);
-    expect(JSON.stringify(below)).not.toMatch(/0\.50?%|50/);
-    const above = 'The token trades 0.10% (10.0 bp) above the cash close, inside your 0.50% (50.0 bp) limit.';
-    expect(facts(leg(above)).stocks[0].sideFacts[0]).toBe(above);
-    const over = 'The token trades 0.80% (80.0 bp) above the cash close, more than the 0.50% (50.0 bp) you set.';
-    expect(facts({ ...leg(over, over), verdict: 'wait' }).stocks[0].verdictBecause).toBe(over);
-    // A basket's reply that names it anyway is refused, unless a stock was left out for it.
-    const says = 'NVDAc is below the close, inside your 0.50% limit.';
-    expect(numbersAllowed(says, briefFacts(brief))).toBe(false);
-    expect(numbersAllowed(says, briefFacts({ ...brief, dropped: [{ symbol: 'S1c', why: over }] } as Brief))).toBe(true);
+  it('never carry the figure of the limit on paying more, whatever the stocks', () => {
+    // The real reasons, from the plan's own checks: below, above and over the limit, in one plan.
+    const row = (symbol: string, onchainMidUsd: number) => ({ symbol, cashTicker: symbol.slice(0, -1), name: symbol, onchainMidUsd, closeUsd: 100, cashLastUsd: 100, basisBp: 0, depthUsd: 5e6, multiplier: 1, cashStale: false }) as unknown as TapeRow;
+    const session = { state: 'closed-weekend', label: 'Closed' };
+    const input = { symbols: ['NVDAc', 'AAPLc', 'METAc'], budgetUsd: 300, maxPremiumBp: 50, maxCostBp: 30, earningsDays: 0 } as unknown as PlanInput;
+    const legs = screen(input, { rows: [row('NVDAc', 99.271), row('AAPLc', 100.1), row('METAc', 100.8)], session } as never);
+    expect(legs.map((l) => l.reasons[0]).join(' ')).toMatch(/Your 0\.50%.*inside your 0\.50%.*more than the 0\.50%/);
+    const f = planFacts({ legs, plannedUsd: 0, session } as unknown as Plan, input);
+    expect(f.stocks.map((s) => s.verdictBecause ?? s.sideFacts[0])).toEqual([
+      'The token trades 0.73% (72.9 bp) below the cash close.',
+      'The token trades 0.10% (10.0 bp) above the cash close, inside your limit.',
+      'The token trades 0.80% (80.0 bp) above the cash close, more than you allowed.',
+    ]);
+    expect(JSON.stringify(f)).not.toMatch(/0\.50?%|\b50\b/);
+    // A basket's reply that names it anyway is refused, also when a stock was left out for it.
+    const b = briefFacts({ ...brief, dropped: [{ symbol: 'METAc', why: legs[2].reasons[0] }] } as Brief);
+    expect(numbersAllowed('NVDAc is below the close, inside your 0.50% limit.', b)).toBe(false);
+    expect(numbersAllowed('METAc trades 0.80% above the close, more than you allowed.', b)).toBe(true);
   });
   it('count what each step left out, and all the dropped stocks', () => {
     const f = briefFacts(brief);
