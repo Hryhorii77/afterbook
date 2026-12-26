@@ -293,10 +293,12 @@ export function percentsAllowed(text: string, facts: unknown): boolean {
     else if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => walk(x, k));
   };
   walk(facts);
-  // To whole percents only from 10%, to one decimal from 0.1%; to whole bp from 1 bp.
+  // To whole percents only from 10%, to one decimal from 0.1%; to whole bp from 1 bp. An exact half may go either way
+  // (0.145% as 0.14% or 0.15%): rounding it here would depend on how the float is stored.
+  const isWhole = (x: number) => Math.abs(x - Math.round(x)) < 1e-6;
   const same = (bp: number, n: { value: number; bp: boolean }) => {
     const v = n.bp ? bp : bp / 100;
-    return Math.abs(v - n.value) < 1e-9 || (n.bp ? [1, 0] : [10, 0.1, 0, 0]).some((min, d) => v >= min && Math.abs(Number(v.toFixed(d)) - n.value) < 1e-9);
+    return Math.abs(v - n.value) < 1e-9 || (n.bp ? [1, 0] : [10, 0.1, 0, 0]).some((min, d) => v >= min && isWhole(n.value * 10 ** d) && Math.abs(v - n.value) <= 0.5 / 10 ** d + 1e-9);
   };
   return percentsIn(text).every((n) => inBp.some((bp) => same(bp, n)));
 }

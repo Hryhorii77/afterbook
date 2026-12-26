@@ -49,6 +49,18 @@ describe('the facts', () => {
     expect(percentsAllowed('NVDAc is inside your 2% limit.', briefFacts({ ...brief, input: { ...brief.input, minStocks: 2 } } as Brief))).toBe(false);
     expect(numbersAllowed('METAc trades 0.80% above the close, more than you allowed.', b)).toBe(true);
   });
+  it('a figure rounded the normal way is one of the facts', () => {
+    // Every tenth of a bp up to 3%, as the plan gives it, rounded half up to two decimals and to whole bp.
+    for (let t = 1; t <= 3000; t++) {
+      const facts = { fillCostBp: t / 10 };
+      const pct = (Math.floor((t + 5) / 10) / 100).toFixed(2);
+      if (pct !== '0.00') expect(percentsAllowed(`It costs ${pct}% to trade.`, facts), `${t / 10} bp as ${pct}%`).toBe(true);
+      if (t >= 10) expect(percentsAllowed(`It costs ${Math.floor((t + 5) / 10)} bp to trade.`, facts), `${t / 10} bp`).toBe(true);
+    }
+    const f = { fillCostBp: 14.5 };
+    for (const ok of ['0.145%', '0.14%', '0.15%', '0.1%']) expect(percentsAllowed(`It costs ${ok}.`, f), ok).toBe(true);
+    for (const no of ['0.13%', '0.16%', '0.2%', '0%', '1%', '0.146%']) expect(percentsAllowed(`It costs ${no}.`, f), no).toBe(false);
+  });
   it('count what each step left out, and all the dropped stocks', () => {
     const f = briefFacts(brief);
     expect(f.steps.map((s) => s.leftOut)).toEqual([0, 28, 0, 7]);
