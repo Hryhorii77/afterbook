@@ -41,6 +41,11 @@ export const en = {
     toLight: 'Switch to light mode',
     toDark: 'Switch to dark mode',
   },
+  mode: { label: 'Simple or Pro', simple: 'Simple', pro: 'Pro' },
+  simple: {
+    title: 'The simple version is on its way',
+    body: 'Your money, your stocks and a Buy button will be here. Until then, everything works in Pro: switch above.',
+  },
   wallet: {
     connect: 'Connect wallet',
     opening: 'Opening…',
