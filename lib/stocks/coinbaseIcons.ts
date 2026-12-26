@@ -21,14 +21,18 @@ export function trustedIconUrl(iconUrl: unknown, symbol: unknown): string | null
 /** Icon URL by underlying cash ticker (e.g. "AAPL"), only for tokens Afterbook tracks.
  *  An entry is used only if its contract address matches the one in lib/stocks/tokens.ts
  *  AND the URL is one of Coinbase's own icon forms (trustedIconUrl), so a wrong or
- *  odd record can never swap in a different token's image or an arbitrary URL.
- *  Any failure returns an empty map and the app keeps its letter tiles. */
+ *  odd record can never swap in a different token's image or an arbitrary URL. */
 // The root layout awaits this on every page, and the list can take several 8-second pages from Coinbase: once it
-// held a page for ~30 s (review, 2026-11-25). So the wait is boxed at ICONS_WAIT_MS: past it the page gets the last
-// map this instance read (or none: letter tiles) while the read carries on and fills that map for the next page.
-const ICONS_WAIT_MS = 1500;
+// held a page for ~30 s (review, 2026-11-25). So the wait is boxed at ICONS_WAIT_MS: past it, or when the list can't be
+// read, the page gets the last map this instance read, or iconsBySymbol, while the read carries on for the next page.
+const ICONS_WAIT_MS = 300;
 let lastIcons: Record<string, string> | null = null;
 let inFlight: Promise<Record<string, string>> | null = null;
+
+/** Coinbase's own icon address for every tracked stock, from its symbol: what the list has given since 2026-12-16. For a server
+ *  that hasn't read the list yet: with no icons then, the first page after a start showed letter tiles only (owner, 2026-12-26).
+ *  An address that stops working falls back to the letter tile in the browser, and the daily job alerts. */
+export const iconsBySymbol = (): Record<string, string> => Object.fromEntries(STOCKS.map((s) => [s.cashTicker, `${ICON_API_PATH}${s.symbol}.png`]));
 
 export async function getTokenIcons(waitMs = ICONS_WAIT_MS): Promise<Record<string, string>> {
   inFlight ??= readTokenIcons().then((icons) => {
@@ -39,7 +43,8 @@ export async function getTokenIcons(waitMs = ICONS_WAIT_MS): Promise<Record<stri
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs)));
   try {
-    return (await Promise.race([inFlight, timedOut])) ?? lastIcons ?? {};
+    const icons = await Promise.race([inFlight, timedOut]);
+    return icons && Object.keys(icons).length ? icons : (lastIcons ?? iconsBySymbol());
   } finally {
     clearTimeout(timer); // icons first: no timer left behind (review of #241)
   }
