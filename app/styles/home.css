@@ -114,6 +114,7 @@
   .trade-top-table th:last-child { width: 88px; }
   .trade-top-table td:first-child { overflow: hidden; }
   .trade-top-table:lang(uk) th:last-child { width: 104px; } /* "Купити" is wider than "Buy" */
+  .trade-top-table:lang(uk) th.col-ref { width: 112px; } /* "Справжня акція" */
 }
 /* 601-900px, one column: the table is narrowest at its low end, where the cell cut the "New listing" badge (it
    doesn't shrink) to "New listin" at 601-625px (review, 2026-12-11). The 36px logo and gap used beside the card, and
