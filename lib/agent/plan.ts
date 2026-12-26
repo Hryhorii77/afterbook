@@ -164,6 +164,9 @@ export function screen(
       block(leg, 'wait', `The token trades ${gapText}, over ${gapSizeText(PLAN_LIMITS.maxAbsGapBp)} either way: the pool’s price may be stale, or something happened to the stock. Check it before buying.`);
     } else if (ref.bp > input.maxPremiumBp) {
       block(leg, 'wait', `The token trades ${gapText}, more than the ${gapSizeText(input.maxPremiumBp)} you set.`);
+    } else if (ref.bp <= 0) {
+      // Not "inside" a limit it can be wider than: "0.73% below the close, inside your 0.50% limit" (owner's paid call, 2026-12-26).
+      leg.reasons.push(`The token trades ${gapText}. Your ${gapSizeText(input.maxPremiumBp)} limit is only for paying more than the real stock.`);
     } else {
       leg.reasons.push(`The token trades ${gapText}, inside your ${gapSizeText(input.maxPremiumBp)} limit.`);
     }

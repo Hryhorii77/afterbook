@@ -66,6 +66,16 @@ describe('screen', () => {
     expect(legs.map((l) => l.verdict)).toEqual(['wait', 'buy']);
     expect(legs[0].reasons[0]).toMatch(/more than the 0.50%/);
   });
+  it('a gap below the real stock is never called inside a limit it is wider than', () => {
+    const say = (basisBp: number) => {
+      const [leg] = screen(input({ symbols: ['NVDAc'] }), { rows: [row({ basisBp })], session: session('open') });
+      expect(leg.verdict).toBe('buy');
+      return leg.reasons[0];
+    };
+    expect(say(-72.9)).toBe('The token trades 0.73% (72.9 bp) below the cash price. Your 0.50% (50.0 bp) limit is only for paying more than the real stock.');
+    expect(say(0)).toBe('The token trades level with the cash price. Your 0.50% (50.0 bp) limit is only for paying more than the real stock.');
+    expect(say(10)).toBe('The token trades 0.10% (10.0 bp) above the cash price, inside your 0.50% (50.0 bp) limit.');
+  });
   it('waits before earnings inside the window, ignores them at 0 days', () => {
     const tape = { rows: [row({ nextEarningsDate: '2026-11-10' })], session: session('open') };
     expect(screen(input({ symbols: ['NVDAc'] }), tape)[0].verdict).toBe('wait');
