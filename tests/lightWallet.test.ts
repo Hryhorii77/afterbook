@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hadWalletConnection } from '../app/components/layout/LightWalletButton';
+import { WALLET_MARK, hadWalletConnection } from '../lib/wallet/savedConnection';
 
 // What wagmi writes to localStorage['wagmi.store'] (@wagmi/core createConfig partialize: connections as a serialized Map
 // of uid -> connection, current = a uid), read on light pages to decide whether to reconnect quietly.
@@ -18,6 +18,15 @@ describe('hadWalletConnection', () => {
     expect(hadWalletConnection(store('abc', []))).toBe(false); // connections cleared
     expect(hadWalletConnection(store(null, ['abc']))).toBe(false); // disconnected
     expect(hadWalletConnection(store('', ['']))).toBe(false);
+  });
+  it('is true with our mark while wagmi has emptied its store (a reload before the wallet answered)', () => {
+    const emptied = store(null, []).getItem();
+    const storage = (mark: string | null) => ({ getItem: (k: string) => (k === WALLET_MARK ? mark : emptied) });
+    const daysAgo = (d: number) => String(Date.now() - d * 86_400_000);
+    expect(hadWalletConnection(storage(daysAgo(1)))).toBe(true);
+    expect(hadWalletConnection(storage(daysAgo(31)))).toBe(false);
+    expect(hadWalletConnection(storage('junk'))).toBe(false);
+    expect(hadWalletConnection(storage(null))).toBe(false);
   });
   it('is false with nothing saved, unreadable JSON or no storage', () => {
     expect(hadWalletConnection({ getItem: () => null })).toBe(false);

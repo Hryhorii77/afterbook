@@ -1,0 +1,10 @@
+/* The Simple version (lib/mode.ts): the start screen and the home page. */
+.simple-start { max-width: 560px; padding-top: 40px; }
+.simple-start h1 { font-size: 38px; line-height: 1.12; letter-spacing: -0.02em; margin: 0 0 14px; }
+.simple-start-body { font-size: 17px; line-height: 1.5; color: var(--text-dim); margin: 0 0 24px; }
+.simple-start-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+@media (max-width: 600px) {
+  .simple-start { padding-top: 24px; }
+  .simple-start h1 { font-size: 32px; }
+  .simple-start-actions .btn { width: 100%; }
+}

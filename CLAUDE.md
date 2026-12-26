@@ -30,7 +30,7 @@ why; that file is the product/architecture reference, not this one.
 | Folder | What lives there |
 | --- | --- |
 | `home/` | The Trade home page (`TradeHome.tsx`) |
-| `simple/` | The Simple version's screens (`SimpleHome.tsx`) |
+| `simple/` | The Simple version's screens (`SimpleHome.tsx`, the sign-up `StartScreen.tsx`) |
 | `agent/` | The trade plan page (`PlanClient.tsx`) and stock rules (`RulesClient.tsx`) |
 | `swap/` | The swap panel and its shared wallet steps (`useSwapWallet.ts`), slippage, Portfolio's router approvals (real money) |
 | `lending/` | The in-app Aave borrow and lend panels and the loan calculator (real money) |
@@ -42,7 +42,7 @@ why; that file is the product/architecture reference, not this one.
 | `layout/` | Header, ticker strip, theme, the wallet button, the logo |
 | `ui/` | Small shared pieces: symbol tiles, token icons, the Share button, the session pill |
 
-Styles are one stylesheet per area in `app/styles/` (2026-11-04), loaded in a fixed order by `app/globals.css`: tokens, base, ui, layout, notifications, markets, stocks, memes, baskets, lending, swap, home, agent, then `overrides.css` (touch targets, phone field sizes, reading text), which must stay last. **Order decides ties**, so a new rule goes in the file of the area it styles, and a rule meant to beat other areas goes in `overrides.css`. When splitting was done, every element's computed style on every page (desktop and phone, both themes) was compared with the single file before it: identical.
+Styles are one stylesheet per area in `app/styles/` (2026-11-04), loaded in a fixed order by `app/globals.css`: tokens, base, ui, layout, notifications, markets, stocks, memes, baskets, lending, swap, home, agent, simple, then `overrides.css` (touch targets, phone field sizes, reading text), which must stay last. **Order decides ties**, so a new rule goes in the file of the area it styles, and a rule meant to beat other areas goes in `overrides.css`. When splitting was done, every element's computed style on every page (desktop and phone, both themes) was compared with the single file before it: identical.
 
 ## Verifying changes
 
