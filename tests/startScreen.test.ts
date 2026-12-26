@@ -2,14 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+let connectError: unknown = null;
 vi.mock('@rainbow-me/rainbowkit', () => ({ useConnectModal: () => ({}) }));
 vi.mock('wagmi', async (original) => ({
   ...(await original<typeof import('wagmi')>()),
   useAccount: () => ({ status: 'disconnected' }),
+  useConnectors: () => [],
+  useConnect: () => ({ connect: () => {}, isPending: false, error: connectError }),
 }));
 vi.mock('../lib/wallet/wagmiConfig', () => ({ isRestoringWallet: () => false, onWalletStatus: () => () => {} }));
 const { SimpleHome } = await import('../app/components/simple/SimpleHome');
-const { StartView, isDeclined } = await import('../app/components/simple/StartScreen');
+const { StartScreen, StartView } = await import('../app/components/simple/StartScreen');
 const { passkeyName } = await import('../lib/wallet/passkeyName');
 import type { StartViewProps } from '../app/components/simple/StartScreen';
 
@@ -21,6 +24,8 @@ const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 
 describe('the start screen', () => {
   const html = (p: Partial<StartViewProps> = {}) => renderToStaticMarkup(createElement(StartView, { passkey: 'faceId', region: 'ok', state: 'idle', onCreate: () => {}, onWallet: () => {}, ...p }));
 
+  const screen = () => renderToStaticMarkup(createElement(StartScreen, { passkey: 'faceId', region: 'ok' }));
+
   it('says Face ID on an iPhone only', () => {
     expect([IPHONE, ANDROID, MAC, '', null].map(passkeyName)).toEqual(['faceId', 'fingerprint', 'passkey', 'passkey', 'passkey']);
     expect(html()).toContain('Create account with Face ID');
@@ -31,10 +36,13 @@ describe('the start screen', () => {
     expect(html({ region: 'us' })).toContain('Trading is off in the United States');
     expect(html({ region: 'unknown' })).toContain('tell which country');
   });
-  it('a refusal counts as closed whatever its wording; anything else as failed', () => {
-    expect(isDeclined({ name: 'UserRejectedRequestError' })).toBe(true);
-    expect(isDeclined({ code: 4001, message: 'User rejected the request' })).toBe(true);
-    expect(isDeclined({ code: -32603, message: 'Popup window was blocked' })).toBe(false);
+  it('a cancelled sign-up reads as closed however deep the wallet put it; a blocked pop-up as failed', () => {
+    connectError = { name: 'UnknownRpcError', message: 'Unknown', cause: { message: 'outer', cause: { code: 4001, message: 'x' } } };
+    expect(screen()).toContain('The window was closed');
+    connectError = { code: -32603, message: 'Popup window was blocked' };
+    expect(screen()).toContain('Allow pop-ups');
+    connectError = null;
+    expect(screen()).toContain('The first button opens');
   });
   it('the server HTML never offers sign-up: it cannot know whether a wallet is connected', () => {
     const page = renderToStaticMarkup(createElement(SimpleHome, { passkey: 'faceId', region: 'ok' }));

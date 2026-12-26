@@ -4,18 +4,12 @@ import { useEffect } from 'react';
 import { useConnect, useConnectors } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { isDecline } from '@/lib/swap/leftPage';
 import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import { useLang } from '../layout/Lang';
 
 /** Our Base Account connector (lib/wallet/baseAccountWallet.ts), by the id wagmi gives it. */
 export const BASE_ACCOUNT_ID = 'baseAccount';
-
-/** The person closed the window or said no. wagmi names only some wordings of that; the rest arrive as the wallet's own
- *  error with the standard code 4001. */
-export function isDeclined(error: unknown): boolean {
-  const e = error as { name?: string; code?: number } | null;
-  return e?.name === 'UserRejectedRequestError' || e?.code === 4001;
-}
 
 // The first screen of Simple with no wallet connected (plan task 7). "Create account" opens Base Account's own window
 // directly, the same connection as "Base" in the wallet list, which also signs in someone who has one; "I have a wallet"
@@ -37,7 +31,7 @@ export function StartScreen({ passkey, region }: { passkey: PasskeyName; region:
       region={region}
       onCreate={baseAccount ? () => connect({ connector: baseAccount, chainId: base.id }) : undefined}
       onWallet={openConnectModal}
-      state={isPending ? 'waiting' : !error ? 'idle' : isDeclined(error) ? 'closed' : 'failed'}
+      state={isPending ? 'waiting' : !error ? 'idle' : isDecline(error) ? 'closed' : 'failed'}
     />
   );
 }
