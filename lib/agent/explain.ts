@@ -41,6 +41,28 @@ const FORBIDDEN: RegExp[] = [
 /** Any Markdown at all: emphasis, code, headings, links, list bullets. The page shows plain text. */
 const MARKDOWN = /[*_`#]|\[[^\]]*\]\([^)]*\)|^\s*(?:[-•]|\d+\.)\s/m;
 
+const IN_LIMIT = /\b(?:inside|within|under|fits|meets|satisfies|passes)\s+(?:your|the|its|their|that|this|a)\s(?:[^.;!?]|\.\d){0,40}?\blimit\b/gi;
+const SIDE = /\b(?:(below|lower\s+than|cheaper|discount|level\s+with)|above|higher\s+than|premium|more\s+than)\b/gi;
+/** Another limit is meant: the cost to trade, the budget or the earnings wait. */
+const OTHER_LIMIT = /\b(?:costs?|fees?|spend|spent|budget|to\s+trade|earnings|reports?|days?)\b|\$/i;
+/** A reply that calls a token below its reference price "inside" the limit on paying more: "0.73% below the last close, which is
+ *  inside your 0.50% limit" (the owner's paid call, 2026-12-26). The nearest side named before the limit decides (any, after
+ *  "both" or "all"), else the one after it in the same sentence. Only ever swaps in the fixed words, so it may be strict. */
+export function saysBelowInLimit(text: string): boolean {
+  return [...text.matchAll(IN_LIMIT)].some((m) => {
+    const after = text.slice(m.index + m[0].length).split(/[;!?]|\.(?!\d)/)[0].slice(0, 80);
+    if (OTHER_LIMIT.test(m[0]) || OTHER_LIMIT.test(after.slice(0, 30))) return false;
+    const before = text.slice(Math.max(0, m.index - 200), m.index);
+    const sides = [...before.matchAll(SIDE)];
+    const last = sides.at(-1);
+    if (last) {
+      if (OTHER_LIMIT.test(before.slice(last.index))) return false;
+      return !!last[1] || (/\b(?:both|all|each)\b/i.test(before.slice(last.index)) && sides.some((s) => s[1]));
+    }
+    return !OTHER_LIMIT.test(before.split(/[;!?]|\.(?!\d)/).at(-1)!) && !![...after.matchAll(SIDE)][0]?.[1];
+  });
+}
+
 /** The checks a reply must pass to be shown; null if it fails any. Exported for tests. */
 export function acceptExplanation(text: string, stopReason: string | null): string | null {
   if (stopReason !== 'end_turn') return null;
@@ -49,6 +71,7 @@ export function acceptExplanation(text: string, stopReason: string | null): stri
   if (!/[.!?]["”’)]?$/.test(t)) return null;
   if (FORBIDDEN.some((re) => re.test(t))) return null;
   if (MARKDOWN.test(t)) return null;
+  if (saysBelowInLimit(t)) return null;
   return t;
 }
 

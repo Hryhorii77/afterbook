@@ -22,7 +22,7 @@ vi.mock('@anthropic-ai/sdk', () => {
   return { default: FakeAnthropic };
 });
 
-import { acceptExplanation, planFacts } from '../lib/agent/explain';
+import { acceptExplanation, planFacts, saysBelowInLimit } from '../lib/agent/explain';
 import type { Plan, PlanInput } from '../lib/agent/plan';
 
 const good = 'Two buys pass your limits: NVDAc and AAPLc at $500 each. Nothing is bought until you review each buy and sign it in your own wallet.';
@@ -126,5 +126,34 @@ describe('explainPlan', () => {
     reply.stop = 'end_turn';
     reply.fail = true;
     expect(await m.explainPlan(plan, input)).toEqual({ text: null, why: 'claude-error' });
+  });
+});
+
+describe('a gap below the reference price is never "inside" the limit on paying more', () => {
+  it('refuses it, however it is put', () => {
+    for (const t of [
+      // The owner's paid call, 2026-12-26.
+      'The token trades about 0.73% (72.9 basis points) below the last regular cash close, which is inside your 0.50% limit, so it can be reviewed for a $100 buy.',
+      'NVDAc trades 0.73% below the last close. That is well within your 0.50% premium limit.',
+      'NVDAc is at a 0.73% discount to the close, under your 0.50% limit.',
+      'NVDAc is inside your 0.50% limit, trading 0.73% below the last close.',
+      'NVDAc trades 0.73% below the close and AAPLc 0.10% above it, both within the 0.50% limit.',
+      'AAPLc costs 0.02% to trade. NVDAc trades level with the close, which meets your 0.50% limit.',
+    ]) {
+      expect(saysBelowInLimit(t), t).toBe(true);
+      expect(acceptExplanation(`${t} Nothing is bought until you review each buy and sign it.`, 'end_turn'), t).toBeNull();
+    }
+  });
+  it('keeps what is right', () => {
+    for (const t of [
+      'AAPLc trades 0.10% above the last close, inside your 0.50% limit.',
+      'NVDAc trades 0.73% below the close, while AAPLc is 0.10% above it, inside your 0.50% limit.',
+      'NVDAc trades 0.73% below the last close. Your 0.50% limit is only for paying more than that close.',
+      'NVDAc trades 0.73% below the last close and passes your limits.',
+      'NVDAc trades 0.73% below the last close, and a $100 buy costs about 0.02%, within your 0.30% limit.',
+      'NVDAc trades 0.73% below the last close. It also fits within your 0.30% limit on trading costs.',
+      'BILIc trades 9.0% below the last close, over the 3.0% limit either way.',
+    ])
+      expect(saysBelowInLimit(t), t).toBe(false);
   });
 });
