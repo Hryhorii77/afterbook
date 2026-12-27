@@ -10,7 +10,10 @@ import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { Strings } from '@/lib/i18n/en';
 import { usd, usdExact } from '@/lib/format';
 import { simpleName } from '@/lib/stocks/simpleStocks';
-import { buyChoices, type PriceCheck, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '@/lib/swap/simpleTrade';
+import { buyChoices, centsOf, type PriceCheck, rawForUsd, sellForUsd, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '@/lib/swap/simpleTrade';
+import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
+import { routeGasOf } from '@/lib/swap/dryRun';
+import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 import { useLang } from '../layout/Lang';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash } from '../swap/swapClient';
@@ -31,13 +34,15 @@ import {
   useReviewedSwap,
   useTokenBalance,
 } from '../swap/useSwapWallet';
+import { useEthBalance, useEthPrice, useEthReserve } from '../swap/useEthPay';
 import { BASE_ACCOUNT_ID } from './StartScreen';
 
 // Simple's Buy and Sell (plan task 8): the same trade as Pro's SwapPanel in plain words. The amount, then the exact numbers
 // with the legal tick box, then one button. Every step that touches money is Pro's own (useSwapWallet.ts): the build and its
 // checks on the server and in the browser, the exact approval, the dry run, the Builder Code and the caps. This file only
 // chooses an amount and words. The price limit is always the default 0.5% (SLIPPAGE_BPS): one saved in Pro would rule here
-// with nothing on screen to show it or change it.
+// with nothing on screen to show it or change it. Amounts are dollars everywhere: a sale's and an ETH buy's become tokens or
+// ETH once, when typed, so a moving price never changes the trade behind a card.
 
 const SELL_PARTS = [25, 50, 100];
 
@@ -49,6 +54,7 @@ function knownError(msg: string, text: Strings['simple']['trade'], name: string)
   if (msg === TX_UNKNOWN || msg === SWAP_REPLACED) return text.unknown;
   if (msg === ROUTE_WOULD_FAIL) return text.wouldFail;
   if (msg === ROUTE_WOULD_FAIL_AFTER_APPROVAL) return text.wouldFailApproved;
+  if (/ETH price|sequencer/.test(msg)) return text.ethPriceFailed;
   if (msg.startsWith('The price moved since you reviewed it')) return text.moved;
   if (/limited to/.test(msg)) return text.tooBig(name);
   return null;
@@ -91,17 +97,35 @@ export function SimpleSwap({
 
   const { balance, refetchBalance } = useTokenBalance(buying ? USDC.address : stock.tokenAddress);
   const { refetchBalance: refetchHeld } = useTokenBalance(stock.tokenAddress);
-  // A buy's amount is typed or tapped in dollars; a sale's is a part of what the wallet holds, fixed when it is tapped.
+  // Paying with ETH: Pro's own path (lib/swap/ethPay.ts), behind the same switch.
+  const ethAllowed = ethBuysEnabled() && buying;
+  const [payWith, setPayWith] = useState<'USDC' | 'ETH'>('USDC');
+  const payEth = ethAllowed && payWith === 'ETH';
+  const { ethBalance, refetchEth } = useEthBalance(payEth);
+  const { ethUsd, failed: ethPriceFailed } = useEthPrice(payEth);
+  const [wei, setWei] = useState<bigint | null>(null);
+  // The amount in dollars, typed or tapped. A sale's `part` is the tokens it stands for (`percent` when a part was tapped).
   const [dollars, setDollars] = useState('');
-  const [part, setPart] = useState<{ percent: number; raw: bigint; of: bigint; account?: string } | null>(null);
-  const amountIn = buying ? parseAmount(dollars, USDC.decimals) : part && part.raw > BigInt(0) ? part.raw : null;
+  const [part, setPart] = useState<{ percent: number | null; raw: bigint; of: bigint; account?: string } | null>(null);
+  /** A token's price, which a sale's dollars need; without a fresh one only the parts can be tapped. */
+  const tokenUsd = !buying && !delayed && row.tokenUsd ? row.tokenUsd : null;
+  const amountIn = payEth ? wei : buying ? parseAmount(dollars, USDC.decimals) : part && part.raw > BigInt(0) ? part.raw : null;
   const amountKey = amountIn?.toString() ?? '';
-  const belowMin = buying && amountIn !== null && amountIn < BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals);
-  const overBalance = amountIn !== null && balance !== undefined && amountIn > balance;
+  const belowMin = buying && amountIn !== null && Number(dollars) < SIMPLE_MIN_BUY_USD;
+  const paying = payEth ? ethBalance : balance;
+  const overBalance = amountIn !== null && paying !== undefined && amountIn > paying;
+  const typeDollars = (next: string) => {
+    setDollars(next);
+    if (payEth) setWei(ethUsd ? rawForUsd(next, ethUsd, 18) : null);
+    if (!buying) {
+      const raw = tokenUsd && balance !== undefined ? sellForUsd(next, tokenUsd, balance, stock.decimals) : null;
+      setPart(raw !== null && balance !== undefined ? { percent: null, raw, of: balance, account: address } : null);
+    }
+  };
   const buyOff = noMarket && buying;
-  const { quote: liveQuote, quoteError } = useLiveQuote(amountKey && !belowMin && !buyOff ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}` : null);
+  const { quote: liveQuote, quoteError, clearQuote } = useLiveQuote(amountKey && !belowMin && !buyOff ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}${payEth ? '&payWith=ETH' : ''}` : null);
   // The preview can still be the last amount's for a moment.
-  const quote = liveQuote && liveQuote.amountIn === amountKey && liveQuote.side === side ? liveQuote : null;
+  const quote = liveQuote && liveQuote.amountIn === amountKey && liveQuote.side === side && (liveQuote.payWith === 'ETH') === payEth ? liveQuote : null;
 
   // Shares, or the tokens themselves when shares per token couldn't be read: never a blank next to a button that trades.
   const sharesText = (raw: string | bigint) => {
@@ -112,9 +136,9 @@ export function SimpleSwap({
   /** The wallet has sent this trade and nothing says it failed: any error from here on leaves its outcome unknown. */
   const sent = useRef(false);
   const words = (msg: string) => (sent.current ? text.unknown : knownError(msg, text, name));
-  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, canBatch, hasLeft } = useReviewedSwap({
+  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, canBatch, hasLeft } = useReviewedSwap({
     oneSignature: true,
-    build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps: SLIPPAGE_BPS, source: 'stock' }),
+    build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps: SLIPPAGE_BPS, source: 'stock', ...(payEth ? { payWith: 'ETH' } : {}) }),
     sameTrade: (tx, reviewed) => tx.quote.amountIn === reviewed.quote.amountIn && tx.quote.symbol === reviewed.quote.symbol && tx.quote.side === reviewed.quote.side && tx.tokenIn === reviewed.tokenIn,
     texts: {
       declined: text.declined,
@@ -137,9 +161,11 @@ export function SimpleSwap({
       const said = buying ? text.bought(sharesText(tx.quote.amountOut), name) : text.sold(usdcFigure(tx.quote.amountOut), name);
       setDone({ hash, text: said });
       setDollars('');
+      setWei(null);
       setPart(null);
       notify({ kind: 'tx', tone: 'success', title: buying ? text.boughtTitle(name) : text.soldTitle(name), body: said, stay: hasLeft() });
       void refetchBalance();
+      if (payEth) void refetchEth();
       void refetchHeld();
       void logSwapHash(hash);
     },
@@ -147,15 +173,21 @@ export function SimpleSwap({
   useBusySignal(busy !== null, onBusy);
 
   // A card is only good for the amount and account it was built for, and not once the pool has emptied.
-  useEffect(() => setReview(null), [amountKey, address, setReview]);
+  useEffect(() => setReview(null), [amountKey, payEth, address, setReview]);
   useEffect(() => {
     if (buyOff && busy === null) setReview(null);
   }, [buyOff, busy, setReview]);
 
   // A tapped part is of one wallet's holding: another account, or more tokens arriving, and it is no longer that part.
   useEffect(() => {
-    if (busy === null) setPart((p) => (p && (p.of !== balance || p.account !== address) ? null : p));
-  }, [balance, address, busy]);
+    if (busy !== null || !part || (part.of === balance && part.account === address)) return;
+    setPart(null);
+    setDollars('');
+  }, [balance, address, busy, part]);
+  // A part tapped while the price was missing gets its dollars once there is one: never "$0" beside a real amount.
+  useEffect(() => {
+    if (part && !dollars && tokenUsd) setDollars((centsOf(part.raw, tokenUsd, stock.decimals) / 100).toFixed(2));
+  }, [part, dollars, tokenUsd, stock.decimals]);
   // The prices the card was built beside: its quote stands still, so its cost must not move with the live price.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cardRow = useMemo(() => ({ row, delayed }), [review]);
@@ -163,8 +195,20 @@ export function SimpleSwap({
   // Base Account takes its network fee in USDC. Asked of the wallet itself, not of `canBatch`: other wallets batch too and
   // pay in ETH, and `canBatch` is false for Base Account as well until its capabilities are read, or if that fails.
   const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
-  const spendable = balance === undefined ? undefined : isBaseAccount ? afterFeeReserve(balance) : balance;
-  const noFeeRoom = buying && isBaseAccount && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
+  const ethReserve = useEthReserve(payEth, routeGasOf(quote?.routeGas));
+  /** What can be spent, in raw USDC: an ETH balance at the ETH price, less the fee's ETH (Base Account pays its in USDC). */
+  const spendable = payEth
+    ? ethBalance === undefined || !ethUsd
+      ? undefined
+      : BigInt(centsOf(isBaseAccount ? ethBalance : ethAfterReserve(ethBalance, ethReserve), ethUsd, 18)) * BigInt(10 ** (USDC.decimals - 2))
+    : balance === undefined
+      ? undefined
+      : isBaseAccount
+        ? afterFeeReserve(balance)
+        : balance;
+  // Notes only, as in Pro: the dry run and the wallet decide.
+  const ethShort = payEth && !isBaseAccount && amountIn !== null && ethBalance !== undefined && amountIn <= ethBalance && amountIn + ethReserve > ethBalance;
+  const noFeeRoom = buying && !payEth && isBaseAccount && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
   // On what can be spent, so $5.00 in a wallet that pays its fee in USDC still says to add a little.
   const cantAfford = buying && spendable !== undefined && spendable < BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals);
   const confirmLabel = isBaseAccount && passkey === 'faceId' ? text.confirmFaceId[side] : isBaseAccount && passkey === 'fingerprint' ? text.confirmFingerprint[side] : buying ? text.buyName(name) : text.sellName(name);
@@ -176,10 +220,10 @@ export function SimpleSwap({
   };
   const facts = (q: SwapQuote, minOut?: string) => (
     <dl className="simple-facts">
-      {minOut !== undefined && (
+      {(minOut !== undefined || !buying || payEth) && (
         <div>
           <dt>{buying ? text.youPay : text.youSell}</dt>
-          <dd>{buying ? usdcFigure(q.amountIn) : sharesText(q.amountIn)}</dd>
+          <dd>{q.payWith === 'ETH' ? `${usd(q.amountInUsd)} · ${fmt(q.amountIn, 18, 6)} ETH` : buying ? usdcFigure(q.amountIn) : sharesText(q.amountIn)}</dd>
         </div>
       )}
       <div>
@@ -203,7 +247,20 @@ export function SimpleSwap({
     </dl>
   );
 
+  const tapPart = (percent: number) => {
+    if (balance === undefined) return;
+    const raw = sellPart(balance, percent);
+    setPart({ percent, raw, of: balance, account: address });
+    setDollars(tokenUsd ? (centsOf(raw, tokenUsd, stock.decimals) / 100).toFixed(2) : '');
+  };
   const nothing = !buying && balance === BigInt(0);
+  const have = () => {
+    if (payEth) return ethPriceFailed ? text.ethPriceFailed : ethBalance === undefined || !ethUsd ? text.reading : text.youHave(`${usd(centsOf(ethBalance, ethUsd, 18) / 100)} · ${fmt(ethBalance, 18, 6)} ETH`);
+    if (balance === undefined) return text.reading;
+    if (nothing) return text.nothingToSell(name);
+    if (buying) return text.youHave(usdcFigure(balance));
+    return text.youHave(tokenUsd ? `${usd(centsOf(balance, tokenUsd, stock.decimals) / 100)} · ${sharesText(balance)}` : sharesText(balance));
+  };
 
   return (
     <div className="simple-swap" lang={lang}>
@@ -215,7 +272,7 @@ export function SimpleSwap({
           <p className="geo-note">
             {text.costNote}
             {!isBaseAccount && ` ${text.ethFee}`}
-            {!canBatch && ` ${text.twoSteps}`}
+            {!canBatch && !payEth && ` ${text.twoSteps}`}
           </p>
           {eligibility}
           <button type="button" className="btn simple-wide-btn" onClick={() => {
@@ -231,7 +288,30 @@ export function SimpleSwap({
         </>
       ) : (
         <>
-          {buying ? (
+          {ethAllowed && (
+            <div className="carry-direction-toggle swap-side-toggle simple-pay" role="group" aria-label={text.payWith}>
+              {(['USDC', 'ETH'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={payWith === p}
+                  className={payWith === p ? 'carry-direction-tab carry-direction-tab-active' : 'carry-direction-tab'}
+                  onClick={() => {
+                    if (p === payWith) return;
+                    setPayWith(p);
+                    setDollars('');
+                    setWei(null);
+                    clearQuote();
+                    if (said === text.ethPriceFailed) reset();
+                  }}
+                  disabled={busy !== null}
+                >
+                  {p === 'USDC' ? text.dollars : 'ETH'}
+                </button>
+              ))}
+            </div>
+          )}
+          {buying || (tokenUsd && !nothing) ? (
             <label className="simple-amount">
               <span aria-hidden="true">$</span>
               <input
@@ -242,25 +322,25 @@ export function SimpleSwap({
                 style={{ width: `${Math.max(1, dollars.length) + 0.3}ch` }}
                 onChange={(e) => {
                   const next = e.target.value.replace(',', '.').replace(/[^0-9.]/g, '');
-                  if (/^\d{0,6}(\.\d{0,2})?$/.test(next)) setDollars(next);
+                  if (/^\d{0,6}(\.\d{0,2})?$/.test(next)) typeDollars(next);
                 }}
-                disabled={busy !== null}
+                disabled={busy !== null || (payEth && !ethUsd) || (!buying && balance === undefined)}
               />
             </label>
           ) : (
             <p className="simple-amount">{sharesText(part?.raw ?? BigInt(0))}</p>
           )}
-          <p className="simple-have">{balance === undefined ? text.reading : nothing ? text.nothingToSell(name) : text.youHave(buying ? usdcFigure(balance) : sharesText(balance))}</p>
+          <p className="simple-have">{have()}</p>
           <div className="simple-choices" role="group" aria-label={text.choices}>
             {buying
               ? buyChoices(spendable).map((n) => (
-                  <button key={n} type="button" className={`preset-btn${dollars === String(n) ? ' preset-btn-active' : ''}`} aria-pressed={dollars === String(n)} onClick={() => setDollars(String(n))} disabled={busy !== null}>
+                  <button key={n} type="button" className={`preset-btn${dollars === String(n) ? ' preset-btn-active' : ''}`} aria-pressed={dollars === String(n)} onClick={() => typeDollars(String(n))} disabled={busy !== null || (payEth && !ethUsd)}>
                     {usdExact(n)}
                   </button>
                 ))
               : !nothing &&
                 SELL_PARTS.map((n) => (
-                  <button key={n} type="button" className={`preset-btn${part?.percent === n ? ' preset-btn-active' : ''}`} aria-pressed={part?.percent === n} onClick={() => balance !== undefined && setPart({ percent: n, raw: sellPart(balance, n), of: balance, account: address })} disabled={busy !== null || !balance}>
+                  <button key={n} type="button" className={`preset-btn${part?.percent === n ? ' preset-btn-active' : ''}`} aria-pressed={part?.percent === n} onClick={() => tapPart(n)} disabled={busy !== null || !balance}>
                     {n === 100 ? text.all : `${n}%`}
                   </button>
                 ))}
@@ -268,9 +348,12 @@ export function SimpleSwap({
           {belowMin && !cantAfford && <p className="geo-note">{text.min(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
           {overBalance && !cantAfford && <p className="geo-note">{text.tooMuch}</p>}
           {noFeeRoom && !cantAfford && <p className="geo-note">{text.keepFee}</p>}
+          {ethShort && !cantAfford && <p className="geo-note">{text.keepEth}</p>}
+          {payEth && cantAfford && <p className="geo-note">{text.ethTooLittle(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
+          {payEth && isBaseAccount && balance !== undefined && balance < USDC_FEE_RESERVE_RAW && <p className="geo-note">{text.ethFeeInUsdc}</p>}
           {quote && !overBalance && facts(quote)}
-          {quoteError && amountKey && !belowMin && <p className="geo-note">{/limited to/.test(quoteError) ? text.tooBig(name) : text.priceFailed}</p>}
-          {cantAfford && address && busy === null && <AddUsdc address={address} refetch={refetchBalance} feeShort={balance !== undefined && balance >= BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals)} />}
+          {quoteError && amountKey && !belowMin && !overBalance && <p className="geo-note">{/limited to/.test(quoteError) ? text.tooBig(name) : text.priceFailed}</p>}
+          {cantAfford && !payEth && address && busy === null && <AddUsdc address={address} refetch={refetchBalance} feeShort={balance !== undefined && balance >= BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals)} />}
           {/* Also while a trade is with the wallet: buying with everything leaves a balance under the minimum. */}
           {(busy !== null || (!cantAfford && !nothing)) && (
             <button
