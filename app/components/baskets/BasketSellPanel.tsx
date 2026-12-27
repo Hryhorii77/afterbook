@@ -443,7 +443,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
       )}
       {approvedLeft && !ranOnOther && !busy && (
         <p className="geo-note">
-          The router may still be approved to spend {fmt(approvedLeft.amountIn, stockOf(approvedLeft.symbol).decimals)} {approvedLeft.symbol} from your wallet.
+          The router may still be approved to spend {fmt(approvedLeft.amountIn, stockOf(approvedLeft.symbol).decimals)} {approvedLeft.symbol} from your wallet.{' '}
           {approvedLeft.symbol === unknownSymbol ? 'You' : 'Selling the rest uses it, or you'} can revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
         </p>
       )}
