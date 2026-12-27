@@ -181,6 +181,7 @@ export function BasketBuyPanel({
     run('rebuild', async () => {
       if (!address || !review) return;
       await wallet.ensureBase();
+      setRunAccount(address);
       setRest(null);
       setApprovedFor(null);
       setMaybeSent(false);
@@ -411,6 +412,7 @@ export function BasketBuyPanel({
   // The stopped run was another account's (the wallet switched since): its leftovers aren't this account's to use.
   const ranOnOther = runAccount !== null && !!address && runAccount.toLowerCase() !== address.toLowerCase();
   const notBought = (rest ?? []).filter((l) => l.symbol !== unknownSymbol);
+  const unknownNote = unknownSymbol ? `${unknownSymbol} was sent, but its outcome couldn’t be read: check your wallet activity before buying it again. ` : '';
   const bought = progress?.filter((p) => p.status === 'done') ?? [];
   const reviewTotal = review?.legs.reduce((s, l) => s + l.plan.amountIn, BigInt(0)) ?? BigInt(0);
   const feeBps = review?.legs[0]?.tx.quote.feeBps ?? 0;
@@ -526,7 +528,7 @@ export function BasketBuyPanel({
                 </>
               ) : p.status === 'sending' ? (
                 'in progress'
-              ) : (unknownSymbol ? p.symbol === unknownSymbol : maybeSent && oneSignature) ? (
+              ) : (unknownSymbol ? p.symbol === unknownSymbol : maybeSent) ? (
                 'not confirmed yet'
               ) : (
                 'not bought'
@@ -536,6 +538,11 @@ export function BasketBuyPanel({
         </ul>
       )}
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
+      {ranOnOther && !review && !busy && maybeSent && !unknownSymbol && (
+        <p className="geo-note">
+          That basket was sent from your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}, and its outcome couldn’t be read: check that account’s activity before buying again.
+        </p>
+      )}
       {ranOnOther && !review && !busy && (rest?.length || approvedFor) && (
         <p className="geo-note">
           That run was on your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}. {bought.length > 0 ? 'It holds what was bought above. ' : ''}
@@ -553,7 +560,7 @@ export function BasketBuyPanel({
       )}
       {rest && rest.length > 0 && !ranOnOther && !review && noRest && (bought.length > 0 || maybeSent) && (
         <p className="geo-note">
-          {bought.length > 0 ? 'You hold what was bought above. ' : ''}Not bought this run: {rest.map((l) => l.symbol).join(', ')}. A rule run is one buy, so the rest
+          {bought.length > 0 ? 'You hold what was bought above. ' : ''}{unknownNote}{notBought.length > 0 ? `Not bought this run: ${notBought.map((l) => l.symbol).join(', ')}. ` : ''}A rule run is one buy, so the rest
           isn’t bought now; the next run tops up again. The router may still be approved to spend that USDC; you can revoke it on{' '}
           <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
         </p>
@@ -578,15 +585,18 @@ export function BasketBuyPanel({
       {rest && rest.length > 0 && !ranOnOther && !review && !noRest && (
         <>
           <p className="geo-note">
-            {bought.length > 0 ? `You hold what was bought above. ` : ''}Not bought: {rest.map((l) => `${l.symbol} (${fmt(l.amountIn, USDC.decimals, 2)} USDC)`).join(', ')}. The
-            router may still be approved to spend that USDC from your wallet; buying the rest uses it, or you can revoke it on{' '}
+            {bought.length > 0 ? `You hold what was bought above. ` : ''}{unknownNote}
+            {notBought.length > 0 ? `Not bought: ${notBought.map((l) => `${l.symbol} (${fmt(l.amountIn, USDC.decimals, 2)} USDC)`).join(', ')}. ` : ''}The
+            router may still be approved to spend that USDC from your wallet; {notBought.length > 0 ? 'buying the rest uses it, or ' : ''}you can revoke it on{' '}
             <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
           </p>
-          <div className="basket-row">
-            <button type="button" className="btn" onClick={() => startReview(rest)} disabled={busy !== null || hasEmpty(rest)}>
-              {label ?? 'Review the rest'}
-            </button>
-          </div>
+          {notBought.length > 0 && (
+            <div className="basket-row">
+              <button type="button" className="btn" onClick={() => startReview(notBought)} disabled={busy !== null || hasEmpty(notBought)}>
+                {label ?? 'Review the rest'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

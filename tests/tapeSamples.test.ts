@@ -67,6 +67,7 @@ describe('a stock whose shares per token can’t be read', () => {
     fx.shares = BigInt(8e18);
     const r = await snd();
     expect(r.onchainMidUsd).toBeCloseTo(90, 3);
+    expect(r.tokenUsd).toBeCloseTo(720, 2);
     expect(Math.abs(r.basisBp!)).toBeLessThan(1);
     expect(fx.checked.length).toBeGreaterThan(0);
   });
@@ -74,11 +75,13 @@ describe('a stock whose shares per token can’t be read', () => {
     const r = await snd();
     expect([r.onchainMidUsd, r.basisBp, r.noMarket]).toEqual([null, null, false]);
     expect(r.depthUsd).toBeCloseTo(1_220_000, -2);
+    expect(r.tokenUsd).toBeCloseTo(720, 2); // a token's own price is still right: Portfolio's values and the loan line use it
     expect(fx.checked).toEqual([]); // the assumed 1.0 is not saved or messaged as a real change
   });
   it('still counts as no market when its pool is empty', async () => {
     fx.usdc = BigInt(100e6);
-    expect((await snd()).noMarket).toBe(true);
+    const r = await snd();
+    expect([r.noMarket, r.tokenUsd]).toEqual([true, null]);
   });
   it('gets no estimate from the calculators either', async () => {
     const { getBuyQuoter } = await import('../lib/market/lotQuote');

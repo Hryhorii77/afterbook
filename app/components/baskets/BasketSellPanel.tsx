@@ -121,6 +121,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
     run('rebuild', async () => {
       if (!address || !review) return;
       await wallet.ensureBase();
+      setRunAccount(address);
       setRest(null);
       setApprovedLeft(null);
       setMaybeSent(false);
@@ -415,7 +416,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
                 </>
               ) : p.status === 'sending' ? (
                 'in progress'
-              ) : (unknownSymbol ? p.symbol === unknownSymbol : maybeSent && oneSignature) ? (
+              ) : (unknownSymbol ? p.symbol === unknownSymbol : maybeSent) ? (
                 'not confirmed yet'
               ) : (
                 'not sold'
@@ -425,6 +426,11 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         </ul>
       )}
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
+      {ranOnOther && !review && !busy && maybeSent && !unknownSymbol && (
+        <p className="geo-note">
+          That basket was sent from your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}, and its outcome couldn’t be read: check that account’s activity before selling again.
+        </p>
+      )}
       {ranOnOther && !review && !busy && rest && rest.length > 0 && (
         <p className="geo-note">
           That run was on your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}. {sold.length > 0 ? 'The USDC from what was sold above is there. ' : ''}
@@ -438,20 +444,23 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
       {approvedLeft && !ranOnOther && !busy && (
         <p className="geo-note">
           The router may still be approved to spend {fmt(approvedLeft.amountIn, stockOf(approvedLeft.symbol).decimals)} {approvedLeft.symbol} from your wallet.
-          Selling the rest uses it, or you can revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
+          {approvedLeft.symbol === unknownSymbol ? 'You' : 'Selling the rest uses it, or you'} can revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
         </p>
       )}
       {rest && rest.length > 0 && !ranOnOther && !review && (
         <>
           <p className="geo-note">
-            {sold.length > 0 ? 'The USDC from what was sold above is in your wallet. ' : ''}Not sold:{' '}
-            {rest.map((l) => `${fmt(l.amountIn, stockOf(l.symbol).decimals)} ${l.symbol}`).join(', ')}.
+            {sold.length > 0 ? 'The USDC from what was sold above is in your wallet. ' : ''}
+            {unknownSymbol ? `${unknownSymbol} was sent, but its outcome couldn’t be read: check your wallet activity before selling it again. ` : ''}
+            {notSold.length > 0 ? `Not sold: ${notSold.map((l) => `${fmt(l.amountIn, stockOf(l.symbol).decimals)} ${l.symbol}`).join(', ')}.` : ''}
           </p>
-          <div className="basket-row">
-            <button type="button" className="btn" onClick={() => startReview(rest)} disabled={busy !== null}>
-              {label ?? 'Review the rest'}
-            </button>
-          </div>
+          {notSold.length > 0 && (
+            <div className="basket-row">
+              <button type="button" className="btn" onClick={() => startReview(notSold)} disabled={busy !== null}>
+                {label ?? 'Review the rest'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>
