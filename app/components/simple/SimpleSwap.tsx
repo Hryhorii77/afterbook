@@ -11,7 +11,7 @@ import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { Strings } from '@/lib/i18n/en';
 import { usd, usdExact } from '@/lib/format';
 import { simpleName } from '@/lib/stocks/simpleStocks';
-import { buyChoices, centsOf, type PriceCheck, rawForUsd, sellForUsd, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '@/lib/swap/simpleTrade';
+import { buyChoices, centsOf, offTyped, type PriceCheck, rawForUsd, sellForUsd, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '@/lib/swap/simpleTrade';
 import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
@@ -43,7 +43,7 @@ import { BASE_ACCOUNT_ID } from './StartScreen';
 // checks on the server and in the browser, the exact approval, the dry run, the Builder Code and the caps. This file only
 // chooses an amount and words. The price limit is always the default 0.5% (SLIPPAGE_BPS): one saved in Pro would rule here
 // with nothing on screen to show it or change it. Amounts are dollars everywhere: a sale's and an ETH buy's become tokens or
-// ETH once, when typed, so a moving price never changes the trade behind a card.
+// ETH when typed, and again if the price moves before the review: never behind a card.
 
 const SELL_PARTS = [25, 50, 100];
 
@@ -120,7 +120,7 @@ export function SimpleSwap({
     if (payEth) setWei(ethUsd ? rawForUsd(next, ethUsd, 18) : null);
     if (!buying) {
       const raw = tokenUsd && balance !== undefined ? sellForUsd(next, tokenUsd, balance, stock.decimals) : null;
-      setPart(raw !== null && balance !== undefined ? { percent: null, raw, of: balance, account: address } : null);
+      setPart(raw !== null && balance !== undefined ? { percent: raw === balance ? 100 : null, raw, of: balance, account: address } : null);
     }
   };
   const buyOff = noMarket && buying;
@@ -185,10 +185,23 @@ export function SimpleSwap({
     setPart(null);
     setDollars('');
   }, [balance, address, busy, part]);
-  // A part tapped while the price was missing gets its dollars once there is one: never "$0" beside a real amount.
+  // The box and the amount behind it stay the same money as the price moves or comes back after a gap: typed dollars get a
+  // new amount, a tapped part gets new dollars. Never under a card or a trade.
   useEffect(() => {
-    if (part && !dollars && tokenUsd) setDollars((centsOf(part.raw, tokenUsd, stock.decimals) / 100).toFixed(2));
-  }, [part, dollars, tokenUsd, stock.decimals]);
+    if (review || busy !== null) return;
+    if (payEth && ethUsd && dollars) {
+      const next = rawForUsd(dollars, ethUsd, 18);
+      if (next !== wei && (wei === null || offTyped(wei, dollars, ethUsd, 18))) setWei(next);
+    }
+    if (!part || !tokenUsd) return;
+    if (part.percent !== null) {
+      const cents = centsOf(part.raw, tokenUsd, stock.decimals);
+      if (!dollars || Math.round(Number(dollars) * 100) !== cents) setDollars((cents / 100).toFixed(2));
+    } else if (dollars && offTyped(part.raw, dollars, tokenUsd, stock.decimals)) {
+      const next = sellForUsd(dollars, tokenUsd, part.of, stock.decimals);
+      if (next !== null && next !== part.raw) setPart({ ...part, raw: next, percent: next === part.of ? 100 : null });
+    }
+  }, [review, busy, payEth, ethUsd, dollars, wei, part, tokenUsd, stock.decimals]);
   // The prices the card was built beside: its quote stands still, so its cost must not move with the live price.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cardRow = useMemo(() => ({ row, delayed }), [review]);

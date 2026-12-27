@@ -42,6 +42,10 @@ export function sellForUsd(dollars: string, tokenUsd: number, balance: bigint, d
   return raw !== null && Math.round(Number(dollars) * 100) === centsOf(balance, tokenUsd, decimals) ? balance : raw;
 }
 
+/** The price has moved enough since `raw` was worked out (0.5%) that it no longer stands for the dollars typed. */
+export const offTyped = (raw: bigint, dollars: string, unitUsd: number, decimals: number): boolean =>
+  Math.abs(((Number(raw) / 10 ** decimals) * unitUsd) / Number(dollars) - 1) > 0.005;
+
 /** Shares per token when it is known: a wallet counts tokens, people count shares (after a split one token is several). */
 export const sharesPerToken = (row: TapeRow): number | null => (row.multiplierRead === false ? null : row.multiplier);
 

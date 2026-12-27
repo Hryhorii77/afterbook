@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
-import { buyChoices, centsOf, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { buyChoices, centsOf, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { acrossSplits, bucket, changeSince, chartLines } from '../lib/market/priceChart';
@@ -57,6 +57,11 @@ describe('amounts', () => {
     for (const empty of ['', '0', '0.', '.']) expect(rawForUsd(empty, 200, 18)).toBeNull();
     expect(rawForUsd('5', 0, 18)).toBeNull();
     for (const [d, price] of [['5', 187.31], ['19.99', 3_141.59], ['0.01', 87.79]] as const) expect((Number(rawForUsd(d, price, 18)) / 1e18) * price).toBeLessThanOrEqual(Number(d) * (1 + 1e-12));
+  });
+  it('typed dollars are worked out again only once the price has really moved', () => {
+    const wei = rawForUsd('100', 3_000, 18)!;
+    expect([3_000, 3_014, 2_986].some((p) => offTyped(wei, '100', p, 18))).toBe(false);
+    expect([3_016, 3_150, 2_850].every((p) => offTyped(wei, '100', p, 18))).toBe(true);
   });
   it('a sale for all the dollars shown sells all of it; more than that is more than the wallet has', () => {
     const held = BigInt('1579912345678901234');
