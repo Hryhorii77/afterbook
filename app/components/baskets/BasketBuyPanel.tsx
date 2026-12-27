@@ -126,6 +126,8 @@ export function BasketBuyPanel({
   const [rest, setRest] = useState<BasketLegAmount[] | null>(null);
   /** This run approved the router: if it then stops before every leg is bought, say what is left approved. */
   const [approvedFor, setApprovedFor] = useState<BasketLegAmount[] | null>(null);
+  /** The one stock whose swap was sent with an outcome that couldn't be read (one swap at a time): never told as not bought. */
+  const [unknownSymbol, setUnknownSymbol] = useState<string | null>(null);
   /** The account the last run was on: what it bought and approved is that account's. */
   const [runAccount, setRunAccount] = useState<string | null>(null);
   /** A swap was sent whose outcome couldn't be read (it may have bought): the run isn't "nothing bought". */
@@ -182,6 +184,7 @@ export function BasketBuyPanel({
       setRest(null);
       setApprovedFor(null);
       setMaybeSent(false);
+      setUnknownSymbol(null);
       // A review over a minute old: every leg rebuilt now and held to its card's "at least" figure, before
       // anything is signed. A fresher one is signed as reviewed (each swap's own minimum protects it).
       const stale = Date.now() - review.at > BATCH_FRESH_MS || review.account.toLowerCase() !== address.toLowerCase();
@@ -256,6 +259,7 @@ export function BasketBuyPanel({
       setRest(null);
       setApprovedFor(null);
       setMaybeSent(false);
+      setUnknownSymbol(null);
       // The approval's block, so each leg's gas measurement waits for a node that has it (sendSwap).
       let approvalBlock: bigint | undefined;
       if (allowance < total) {
@@ -344,6 +348,7 @@ export function BasketBuyPanel({
           const maybe = sentThis && !failedForSure ? (sentThis as Hex) : null;
           if (maybe) {
             setMaybeSent(true);
+            setUnknownSymbol(leg.symbol);
             onUnknown?.();
           }
           if (minedHashes.length || maybe) {
@@ -405,9 +410,7 @@ export function BasketBuyPanel({
   })();
   // The stopped run was another account's (the wallet switched since): its leftovers aren't this account's to use.
   const ranOnOther = runAccount !== null && !!address && runAccount.toLowerCase() !== address.toLowerCase();
-  /** Sent, but its outcome couldn't be read: never told as not bought. */
-  const unknownLeg = maybeSent ? progress?.find((p) => p.status === 'stopped')?.symbol : undefined;
-  const notBought = (rest ?? []).filter((l) => l.symbol !== unknownLeg);
+  const notBought = (rest ?? []).filter((l) => l.symbol !== unknownSymbol);
   const bought = progress?.filter((p) => p.status === 'done') ?? [];
   const reviewTotal = review?.legs.reduce((s, l) => s + l.plan.amountIn, BigInt(0)) ?? BigInt(0);
   const feeBps = review?.legs[0]?.tx.quote.feeBps ?? 0;
@@ -523,7 +526,7 @@ export function BasketBuyPanel({
                 </>
               ) : p.status === 'sending' ? (
                 'in progress'
-              ) : maybeSent && oneSignature ? (
+              ) : (unknownSymbol ? p.symbol === unknownSymbol : maybeSent && oneSignature) ? (
                 'not confirmed yet'
               ) : (
                 'not bought'
@@ -536,7 +539,7 @@ export function BasketBuyPanel({
       {ranOnOther && !review && !busy && (rest?.length || approvedFor) && (
         <p className="geo-note">
           That run was on your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}. {bought.length > 0 ? 'It holds what was bought above. ' : ''}
-          {unknownLeg ? `${unknownLeg} was sent, but its outcome couldn’t be read: check that account’s activity first. ` : ''}
+          {unknownSymbol ? `${unknownSymbol} was sent, but its outcome couldn’t be read: check that account’s activity first. ` : ''}
           {notBought.length ? `Not bought: ${notBought.map((l) => l.symbol).join(', ')}. ` : ''}The router may still be approved to spend{' '}
           {fmt((rest?.length ? rest : approvedFor ?? []).reduce((s, l) => s + l.amountIn, BigInt(0)), USDC.decimals, 2)} USDC from it. Switch back to that account to{' '}
           {noRest || !notBought.length ? '' : 'buy the rest, or to '}revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
