@@ -3,6 +3,7 @@ import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
 import { buyChoices, priceCheck, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { bucket, changeSince, chartLines } from '../lib/market/priceChart';
 import { sessionClose } from '../lib/market/marketClock';
@@ -40,6 +41,8 @@ describe('amounts', () => {
     expect(buyChoices(usdc(12.99))).toEqual([5, 10, 12]);
     expect(buyChoices(usdc(5))).toEqual([SIMPLE_MIN_BUY_USD]);
     expect(buyChoices(usdc(4.99))).toEqual([]);
+    expect(buyChoices(afterFeeReserve(usdc(5)))).toEqual([]); // Base Account's own fee: SimpleSwap then says to add money
+    expect(buyChoices(afterFeeReserve(usdc(5.05)))).toEqual([5]);
     expect(buyChoices(usdc(90_000))).toEqual([5, 10, 20, MAX_SWAP_USD]);
   });
   it('"All" sells exactly the balance, a part never more', () => {
@@ -97,6 +100,16 @@ describe('the chart', () => {
     expect(two.week.points[0]).toBeNull();
     expect(two.week.changePct).toBeNull();
     expect(chartLines([], now).day).toMatchObject({ changePct: null });
+  });
+  it('a stock split is not a crash, and a real fall still is', () => {
+    // Every 5 minutes, up a little each time, as the real samples are.
+    const steady = Array.from({ length: 600 }, (_, i) => ({ ts: now - (599 - i) * 300_000, priceUsd: 700 + i / 100 }));
+    const after = (part: number) => steady.map((s, i) => (i < 400 ? s : { ...s, priceUsd: s.priceUsd * part }));
+    const day = chartLines(after(1 / 8), now).day;
+    expect(Math.abs(day.changePct!)).toBeLessThan(1);
+    expect(day.points.every((p) => p != null && p > 85 && p < 90)).toBe(true);
+    expect(Math.abs(changeSince(after(5), now, 24 * HOUR)!)).toBeLessThan(1); // a reverse split
+    expect(changeSince(after(0.7), now, 24 * HOUR)).toBeLessThan(-25);
   });
   it('takes the last price before each slot ends', () => expect(bucket([{ ts: 1, priceUsd: 5 }, { ts: 6, priceUsd: 7 }], 0, 10, 5)).toEqual([5, 5, 7, 7, 7]));
   it('no change without a price near the start', () => expect(changeSince(every(20), now, 24 * HOUR)).toBeNull());

@@ -53,6 +53,8 @@ export const en = {
     rangeLabel: 'Chart period',
     changeIn: { day: 'in 24 hours', week: 'in a week', month: 'in a month' },
     chart: (name: string) => `${name} price`,
+    delayed: 'These prices are a few minutes old: new ones can’t be read right now.',
+    chartFailed: 'The chart can’t be read right now. Trying again.',
     noChart: 'No price history yet.',
     noMarket: (name: string) => `There is no real market for ${name} here yet, so it has no price and can’t be bought.`,
     check: {
@@ -131,6 +133,7 @@ export const en = {
       tooBig: (name: string) => `That is too much ${name} for one trade. Choose a smaller amount.`,
       priceFailed: 'The price can’t be read right now. Trying again every 15 seconds.',
       addTitle: 'Add money to buy',
+      addForFee: (min: string) => `A ${min} buy also needs about 5 cents for the network fee.`,
       addBody: 'Send USDC (digital dollars) to your address below, on the Base network only. Money sent as another coin or on another network can be lost.',
       addWait: 'Your balance updates here once it arrives.',
     },

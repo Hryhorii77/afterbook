@@ -12,33 +12,44 @@ const PAD = 8;
 export const signedPct = (n: number) => (Math.abs(n) < 0.05 ? '0.0%' : `${n > 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}%`);
 export const moveClass = (n: number) => (Math.abs(n) < 0.05 ? undefined : n > 0 ? 'basis-pos' : 'basis-neg');
 
-/** One stock's stored price lines, read again every 5 minutes (as often as they change); null while unread. */
-export function useChartLines(symbol: string): Record<ChartRange, ChartLine> | null {
-  const [got, setGot] = useState<{ symbol: string; lines: Record<ChartRange, ChartLine> } | null>(null);
+type Lines = Record<ChartRange, ChartLine>;
+
+/** One stock's stored price lines, read again every 5 minutes (as often as they change), or after 15 seconds while there
+ *  is none yet. `failed`: the first read hasn't worked so far. Null `symbol`: nothing to read. */
+export function useChartLines(symbol: string | null): { lines: Lines | null; failed: boolean } {
+  const [got, setGot] = useState<{ symbol: string; lines: Lines | null } | null>(null);
   useEffect(() => {
+    if (!symbol) return;
     let off = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let have = false;
     const load = async () => {
       try {
         const res = await fetch(`/api/price-chart?symbol=${symbol}`);
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!off && json.lines) setGot({ symbol, lines: json.lines });
+        const json = res.ok ? await res.json() : null;
+        if (off) return;
+        if (json?.lines) {
+          have = true;
+          setGot({ symbol, lines: json.lines });
+        } else if (!have) setGot({ symbol, lines: null });
       } catch {
-        // keep the last line
+        // A line already drawn stays.
+        if (!off && !have) setGot({ symbol, lines: null });
       }
+      if (!off) timer = setTimeout(load, have ? 5 * 60_000 : 15_000);
     };
     void load();
-    const id = setInterval(load, 5 * 60_000);
     return () => {
       off = true;
-      clearInterval(id);
+      clearTimeout(timer);
     };
   }, [symbol]);
-  return got?.symbol === symbol ? got.lines : null;
+  const mine = got?.symbol === symbol ? got : null;
+  return { lines: mine?.lines ?? null, failed: !!mine && !mine.lines };
 }
 
 /** The price line for a day, a week or a month, ending at the price on screen. */
-export function PriceChart({ line, loading, range, onRange, name, live }: { line: ChartLine | undefined; loading: boolean; range: ChartRange; onRange: (r: ChartRange) => void; name: string; live: number | null }) {
+export function PriceChart({ line, failed, range, onRange, name, live }: { line: ChartLine | undefined; failed: boolean; range: ChartRange; onRange: (r: ChartRange) => void; name: string; live: number | null }) {
   const { t } = useLang();
   const text = t.simple;
   const points = [...(line?.points ?? []), live].map((p, i) => ({ p, i })).filter((x): x is { p: number; i: number } => x.p != null);
@@ -54,7 +65,7 @@ export function PriceChart({ line, loading, range, onRange, name, live }: { line
           <path d={d} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         </svg>
       ) : (
-        <p className="simple-chart-empty">{loading ? text.loading : text.noChart}</p>
+        <p className="simple-chart-empty">{failed ? text.chartFailed : line ? text.noChart : text.loading}</p>
       )}
       <div className="simple-ranges" role="group" aria-label={text.rangeLabel}>
         {RANGES.map((r) => (

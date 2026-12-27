@@ -13,7 +13,10 @@ const getLines = unstable_cache(
   async (symbol: string) => {
     const now = Date.now();
     // An hour more than a month, so the month's change finds a sample near its start.
-    return chartLines(await getPriceHistory(symbol, now - CHART_DAYS.month * 24 * 60 * 60_000 - 60 * 60_000), now);
+    const samples = await getPriceHistory(symbol, now - CHART_DAYS.month * 24 * 60 * 60_000 - 60 * 60_000);
+    // A failed read comes back empty too, and an answer returned here is kept for 5 minutes: throwing keeps the last good one.
+    if (samples.length === 0) throw new Error('no price history');
+    return chartLines(samples, now);
   },
   ['price-chart-v1'],
   { revalidate: 300 },
@@ -24,5 +27,9 @@ export async function GET(request: NextRequest) {
   if (limited) return limited;
   const stock = getStock(request.nextUrl.searchParams.get('symbol') ?? '');
   if (!stock) return NextResponse.json({ error: 'unknown symbol' }, { status: 400 });
-  return NextResponse.json({ symbol: stock.symbol, lines: await getLines(stock.symbol) });
+  try {
+    return NextResponse.json({ symbol: stock.symbol, lines: await getLines(stock.symbol) });
+  } catch {
+    return NextResponse.json({ error: 'price history unavailable' }, { status: 503 });
+  }
 }

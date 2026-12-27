@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import type { ChartRange } from '@/lib/market/priceChart';
+import { TAPE_DELAYED_AFTER_MS } from '../markets/Tape';
 import { sessionClose } from '@/lib/market/marketClock';
 import { getStock, type CbStock } from '@/lib/stocks/tokens';
 import { simpleName, simpleStocks } from '@/lib/stocks/simpleStocks';
@@ -49,10 +50,21 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
   const asked = useSearchParams().get('do');
   const wantedSide: SwapSide | null = asked === 'buy' || asked === 'sell' ? asked : null;
   const trend = useTrend();
+  // The home page on a wide screen opens on the first stock there is, held for the visit so a refresh that reorders the
+  // list can't swap it.
+  const [first, setFirst] = useState(() => simpleStocks(initialTape.rows)[0]?.symbol);
+  /** No fresh prices for 90 s, as on the Markets page: nothing on screen may then call a price fair. Timed on this
+   *  device from the last fresh answer, so a wrong clock doesn't matter. */
+  const [delayed, setDelayed] = useState(!!initialTape.error);
 
   useEffect(() => {
     let alive = true;
+    let freshAt = Date.now();
+    let seen = 0;
+    let failing = !!initialTape.error;
+    const checkAge = () => alive && setDelayed(failing || Date.now() - freshAt > TAPE_DELAYED_AFTER_MS);
     const load = async () => {
+      checkAge();
       try {
         const res = await fetch('/api/tape');
         if (!res.ok) return;
@@ -61,20 +73,25 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
         // A refresh that misses the stock being traded would close its panel part way: keep the last one.
         if (trading.current && !next.rows.some((r) => r.symbol === trading.current)) return;
         setTape(next);
+        setFirst((f) => f ?? simpleStocks(next.rows)[0]?.symbol);
+        failing = !!next.error;
+        if (next.fetchedAt !== seen) freshAt = Date.now();
+        seen = next.fetchedAt;
+        checkAge();
       } catch {
         // keep the last prices
       }
     };
+    void load(); // a page kept by the browser or the router can come back with old prices
     const id = setInterval(load, 20_000);
     return () => {
       alive = false;
       clearInterval(id);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const list = simpleStocks(tape.rows);
-  // The home page on a wide screen opens on a stock, held for the visit so a refresh that reorders the list can't swap it.
-  const [first] = useState(() => simpleStocks(initialTape.rows)[0]?.symbol);
   const shown = symbol ?? (wide || wantedSide ? first : undefined);
   const row = shown ? tape.rows.find((r) => r.symbol === shown) : undefined;
   const stock = shown ? getStock(shown) : undefined;
@@ -119,6 +136,7 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
           stock={stock}
           row={row}
           tape={tape}
+          delayed={delayed}
           region={region}
           passkey={passkey}
           wantedSide={wantedSide}
@@ -134,14 +152,14 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
   );
 }
 
-function StockAndTrade({ stock, row, tape, region, passkey, wantedSide, wide, onTrading }: { stock: CbStock; row: TapeRow; tape: TapeResult; region: SimpleRegion; passkey: PasskeyName; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void }) {
+function StockAndTrade({ stock, row, tape, delayed, region, passkey, wantedSide, wide, onTrading }: { stock: CbStock; row: TapeRow; tape: TapeResult; delayed: boolean; region: SimpleRegion; passkey: PasskeyName; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void }) {
   const { lang, t } = useLang();
   const text = t.simple;
   const name = simpleName(stock);
   const { state, nextOpenIso } = tape.session;
   const side: SwapSide = wantedSide ?? 'buy';
   const [range, setRange] = useState<ChartRange>('day');
-  const lines = useChartLines(stock.symbol);
+  const { lines, failed } = useChartLines(row.noMarket ? null : stock.symbol);
   const { balance: held } = useTokenBalance(stock.tokenAddress);
   const [eligible, setEligible] = useState(false);
   // Unticking the box mid-trade would say one thing and do another, so it is locked while a step is with the wallet.
@@ -163,7 +181,7 @@ function StockAndTrade({ stock, row, tape, region, passkey, wantedSide, wide, on
   const switchTo = (s: SwapSide) => window.history.replaceState(null, '', `?do=${s}`);
 
   const change = lines?.[range].changePct;
-  const check = priceCheck(row, state);
+  const check = delayed ? null : priceCheck(row, state);
   const own = held !== undefined && held > BigInt(0) ? sharesOf(held, stock, row) : null;
   const cents = Math.abs(check?.cents ?? 0);
   const amount = cents < 100 ? text.check.cents(cents) : usd(cents / 100);
@@ -192,10 +210,10 @@ function StockAndTrade({ stock, row, tape, region, passkey, wantedSide, wide, on
                 '\u00a0'
               )}
             </p>
-            <PriceChart line={lines?.[range]} loading={!lines} range={range} onRange={setRange} name={name} live={row.onchainMidUsd} />
+            <PriceChart line={lines?.[range]} failed={failed} range={range} onRange={setRange} name={name} live={row.onchainMidUsd} />
             <div className="simple-check" data-verdict={check?.verdict ?? 'none'}>
               <h3>{text.check.title[check?.verdict ?? 'none']}</h3>
-              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same : check.cents > 0 ? text.check.more(amount) : text.check.less(amount)}` : text.check.none}</p>
+              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same : check.cents > 0 ? text.check.more(amount) : text.check.less(amount)}` : delayed ? text.delayed : text.check.none}</p>
             </div>
           </>
         )}
@@ -236,7 +254,8 @@ function StockAndTrade({ stock, row, tape, region, passkey, wantedSide, wide, on
                 key={side}
                 stock={stock}
                 row={row}
-                marketState={state}
+                check={check}
+                delayed={delayed}
                 side={side}
                 passkey={passkey}
                 eligible={eligible}
