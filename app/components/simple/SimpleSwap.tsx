@@ -156,11 +156,13 @@ export function SimpleSwap({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cardRow = useMemo(() => ({ row, delayed }), [review]);
 
-  const spendable = balance === undefined ? undefined : canBatch ? afterFeeReserve(balance) : balance;
-  const noFeeRoom = buying && canBatch && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
+  // Base Account takes its network fee in USDC. Asked of the wallet itself, not of `canBatch`: other wallets batch too and
+  // pay in ETH, and `canBatch` is false for Base Account as well until its capabilities are read, or if that fails.
+  const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
+  const spendable = balance === undefined ? undefined : isBaseAccount ? afterFeeReserve(balance) : balance;
+  const noFeeRoom = buying && isBaseAccount && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
   // On what can be spent, so $5.00 in a wallet that pays its fee in USDC still says to add a little.
   const cantAfford = buying && spendable !== undefined && spendable < BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals);
-  const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
   const confirmLabel = isBaseAccount && passkey === 'faceId' ? text.confirmFaceId[side] : isBaseAccount && passkey === 'fingerprint' ? text.confirmFingerprint[side] : buying ? text.buyName(name) : text.sellName(name);
   const said = error && words(error);
   const costText = (q: SwapQuote) => {
@@ -208,7 +210,7 @@ export function SimpleSwap({
           {facts(review.quote, review.minAmountOut)}
           <p className="geo-note">
             {text.costNote}
-            {!canBatch && !isBaseAccount && ` ${text.ethFee}`}
+            {!isBaseAccount && ` ${text.ethFee}`}
             {!canBatch && ` ${text.twoSteps}`}
           </p>
           {eligibility}
