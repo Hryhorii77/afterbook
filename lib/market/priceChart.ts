@@ -24,16 +24,24 @@ export function bucket(samples: PriceSample[], start: number, end: number, n: nu
   return out;
 }
 
+/** Prices steady within 5% of `level`. */
+const holds = (samples: PriceSample[], level: number) => samples.every((s) => Math.abs(s.priceUsd / level - 1) <= 0.05);
+
 /** The samples in today's shares: prices before a stock split are scaled to the new share, or an 8-for-1 split would read
- *  as an 87.5% crash. */
+ *  as an 87.5% crash. A split is a step between two steady hours, the old price before it and the new one after it: one bad
+ *  sample steps out and straight back, and neither of its two steps may rescale everything before it. A step at the newest
+ *  sample waits for the next one. */
 export function acrossSplits(samples: PriceSample[]): PriceSample[] {
   const out = [...samples];
   let scale = 1;
   for (let i = samples.length - 1; i > 0; i--) {
-    const step = samples[i].priceUsd / samples[i - 1].priceUsd;
-    // The cheap look first: the samples after it are only read for a step the size of a split.
-    if (isSplitStep(step) && isSplitStep(step, samples[i].priceUsd, samples.slice(i + 1, i + 13).map((s) => s.priceUsd))) scale *= step >= 1 ? Math.round(step) : 1 / Math.round(1 / step);
-    if (scale !== 1) out[i - 1] = { ts: samples[i - 1].ts, priceUsd: samples[i - 1].priceUsd * scale };
+    const [was, is] = [samples[i - 1].priceUsd, samples[i].priceUsd];
+    const step = is / was;
+    // The cheap look first: the hours around it are only read for a step the size of a split.
+    if (isSplitStep(step) && i < samples.length - 1 && holds(samples.slice(i + 1, i + 13), is) && holds(samples.slice(Math.max(0, i - 13), i - 1), was)) {
+      scale *= step >= 1 ? Math.round(step) : 1 / Math.round(1 / step);
+    }
+    if (scale !== 1) out[i - 1] = { ts: samples[i - 1].ts, priceUsd: was * scale };
   }
   return out;
 }

@@ -5,7 +5,7 @@ import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleSto
 import { buyChoices, priceCheck, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
-import { bucket, changeSince, chartLines } from '../lib/market/priceChart';
+import { acrossSplits, bucket, changeSince, chartLines } from '../lib/market/priceChart';
 import { sessionClose } from '../lib/market/marketClock';
 import { en } from '../lib/i18n/en';
 import { uk } from '../lib/i18n/uk';
@@ -114,6 +114,17 @@ describe('the chart', () => {
     expect(day.points.every((p) => p != null && p > 85 && p < 90)).toBe(true);
     expect(Math.abs(changeSince(after(5), now, 24 * HOUR)!)).toBeLessThan(1); // a reverse split
     expect(changeSince(after(0.7), now, 24 * HOUR)).toBeLessThan(-25);
+  });
+  it('a bad sample (shares per token unread) does not rescale what came before it', () => {
+    const steady = Array.from({ length: 600 }, (_, i) => ({ ts: now - (599 - i) * 300_000, priceUsd: 700 + i / 100 }));
+    const bad = (from: number, to: number) => steady.map((s, i) => (i >= from && i < to ? { ...s, priceUsd: s.priceUsd * 8 } : s));
+    // For 5 minutes, half an hour, an hour and a half, and just now.
+    for (const [from, to] of [[450, 451], [450, 456], [450, 468], [597, 598]]) expect(Math.abs(changeSince(bad(from, to), now, 24 * HOUR)!), `${from}-${to}`).toBeLessThan(1);
+    expect(acrossSplits(bad(599, 600)).slice(0, 599)).toEqual(steady.slice(0, 599));
+    expect(acrossSplits(bad(450, 451)).filter((_, i) => i !== 450)).toEqual(steady.filter((_, i) => i !== 450));
+    // A real split, then a bad sample.
+    const both = steady.map((s, i) => (i < 400 || i === 500 ? s : { ...s, priceUsd: s.priceUsd / 8 }));
+    expect(Math.abs(changeSince(both, now, 24 * HOUR)!)).toBeLessThan(1);
   });
   it('takes the last price before each slot ends', () => expect(bucket([{ ts: 1, priceUsd: 5 }, { ts: 6, priceUsd: 7 }], 0, 10, 5)).toEqual([5, 5, 7, 7, 7]));
   it('no change without a price near the start', () => expect(changeSince(every(20), now, 24 * HOUR)).toBeNull());
