@@ -3,18 +3,20 @@
 // The two-step send both Aave panels share, for a wallet that can't batch (2026-12-24; one signature is aaveOneSignature.ts):
 // the exact approval of the spoke, when needed, then the spoke call, each with the Builder Code and each followed to its
 // receipt. The spoke (AAVE_MAG7_SPOKE) is the only spender, never for more than `approval.amount`.
-// Nothing new is asked of the wallet once the panel is gone (lib/swap/leftPage.ts): the check sits right before each call.
+// Nothing new is asked of the wallet once the panel is gone (lib/swap/leftPage.ts) or the wallet switched to another account
+// (every call acts for the account it was built for): both checks sit right before each call.
 import { base } from 'wagmi/chains';
 import { erc20Abi, type PublicClient } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { AAVE_MAG7_SPOKE, SPOKE_ABI } from '@/lib/lending/aaveBorrow';
 import { AfterSigningError, isDecline, LeftPageError, leftAaveText, stopReason } from '@/lib/swap/leftPage';
+import { ACCOUNT_CHANGED } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
 
 type Hash = `0x${string}`;
 
 export async function sendAaveTwoSteps(opts: {
-  wallet: { hasLeft: () => boolean; mustBeOnScreen: () => void };
+  wallet: { hasLeft: () => boolean; mustBeOnScreen: () => void; mustBeSameAccount: () => void };
   client: PublicClient | undefined;
   address: Hash | undefined;
   /** wagmi's writeContractAsync. */
@@ -42,6 +44,7 @@ export async function sendAaveTwoSteps(opts: {
     if (approval) {
       opts.setBusy(`approve-${approval.symbol}`);
       wallet.mustBeOnScreen();
+      wallet.mustBeSameAccount();
       const hash = await send({ address: approval.token, abi: erc20Abi, functionName: 'approve', args: [AAVE_MAG7_SPOKE, approval.amount], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX });
       approved = 'sent';
       opts.setBusy('confirming');
@@ -50,6 +53,7 @@ export async function sendAaveTwoSteps(opts: {
     }
     opts.setBusy('sign');
     wallet.mustBeOnScreen();
+    wallet.mustBeSameAccount();
     const hash = await send({ address: AAVE_MAG7_SPOKE, abi: SPOKE_ABI, chainId: base.id, ...opts.call, dataSuffix: BUILDER_CODE_SUFFIX });
     sent = true;
     opts.setBusy('confirming');
@@ -58,6 +62,9 @@ export async function sendAaveTwoSteps(opts: {
     const msg = (e as Error).message;
     // Sent: its own words say how it ended. A known failure leaves the approval behind, on screen or not.
     if (sent) throw msg === opts.reverted && approval && approved === 'mined' ? new AfterSigningError(`${opts.reverted} Your approval of ${approval.text} for Aave stays until it is used or revoked.`) : e;
+    if (msg === ACCOUNT_CHANGED && approval && approved === 'mined') {
+      throw new Error(`Your wallet switched to another account or disconnected, so this stopped after the approval. ${opts.nothing} Your approval of ${approval.text} for Aave, from the first account, stays until that account uses or revokes it.`);
+    }
     if (!wallet.hasLeft() || msg === approvalReverted) throw e;
     throw new LeftPageError(
       leftAaveText({

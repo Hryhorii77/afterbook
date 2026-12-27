@@ -100,7 +100,8 @@ export async function getCachedLiquidityDistribution(stock: CbStock, state: Pool
     return cached.distribution;
   }
   const distribution = await getLiquidityDistribution(stock, state);
-  distributionCache.set(stock.pool.address, { distribution, fetchedAt: now });
+  // Its prices are out by the split when shares per token weren't read: not kept for the next minute's callers.
+  if (state.multiplierRead !== false) distributionCache.set(stock.pool.address, { distribution, fetchedAt: now });
   return distribution;
 }
 

@@ -18,6 +18,7 @@ export async function GET(request: Request) {
 
   try {
     const state = await getCachedPoolState(stock);
+    if (state.multiplierRead === false) throw new Error(`shares per token not read for ${stock.symbol}`); // as getBuyQuoter
     const distribution = await getCachedLiquidityDistribution(stock, state);
     // Full-range fee APR (lib/lp/feeApr.ts); the range selector multiplies it
     // by the range's capital efficiency client-side (lib/lp/lpRange.ts

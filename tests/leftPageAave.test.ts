@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Aave's two steps from a wallet that can't batch: what the wallet is asked, and what a person who left is told.
 const { outcome } = vi.hoisted(() => ({ outcome: { value: 'ok' as 'ok' | 'reverted' | 'unknown' } }));
-vi.mock('../app/components/swap/useSwapWallet', () => ({ TX_UNKNOWN: 'unknown outcome', BATCH_FAILED: 'batch failed', BATCH_UNKNOWN: 'batch unknown' }));
+vi.mock('../app/components/swap/useSwapWallet', () => ({ ACCOUNT_CHANGED: 'account changed', TX_UNKNOWN: 'unknown outcome', BATCH_FAILED: 'batch failed', BATCH_UNKNOWN: 'batch unknown' }));
 vi.mock('../lib/wallet/userOps', () => ({ userOpOutcome: () => outcome.value }));
 
 import { sendAaveTwoSteps } from '../app/components/lending/aaveTwoSteps';
@@ -17,6 +17,7 @@ const HREF = '/borrow#borrow-here';
 /** The mined hash, not the one first sent (a wallet can speed a transaction up). */
 const MINED = `0x${'cd'.repeat(32)}` as const;
 let left = false;
+let switched = false;
 let asked: Record<string, unknown>[] = [];
 let onAsk: (n: number) => void = () => {};
 let onReceipt: (n: number) => void = () => {};
@@ -25,6 +26,9 @@ const wallet = {
   hasLeft: () => left,
   mustBeOnScreen: () => {
     if (left) throw new LeftPageError(LEFT_PAGE);
+  },
+  mustBeSameAccount: () => {
+    if (switched) throw new Error('account changed');
   },
 };
 const send = (approval = true, standing: string | null = null) =>
@@ -52,6 +56,7 @@ const declineAt = (n: number) => (i: number) => {
 
 beforeEach(() => {
   left = false;
+  switched = false;
   asked = [];
   receipts = 0;
   onAsk = () => {};
@@ -154,6 +159,20 @@ describe('Aave in two steps', () => {
   it('a call that reverted after a new approval says the approval is still there', async () => {
     onReceipt = (n) => n === 2 && (outcome.value = 'reverted');
     expect((await failure(send()))!.message).toBe('It reverted. Your approval of 5 NVDAc for Aave stays until it is used or revoked.');
+  });
+
+  it('switched account before the first request: nothing is asked', async () => {
+    switched = true;
+    expect((await failure(send()))!.message).toBe('account changed');
+    expect((await failure(send(false)))!.message).toBe('account changed');
+    expect(asked).toEqual([]);
+  });
+
+  it('switched account while the approval confirms: the loan is never asked for, and the first account’s approval is named', async () => {
+    onReceipt = () => (switched = true);
+    const e = await failure(send());
+    expect(asked.map((c) => c.functionName)).toEqual(['approve']);
+    expect(e!.message).toBe('Your wallet switched to another account or disconnected, so this stopped after the approval. Nothing was borrowed. Your approval of 5 NVDAc for Aave, from the first account, stays until that account uses or revokes it.');
   });
 
   it('a decline while on screen stays the plain decline', async () => {
