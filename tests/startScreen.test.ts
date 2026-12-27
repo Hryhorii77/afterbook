@@ -45,7 +45,7 @@ describe('the start screen', () => {
     expect(screen()).toContain('The first button opens');
   });
   it('the server HTML never offers sign-up: it cannot know whether a wallet is connected', () => {
-    const page = renderToStaticMarkup(createElement(SimpleHome, { passkey: 'faceId', region: 'ok' }));
+    const page = renderToStaticMarkup(createElement(SimpleHome, { passkey: 'faceId', region: 'ok', initialTape: { rows: [] } as never }));
     expect(page).toContain('Loading…');
     expect(page).not.toContain('Create account');
   });

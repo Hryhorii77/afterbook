@@ -11,4 +11,4 @@ export const parseLang = (value: string | null | undefined): Lang => (value === 
 export const langCookie = (lang: Lang, secure: boolean) => `${LANG_COOKIE}=${lang}; path=/; max-age=31536000; samesite=lax${secure ? '; secure' : ''}`;
 
 /** Pages whose own text is translated. Everywhere else, someone reading in Ukrainian is told the page is still in English. */
-export const isTranslated = (path: string) => path === '/';
+export const isTranslated = (path: string) => path === '/' || path.startsWith('/simple/');

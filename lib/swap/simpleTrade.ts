@@ -1,0 +1,79 @@
+import { USDC, type CbStock } from '../stocks/tokens';
+import type { TapeRow } from '../market/tape';
+import { usd } from '../format';
+import { stockReference } from '../market/stockReference';
+import { PLAN_DEFAULTS } from '../agent/limits';
+import type { StockPriceKind } from '../i18n/en';
+import { MAX_SWAP_USD } from './swapConstants';
+import type { SwapQuote } from './swap';
+
+// The amounts and plain words of Simple's Buy and Sell (app/components/simple/SimpleSwap.tsx). Display and form limits
+// only: nothing here builds, checks or signs a swap, and the server's and the browser's own checks don't read it. Pure.
+
+/** The smallest buy Simple offers (the plan). */
+export const SIMPLE_MIN_BUY_USD = 5;
+const BUY_CHOICES = [5, 10, 20];
+
+/** The amounts to tap, in whole dollars: $5, $10, $20, and all there is. `spendable` is what the wallet can spend now (raw
+ *  USDC), undefined while it is unread. */
+export function buyChoices(spendable: bigint | undefined): number[] {
+  if (spendable === undefined) return BUY_CHOICES;
+  const all = Math.min(Number(spendable / BigInt(10 ** USDC.decimals)), MAX_SWAP_USD);
+  const fits = BUY_CHOICES.filter((usd) => usd < all);
+  return all >= SIMPLE_MIN_BUY_USD ? [...fits, all] : [];
+}
+
+/** The part of a holding a sell choice stands for; 100 is exactly all of it. */
+export const sellPart = (balance: bigint, percent: number): bigint => (balance * BigInt(percent)) / BigInt(100);
+
+/** Shares per token when it is known: a wallet counts tokens, people count shares (after a split one token is several). */
+export const sharesPerToken = (row: TapeRow): number | null => (row.multiplierRead === false ? null : row.multiplier);
+
+const units = (raw: string | bigint, decimals: number) => Number(raw) / 10 ** decimals;
+
+export function sharesOf(raw: string | bigint, stock: Pick<CbStock, 'decimals'>, row: TapeRow): number | null {
+  const per = sharesPerToken(row);
+  return per == null ? null : units(raw, stock.decimals) * per;
+}
+
+/** A number of shares, always rounded down, so "At least" never promises more than the swap enforces: four digits that
+ *  count under one share, four decimals under ten, else two. */
+export function sharesFigure(n: number): string {
+  if (n > 0 && n < 1e-8) return '<0.00000001';
+  const digits = n >= 10 ? 2 : n >= 1 || n <= 0 ? 4 : Math.min(8, 3 - Math.floor(Math.log10(n)));
+  const scale = 10 ** digits;
+  // The tiny nudge only undoes float noise (0.29 * 100 is 28.999…).
+  return (Math.floor(n * scale * (1 + 1e-12)) / scale).toLocaleString('en-US', { maximumFractionDigits: digits });
+}
+
+/** Raw USDC as dollars, rounded down to the cent. */
+export const usdcFigure = (raw: string | bigint): string => usd(Number(BigInt(raw) / BigInt(10 ** (USDC.decimals - 2))) / 100);
+
+/** What the trade costs in dollars: what is lost against the price on screen (the pool's fee and the push on its price),
+ *  plus the network fee. Null without a price to compare with. */
+export function tradeCostUsd(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'gasUsd'>, stock: Pick<CbStock, 'decimals'>, row: TapeRow): number | null {
+  const shares = sharesOf(quote.side === 'buy' ? quote.amountOut : quote.amountIn, stock, row);
+  if (shares == null || row.onchainMidUsd == null) return null;
+  const usdc = units(quote.side === 'buy' ? quote.amountIn : quote.amountOut, USDC.decimals);
+  const worth = shares * row.onchainMidUsd;
+  return Math.max(0, quote.side === 'buy' ? usdc - worth : worth - usdc) + quote.gasUsd;
+}
+
+export interface PriceCheck {
+  /** Within the plan's own premium limit (0.5%) either way is fair. */
+  verdict: 'fair' | 'more' | 'less';
+  /** The same share's price on the US market, and what that price is. */
+  refUsd: number;
+  kind: StockPriceKind;
+  /** The difference between the two prices as shown, in cents: positive when it costs more here. */
+  cents: number;
+}
+
+/** The price here against the same share on the US market, in place of Pro's gap. Null when there is nothing to compare. */
+export function priceCheck(row: TapeRow, state: string): PriceCheck | null {
+  const { usd: refUsd, kind } = stockReference(row, state);
+  if (row.onchainMidUsd == null || refUsd == null || !(refUsd > 0) || row.cashStale || sharesPerToken(row) == null) return null;
+  const bp = (row.onchainMidUsd / refUsd - 1) * 10_000;
+  const verdict = Math.abs(bp) <= PLAN_DEFAULTS.maxPremiumBp ? 'fair' : bp > 0 ? 'more' : 'less';
+  return { verdict, refUsd, kind, cents: Math.round(row.onchainMidUsd * 100) - Math.round(refUsd * 100) };
+}

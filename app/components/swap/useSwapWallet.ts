@@ -400,6 +400,9 @@ export interface RunTexts {
   declinedBody: string;
   /** One title, or one per run label and error. */
   failedTitle: string | ((label: string, e: unknown) => string);
+  /** The notification's words for an error message (Simple's plain or Ukrainian ones); without it, the message itself. Never asked after
+   *  the person left: that message is all that tells them about an open approval. */
+  say?: (message: string) => string;
   /** Said at once when the panel goes away mid-run (not a /rules single buy, whose panel closes itself once the swap is sent). */
   leftTitle?: string;
 }
@@ -468,7 +471,7 @@ export function useTxRun(texts: RunTexts) {
       notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
-          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: msg, stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
+          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
       );
     } finally {
       going.current = null;

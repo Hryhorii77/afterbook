@@ -126,6 +126,13 @@ function stateOf(clock: NyClock): SessionState {
   return 'closed-overnight';
 }
 
+/** When the session open at `now` closes (4 pm in New York, 1 pm on an early-close day). */
+export function sessionClose(now: Date): Date {
+  const { dateKey } = nyNow(now);
+  const end = EARLY_CLOSE_2026.has(dateKey) ? EARLY_CLOSE_END : OPEN_END;
+  return new Date(nyOpenInstant(dateKey).getTime() + (end - OPEN_START) * 60_000);
+}
+
 /** Only the session's state at a moment (no label, no next open): cheap enough to label every sample of a history. */
 export function sessionStateAt(now: Date): SessionState {
   return stateOf(nyNow(now));

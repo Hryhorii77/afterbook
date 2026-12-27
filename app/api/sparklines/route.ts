@@ -1,37 +1,14 @@
 import { NextResponse } from 'next/server';
 import { unstable_cache } from 'next/cache';
 import { STOCKS } from '@/lib/stocks/tokens';
-import { getPriceHistory } from '@/lib/market/volatility';
+import { getPriceHistory, type PriceSample } from '@/lib/market/volatility';
+import { bucket, changeSince } from '@/lib/market/priceChart';
 
 export const revalidate = 0;
 
 const WINDOW_DAYS = 30;
 const POINTS = 48;
 const DAY_MS = 24 * 60 * 60_000;
-/** A 24h change is only reported when a sample exists within this distance of
- *  "24 hours ago", so a sparse gap never turns into a made-up number. */
-const REF_TOLERANCE_MS = 3 * 60 * 60_000;
-
-interface Point {
-  ts: number;
-  priceUsd: number;
-}
-
-// Put a series on the shared time axis [start, now] as POINTS evenly spaced slots,
-// taking the last sample at or before each slot's end. A slot before the symbol's
-// first sample is null (not stretched or invented), so a token with one day of
-// history draws only the last sliver of a 15-day chart instead of masquerading as one.
-function bucket(samples: Point[], start: number, end: number, n: number): (number | null)[] {
-  const span = end - start || 1;
-  const out: (number | null)[] = [];
-  let i = -1;
-  for (let k = 1; k <= n; k++) {
-    const slotEnd = start + (span * k) / n;
-    while (i + 1 < samples.length && samples[i + 1].ts <= slotEnd) i++;
-    out.push(i >= 0 ? samples[i].priceUsd : null);
-  }
-  return out;
-}
 
 // One request for every row: a time-bucketed price series over the stored
 // window (up to 30 days) and the 24h change, both from the on-chain price
@@ -41,7 +18,7 @@ function bucket(samples: Point[], start: number, end: number, n: number): (numbe
 const getAll = unstable_cache(
   async () => {
     const now = Date.now();
-    const raw: Record<string, Point[]> = {};
+    const raw: Record<string, PriceSample[]> = {};
     const change24h: Record<string, number | null> = {};
     const spanDays: Record<string, number> = {};
     let oldest = now;
@@ -55,13 +32,7 @@ const getAll = unstable_cache(
         } else {
           spanDays[s.symbol] = 0;
         }
-        const latest = samples[samples.length - 1];
-        const ref = samples.reduce<Point | null>(
-          (best, p) => (best && Math.abs(best.ts - (now - DAY_MS)) <= Math.abs(p.ts - (now - DAY_MS)) ? best : p),
-          null,
-        );
-        change24h[s.symbol] =
-          latest && ref && Math.abs(ref.ts - (now - DAY_MS)) <= REF_TOLERANCE_MS ? (latest.priceUsd / ref.priceUsd - 1) * 100 : null;
+        change24h[s.symbol] = changeSince(samples, now, DAY_MS);
       }),
     );
     // The shared axis starts at the oldest stored sample (capped at 30 days) and the
