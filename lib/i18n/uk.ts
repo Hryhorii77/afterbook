@@ -79,6 +79,7 @@ export const uk: Strings = {
       less: (amount) => `Тут на ${amount} дешевше.`,
       cents: (n) => `${n} ${ukPlural(n, 'цент', 'центи', 'центів')}`,
       none: 'Зараз не вдається отримати ціну з біржі США.',
+      noPrice: 'Зараз не вдається отримати ціну на Base.',
     },
     own: 'У тебе є',
     shares: (n) => (/^[\d,]+$/.test(n) ? `${n} ${ukPlural(Number(n.replace(/,/g, '')), 'акція', 'акції', 'акцій')}` : `${n} акції`),

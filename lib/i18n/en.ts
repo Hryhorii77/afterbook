@@ -71,6 +71,7 @@ export const en = {
       less: (amount: string) => `Here it is ${amount} less.`,
       cents: (n: number) => `${n} ${n === 1 ? 'cent' : 'cents'}`,
       none: 'The US market’s price can’t be read right now.',
+      noPrice: 'The price on Base can’t be read right now.',
     },
     own: 'You own',
     shares: (n: string) => `${n} ${n === '1' ? 'share' : 'shares'}`,

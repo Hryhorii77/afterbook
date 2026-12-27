@@ -29,6 +29,10 @@ export const sellPart = (balance: bigint, percent: number): bigint => (balance *
 /** Shares per token when it is known: a wallet counts tokens, people count shares (after a split one token is several). */
 export const sharesPerToken = (row: TapeRow): number | null => (row.multiplierRead === false ? null : row.multiplier);
 
+/** A share's price on Base as Simple shows it. Null when shares per token couldn't be read: the tape's price then counts one
+ *  share a token, which for a split stock (SNDKc, 8-for-1) is eight times too high. */
+export const sharePrice = (row: TapeRow): number | null => (sharesPerToken(row) == null ? null : row.onchainMidUsd);
+
 const units = (raw: string | bigint, decimals: number) => Number(raw) / 10 ** decimals;
 
 export function sharesOf(raw: string | bigint, stock: Pick<CbStock, 'decimals'>, row: TapeRow): number | null {
@@ -53,9 +57,10 @@ export const usdcFigure = (raw: string | bigint): string => usd(Number(BigInt(ra
  *  plus the network fee. Null without a price to compare with. */
 export function tradeCostUsd(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'gasUsd'>, stock: Pick<CbStock, 'decimals'>, row: TapeRow): number | null {
   const shares = sharesOf(quote.side === 'buy' ? quote.amountOut : quote.amountIn, stock, row);
-  if (shares == null || row.onchainMidUsd == null) return null;
+  const price = sharePrice(row);
+  if (shares == null || price == null) return null;
   const usdc = units(quote.side === 'buy' ? quote.amountIn : quote.amountOut, USDC.decimals);
-  const worth = shares * row.onchainMidUsd;
+  const worth = shares * price;
   return Math.max(0, quote.side === 'buy' ? usdc - worth : worth - usdc) + quote.gasUsd;
 }
 
@@ -72,8 +77,9 @@ export interface PriceCheck {
 /** The price here against the same share on the US market, in place of Pro's gap. Null when there is nothing to compare. */
 export function priceCheck(row: TapeRow, state: string): PriceCheck | null {
   const { usd: refUsd, kind } = stockReference(row, state);
-  if (row.onchainMidUsd == null || refUsd == null || !(refUsd > 0) || row.cashStale || sharesPerToken(row) == null) return null;
-  const bp = (row.onchainMidUsd / refUsd - 1) * 10_000;
+  const price = sharePrice(row);
+  if (price == null || refUsd == null || !(refUsd > 0) || row.cashStale) return null;
+  const bp = (price / refUsd - 1) * 10_000;
   const verdict = Math.abs(bp) <= PLAN_DEFAULTS.maxPremiumBp ? 'fair' : bp > 0 ? 'more' : 'less';
-  return { verdict, refUsd, kind, cents: Math.round(row.onchainMidUsd * 100) - Math.round(refUsd * 100) };
+  return { verdict, refUsd, kind, cents: Math.round(price * 100) - Math.round(refUsd * 100) };
 }

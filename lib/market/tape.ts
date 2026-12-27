@@ -269,7 +269,12 @@ async function buildTape(): Promise<TapeRow[]> {
  *  or gap on its row, so nothing is written for it. */
 export async function recordTapeSamples(rows: TapeRow[], now = Date.now()): Promise<void> {
   await Promise.all(
-    rows.flatMap((r) => [recordSample(r.symbol, r.cashStale ? null : r.basisBp, now, r.depthUsd), recordPriceSample(r.symbol, r.onchainMidUsd, now)]),
+    rows.flatMap((r) => {
+      // Shares per token unread: the price then counts one share a token, several times too high for a split stock. Saving it
+      // would leave a false spike in the charts and the history for 30 days.
+      const unread = r.multiplierRead === false;
+      return [recordSample(r.symbol, r.cashStale || unread ? null : r.basisBp, now, r.depthUsd), recordPriceSample(r.symbol, unread ? null : r.onchainMidUsd, now)];
+    }),
   );
 }
 

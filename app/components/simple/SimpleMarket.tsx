@@ -9,7 +9,7 @@ import { TAPE_DELAYED_AFTER_MS } from '../markets/Tape';
 import { sessionClose } from '@/lib/market/marketClock';
 import { getStock, type CbStock } from '@/lib/stocks/tokens';
 import { simpleName, simpleStocks } from '@/lib/stocks/simpleStocks';
-import { priceCheck, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
+import { priceCheck, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
 import { simpleStockPath, type SimpleRegion } from '@/lib/mode';
 import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { SwapSide } from '@/lib/swap/swap';
@@ -113,7 +113,7 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
                     <SymbolTile cashTicker={r.cashTicker} />
                     <span className="simple-list-name">{simpleName(s)}</span>
                     <span className="simple-list-price">
-                      <span>{usd(r.onchainMidUsd)}</span>
+                      <span>{usd(sharePrice(r))}</span>
                       {move != null && <span className={moveClass(move)}>{signedPct(move)}</span>}
                     </span>
                   </Link>
@@ -180,6 +180,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, passkey, wantedSide,
   };
   const switchTo = (s: SwapSide) => window.history.replaceState(null, '', `?do=${s}`);
 
+  const price = sharePrice(row);
   const change = lines?.[range].changePct;
   const check = delayed ? null : priceCheck(row, state);
   const own = held !== undefined && held > BigInt(0) ? sharesOf(held, stock, row) : null;
@@ -200,7 +201,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, passkey, wantedSide,
           <p className="geo-note">{text.noMarket(name)}</p>
         ) : (
           <>
-            <p className="simple-price">{usd(row.onchainMidUsd)}</p>
+            <p className="simple-price">{usd(price)}</p>
             <p className="simple-change">
               {change != null ? (
                 <>
@@ -210,10 +211,10 @@ function StockAndTrade({ stock, row, tape, delayed, region, passkey, wantedSide,
                 '\u00a0'
               )}
             </p>
-            <PriceChart line={lines?.[range]} failed={failed} range={range} onRange={setRange} name={name} live={row.onchainMidUsd} />
+            <PriceChart line={lines?.[range]} failed={failed} range={range} onRange={setRange} name={name} live={price} />
             <div className="simple-check" data-verdict={check?.verdict ?? 'none'}>
               <h3>{text.check.title[check?.verdict ?? 'none']}</h3>
-              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same : check.cents > 0 ? text.check.more(amount) : text.check.less(amount)}` : delayed ? text.delayed : text.check.none}</p>
+              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same : check.cents > 0 ? text.check.more(amount) : text.check.less(amount)}` : delayed ? text.delayed : price == null ? text.check.noPrice : text.check.none}</p>
             </div>
           </>
         )}
@@ -223,7 +224,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, passkey, wantedSide,
               <dt>{text.own}</dt>
               <dd>
                 {text.shares(sharesFigure(own))}
-                {row.onchainMidUsd != null && ` · ${usd(own * row.onchainMidUsd)}`}
+                {price != null && ` · ${usd(own * price)}`}
               </dd>
             </div>
           )}

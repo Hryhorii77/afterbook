@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
-import { buyChoices, priceCheck, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { buyChoices, priceCheck, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { bucket, changeSince, chartLines } from '../lib/market/priceChart';
@@ -57,6 +57,10 @@ describe('what it says about the price', () => {
   it('shares, not tokens, and nothing when the ratio was not read', () => {
     expect(sharesOf(tokens(0.5), nvda, row({ multiplier: 8 }))).toBeCloseTo(4);
     expect(sharesOf(tokens(0.5), nvda, row({ multiplierRead: false }))).toBeNull();
+  });
+  it('no price when the ratio was not read: a split stock would show several times its price', () => {
+    expect(sharePrice(row())).toBe(100);
+    for (const r of [row({ multiplierRead: false }), row({ multiplier: null }), row({ onchainMidUsd: null })]) expect(sharePrice(r)).toBeNull();
   });
   it('"At least" is never more than what the swap enforces', () => {
     for (const n of [0.00766, 0.0351499, 0.99999, 1.23456, 9.99999, 12.349, 21282.729, 0.29, 3]) {
