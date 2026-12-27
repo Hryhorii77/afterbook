@@ -230,6 +230,12 @@ export function decodeSwapDesc(data: Hex): { srcToken: `0x${string}`; dstToken: 
   }
 }
 
+/** Whether router calldata pays what it buys to `account`. False when it doesn't decode or there is no account. */
+export function swapPaysAccount(data: Hex, account: string | undefined): boolean {
+  const d = decodeSwapDesc(data);
+  return !!d && !!account && d.recipient.toLowerCase() === account.toLowerCase();
+}
+
 /** Decodes a mined router call for the swap log. Null when it is not a swap between USDC and a
  *  tracked stock token. Extra bytes after the arguments (the Builder Code) are ignored by the decoder. */
 export function decodeSwapCall(data: Hex): { stock: CbStock; side: SwapSide; amountIn: bigint; recipient: `0x${string}`; feeRecipient: `0x${string}` | null; feeBps: number; payWith?: 'ETH' } | null {

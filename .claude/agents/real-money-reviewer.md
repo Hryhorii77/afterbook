@@ -193,6 +193,7 @@ check passes, say so in one short line; do not pad.
   with no account known) as `TX_UNKNOWN`, never as SWAP_CANCELLED (which frees a
   rule run) or as success. A regular wallet's own "Speed up" is still followed;
   its own "Cancel" means nothing happened, and another replacement is unknown.
+- `sendSwap` refuses a swap whose decoded recipient isn't the account connected at that moment (`mustPayAccount`), and approvals and batches refuse once the account has changed since the run began (`mustBeSameAccount`): both right before the wallet call.
 - `useTxRun` (`useSwapWallet.ts`, every money panel) ignores a second run while one is going (`running`): two taps before the button locks must never ask the wallet twice.
 - `useReviewedSwap` (`useSwapWallet.ts`, used by SwapPanel, SimpleSwap and MemeBuyPanel)
   sends a rebuilt swap without a new review only if it is the same trade (each

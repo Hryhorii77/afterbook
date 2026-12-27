@@ -15,6 +15,8 @@ import { useLang } from '../layout/Lang';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash } from '../swap/swapClient';
 import {
+  ACCOUNT_CHANGED,
+  ACCOUNT_CHANGED_AFTER_APPROVAL,
   afterFeeReserve,
   buildSwap,
   leavesNoFeeRoom,
@@ -42,6 +44,8 @@ const SELL_PARTS = [25, 50, 100];
 /** The swap steps' own English messages, in the person's language and Simple's words; null for any other. */
 function knownError(msg: string, text: Strings['simple']['trade'], name: string): string | null {
   if (msg === SWAP_CANCELLED) return text.declined;
+  if (msg === ACCOUNT_CHANGED) return text.accountChanged;
+  if (msg === ACCOUNT_CHANGED_AFTER_APPROVAL) return text.accountChangedApproved;
   if (msg === TX_UNKNOWN || msg === SWAP_REPLACED) return text.unknown;
   if (msg === ROUTE_WOULD_FAIL) return text.wouldFail;
   if (msg === ROUTE_WOULD_FAIL_AFTER_APPROVAL) return text.wouldFailApproved;

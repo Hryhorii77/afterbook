@@ -123,6 +123,8 @@ export const en = {
       declined: 'You cancelled it. Nothing was bought or sold.',
       declinedTitle: 'Cancelled',
       failedTitle: 'The trade didn’t go through',
+      accountChanged: 'Your wallet switched to another account, so nothing was sent. Continue again with the account you want to use.',
+      accountChangedApproved: 'Your wallet switched to another account, so the trade wasn’t sent. Only your permission for this amount went through, from the first account; it stays there.',
       unknownTitle: 'Check your wallet',
       leftTitle: 'You left during a trade',
       approvalReverted: 'Your permission didn’t go through, so nothing was bought or sold. Only the network fee was paid.',

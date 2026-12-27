@@ -54,12 +54,14 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
   // list can't swap it.
   const [first, setFirst] = useState(() => simpleStocks(initialTape.rows)[0]?.symbol);
   /** No fresh prices for 90 s, as on the Markets page: nothing on screen may then call a price fair. Timed on this
-   *  device from the last fresh answer, so a wrong clock doesn't matter. */
+   *  device from the last fresh answer, so a wrong clock doesn't matter after the first one. */
   const [delayed, setDelayed] = useState(!!initialTape.error);
 
   useEffect(() => {
     let alive = true;
-    let freshAt = Date.now();
+    // The page's own prices can be old already: Back brings a page back as it was left. Their age by this device's clock,
+    // until the first refresh works.
+    let freshAt = Math.min(Date.now(), initialTape.fetchedAt);
     let seen = 0;
     let failing = !!initialTape.error;
     const checkAge = () => alive && setDelayed(failing || Date.now() - freshAt > TAPE_DELAYED_AFTER_MS);
