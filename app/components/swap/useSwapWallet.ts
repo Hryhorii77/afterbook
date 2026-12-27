@@ -22,16 +22,18 @@
 //   gets one fresh route and another dry run, and is never sent while it still reverts (owner, 2026-11-24: a
 //   real /rules swap reverted inside KyberSwap's route and the paymaster still charged its fee);
 // - nothing new is asked of the wallet once the panel is gone (Back, a link, another stock: LeftPageError,
-//   lib/swap/leftPage.ts, 2026-12-24): a request already open can still be signed, and is followed to its end.
+//   lib/swap/leftPage.ts, 2026-12-24): a request already open can still be signed, and is followed to its end;
+// - a swap pays the account connected at the moment it is sent, or it isn't sent (ACCOUNT_CHANGED, 2026-12-28): one
+//   built before the person switched accounts would take the money from one and pay the stock to the other.
 // Each panel keeps its own review card, wording and progress; this file never decides what to trade.
 
 import { useEffect, useRef, useState } from 'react';
 import { useAccount, useCapabilities, useConfig, usePublicClient, useReadContract, useSendCalls, useSendTransaction, useSwitchChain, useWriteContract } from 'wagmi';
-import { getPublicClient, waitForCallsStatus } from 'wagmi/actions';
+import { getAccount, getPublicClient, waitForCallsStatus } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { concat, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
-import { isEthBuy, KYBER_ROUTER, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
+import { isEthBuy, KYBER_ROUTER, swapPaysAccount, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
 import { CARD_MAX_AGE_MS, ETH_CARD_MAX_AGE_MS, NATIVE_ETH, readEthUsd } from '@/lib/swap/ethPay';
 import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAtomically, ethBuyBatchCalls, type BatchCall } from '@/lib/swap/basketBatch';
 import { userOpOutcome } from '@/lib/wallet/userOps';
@@ -173,6 +175,15 @@ export function useSwapWallet() {
     return publicClient;
   };
 
+  /** Read from the wallet now: `address` is the account of the render a run started in. */
+  const mustBeSameAccount = () => {
+    if (getAccount(config).address?.toLowerCase() !== address?.toLowerCase()) throw new Error(ACCOUNT_CHANGED);
+  };
+  /** The swap's own recipient is the account the wallet would send it from. */
+  const mustPayAccount = (tx: SwapTx) => {
+    if (!swapPaysAccount(tx.data, getAccount(config).address)) throw new Error(ACCOUNT_CHANGED);
+  };
+
   const ensureBase = async () => {
     mustBeOnScreen(); // the switch is a wallet request too
     if (chainId !== base.id) await switchChainAsync({ chainId: base.id });
@@ -195,6 +206,7 @@ export function useSwapWallet() {
    *  `onSigned` runs once the wallet has sent it (the router may spend from then on). */
   const approveExact = async (token: `0x${string}`, amount: bigint, revertedMessage: string, onSigned?: () => void) => {
     mustBeOnScreen();
+    mustBeSameAccount();
     const hash = await writeContractAsync({
       address: token,
       abi: erc20Abi,
@@ -271,6 +283,7 @@ export function useSwapWallet() {
     const value = swapValueOf(tx);
     const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas), value);
     mustBeOnScreen();
+    mustPayAccount(tx);
     const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) });
     onSigned?.(hash);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
@@ -317,6 +330,7 @@ export function useSwapWallet() {
     // attribution reads it for Base Account (docs.base.org, builder codes for app developers). Optional, so
     // a wallet without the capability still sends the batch.
     mustBeOnScreen();
+    mustBeSameAccount();
     const { id } = await sendCallsAsync({
       calls,
       chainId: base.id,
@@ -390,7 +404,7 @@ export function useSwapWallet() {
   const needsApproval = async (tx: SwapTx): Promise<boolean> =>
     isEthBuy(tx) ? false : (await routerAllowance(tx.tokenIn)) < BigInt(tx.quote.amountIn);
 
-  return { address, hasLeft, mustBeOnScreen, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
+  return { address, hasLeft, mustBeOnScreen, mustPayAccount, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
 }
 
 /** Wording for a run that stops: what the panel says and what the toast says. */
@@ -400,6 +414,9 @@ export interface RunTexts {
   declinedBody: string;
   /** One title, or one per run label and error. */
   failedTitle: string | ((label: string, e: unknown) => string);
+  /** The notification's words for an error message (Simple's plain or Ukrainian ones); without it, the message itself. Never asked after
+   *  the person left: that message is all that tells them about an open approval. */
+  say?: (message: string) => string;
   /** Said at once when the panel goes away mid-run (not a /rules single buy, whose panel closes itself once the swap is sent). */
   leftTitle?: string;
 }
@@ -407,6 +424,9 @@ export interface RunTexts {
 // The USDC fee reserve lives in lib/wallet/feeReserve.ts (pure, tested); re-exported for the panels.
 export { afterFeeReserve, FEE_RESERVE_NOTE, leavesNoFeeRoom, USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 
+export const ACCOUNT_CHANGED = 'Your wallet switched to another account, so this wasn’t sent. Review it again with the account you want to use.';
+export const ACCOUNT_CHANGED_AFTER_APPROVAL =
+  'Your wallet switched to another account, so the swap wasn’t sent. Only the approval went through, from the first account; it stays until that account uses or revokes it.';
 export const SWAP_CANCELLED = 'The swap was cancelled in your wallet. Nothing was bought or sold.';
 export const BATCH_FAILED = 'The basket’s transaction reverted onchain, so nothing was bought and nothing was approved; only the network fee was paid. Prices may have moved: review it again.';
 export const BATCH_UNKNOWN = 'Your wallet sent the basket, but its outcome couldn’t be read yet. Check your wallet activity before buying again.';
@@ -437,6 +457,9 @@ export function useTxRun(texts: RunTexts) {
   // The run going on now and whether the panel is gone, readable from a run that outlives the panel.
   const going = useRef<string | null>(null);
   const gone = useRef(false);
+  // True from the first tap to the end of the run. The buttons lock only once the screen has updated, so a very fast
+  // second tap would otherwise start a second run, and a second wallet request.
+  const running = useRef(false);
   const onLeave = useRef(() => {});
   onLeave.current = () => {
     if (texts.leftTitle && going.current && going.current !== 'review') {
@@ -453,6 +476,8 @@ export function useTxRun(texts: RunTexts) {
   }, []);
 
   const run = async (label: string, fn: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
     going.current = label;
     setBusy(label);
     setError(null);
@@ -468,9 +493,10 @@ export function useTxRun(texts: RunTexts) {
       notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
-          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: msg, stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
+          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
       );
     } finally {
+      running.current = false;
       going.current = null;
       setBusy(null);
     }
@@ -552,7 +578,9 @@ export function useReviewedSwap(opts: {
   const startReview = () =>
     run('review', async () => {
       setDone(null);
-      setReview(await opts.build());
+      const tx = await opts.build();
+      wallet.mustPayAccount(tx); // the account can change while the trade is built: its card must not appear for the new one
+      setReview(tx);
       setReviewedAt(Date.now());
     });
 
@@ -566,6 +594,7 @@ export function useReviewedSwap(opts: {
   const rebuildAgainst = async (reviewed: SwapTx, approvalDone: boolean): Promise<SwapTx> => {
     setBusy('rebuild');
     const next = await opts.build();
+    wallet.mustPayAccount(next);
     if (!opts.sameTrade(next, reviewed) || BigInt(next.minAmountOut) < BigInt(reviewed.minAmountOut)) {
       setReview(next);
       setReviewedAt(Date.now());
@@ -630,6 +659,12 @@ export function useReviewedSwap(opts: {
   const confirm = () =>
     run('swap', async () => {
       if (!wallet.address || !review) return;
+      try {
+        wallet.mustPayAccount(review);
+      } catch (e) {
+        setReview(null); // a card for the account used before: no tap on it could ever go through
+        throw e;
+      }
       await wallet.ensureBase();
       if (oneSignature) return confirmOneSignature(review);
 
@@ -657,7 +692,10 @@ export function useReviewedSwap(opts: {
       }
       let sent: Hex | null = null;
       // Left after the approval, then the swap ended before it was sent (declined, the price moved): say the approval is open.
-      const ended = (e: unknown) => (approvalDone && !sent && wallet.hasLeft() && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e)) : e);
+      const ended = (e: unknown) => {
+        if (approvalDone && !sent && !wallet.hasLeft() && (e as Error).message === ACCOUNT_CHANGED) return new Error(ACCOUNT_CHANGED_AFTER_APPROVAL);
+        return approvalDone && !sent && wallet.hasLeft() && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e)) : e;
+      };
       try {
         if (stale) tx = await rebuildAgainst(review, approvalDone);
         tx = await passDryRun(tx, review, false, approvalDone, approvalBlock);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
-import { hasSimple, modeCookie, parseMode, shownMode } from '../lib/mode';
+import { hasSimple, modeCookie, parseMode, shownMode, simpleRegion, simpleStockPath, switchTarget } from '../lib/mode';
 import { GET } from '../app/simple/route';
 
 // 2026-12-26: Simple is a preview until plan task 10. Nobody sees it without asking for it.
@@ -13,6 +13,15 @@ describe('Simple and Pro', () => {
     expect(shownMode('simple', '/')).toBe('simple');
     for (const p of ['/markets', '/NVDAc', '/plan/abc', '/borrow', '/agents', '/terms']) expect(hasSimple(p) || shownMode('simple', p) === 'simple', p).toBe(false);
     expect(shownMode('pro', '/')).toBe('pro');
+  });
+  it('a stock has its own Simple address, and the switch keeps the stock', () => {
+    expect(simpleStockPath('NVDAc')).toBe('/simple/NVDAc');
+    expect(shownMode('simple', '/simple/NVDAc')).toBe('simple');
+    expect(shownMode(null, '/simple/NVDAc')).toBe('pro');
+    expect(['/simple/NVDAc', '/NVDAc', '/'].map(switchTarget)).toEqual(['/NVDAc', '/', '/']);
+  });
+  it('trading only where the country is known not to be the US', () => {
+    expect([{ nonUs: true, us: false }, { nonUs: false, us: true }, { nonUs: false, us: false }].map(simpleRegion)).toEqual(['ok', 'us', 'unknown']);
   });
   it('a year-long cookie, secure on the live site', () => {
     expect(modeCookie('pro', true)).toBe('afterbook-mode=pro; path=/; max-age=31536000; samesite=lax; secure');

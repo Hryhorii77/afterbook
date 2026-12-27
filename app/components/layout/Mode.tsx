@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { modeCookie, shownMode, type Mode } from '@/lib/mode';
+import { modeCookie, shownMode, switchTarget, type Mode } from '@/lib/mode';
 import { useLang } from './Lang';
 
 // Simple or Pro (lib/mode.ts). The root layout reads the cookie; the home page reads the same cookie on the server and
@@ -46,7 +46,8 @@ export function ModeSwitch() {
     // other version (Back would show one).
     start(() => {
       setMode(m);
-      if (path !== '/') router.push('/');
+      const to = switchTarget(path);
+      if (path !== to) router.push(to);
       router.refresh();
     });
   };

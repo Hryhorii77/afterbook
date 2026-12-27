@@ -8,3 +8,63 @@
   .simple-start h1 { font-size: 32px; }
   .simple-start-actions .btn { width: 100%; }
 }
+
+/* The stocks (SimpleMarket.tsx). Phone: one screen at a time (data-screen). From 1100px: list, stock and trade side by side. */
+.simple-market { max-width: 600px; padding-top: 20px; padding-bottom: 40px; }
+.simple-market h1 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 8px; }
+.simple-market h2 { display: flex; align-items: center; gap: 10px; font-size: 20px; margin: 0; text-transform: none; letter-spacing: 0; color: var(--text); }
+.simple-market[data-screen='list'] :is(.simple-stock, .simple-trade),
+.simple-market[data-screen='stock'] :is(.simple-list, .simple-trade),
+.simple-market[data-screen='trade'] :is(.simple-list, .simple-stock) { display: none; }
+.simple-list ul { list-style: none; margin: 0; padding: 0; }
+.simple-list li a { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 0 10px; margin: 0 -10px; border-radius: 12px; color: var(--text); text-decoration: none; }
+.simple-list li a:hover { background: var(--surface-hover); }
+.simple-list-name { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.simple-list-price { display: grid; justify-items: end; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.simple-list-price span + span { font-size: 13px; font-weight: 500; }
+.simple-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; margin-bottom: 8px; border: 0; background: none; font: inherit; font-size: 15px; font-weight: 700; color: var(--text-dim); text-decoration: none; cursor: pointer; }
+.simple-back:hover { color: var(--text); }
+.simple-price { font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin: 12px 0 4px; }
+.simple-change { font-size: 15px; font-weight: 500; color: var(--text-dim); margin: 0; }
+.simple-chart { margin: 16px 0; }
+.simple-chart svg { display: block; width: 100%; height: 200px; }
+.simple-chart-empty { display: grid; place-items: center; height: 200px; margin: 0; color: var(--text-dim); }
+.simple-ranges { display: flex; gap: 8px; margin-top: 12px; }
+.simple-ranges .preset-btn { flex: 1; min-height: 44px; font-size: 14px; font-weight: 700; }
+.simple-check { padding: 16px; border-radius: 16px; background: var(--inset); border: 1px solid var(--panel-border); }
+.simple-check h3 { font-size: 17px; margin: 0 0 4px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.simple-check p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-dim); }
+.simple-check[data-verdict='fair'] { background: color-mix(in srgb, var(--green) 12%, var(--bg)); border-color: transparent; }
+.simple-check[data-verdict='fair'] h3 { color: var(--green); }
+.simple-check[data-verdict='more'] h3 { color: var(--amber); }
+.simple-facts { margin: 12px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+.simple-facts > div { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 46px; }
+.simple-facts > div + div { border-top: 1px solid var(--panel-border); }
+.simple-facts dt { color: var(--text-dim); }
+.simple-facts dd { margin: 0; font-weight: 700; text-align: right; }
+.simple-stock-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); }
+.simple-stock-actions .btn, .simple-wide-btn { width: 100%; }
+.simple-wide-btn + .simple-wide-btn { margin-top: 10px; }
+main .simple-amount { display: flex; align-items: baseline; justify-content: center; min-height: 76px; margin: 12px 0 0; font-size: 56px; line-height: 1.2; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+main p.simple-amount { font-size: 32px; align-items: center; }
+main .simple-swap .simple-amount input { min-width: 1ch; max-width: 80%; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; font-size: 56px; letter-spacing: inherit; }
+.simple-have { text-align: center; font-size: 15px; color: var(--text-dim); margin: 0 0 16px; }
+.simple-choices { display: flex; gap: 8px; margin-bottom: 12px; }
+.simple-choices .preset-btn { flex: 1; min-height: 48px; padding: 6px 4px; font-size: 15px; font-weight: 700; }
+.simple-swap .eligibility { font-size: 14px; }
+.simple-done { font-size: 15px; line-height: 1.5; }
+.simple-switch { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 700; color: var(--text-dim); cursor: pointer; }
+.simple-switch:hover:not(:disabled) { color: var(--text); }
+.simple-switch:disabled { opacity: 0.55; cursor: not-allowed; }
+.simple-add { padding: 16px; border-radius: 16px; background: var(--inset); border: 1px solid var(--panel-border); }
+.simple-add h3 { font-size: 16px; margin: 0 0 6px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.simple-add p { margin: 0 0 10px; font-size: 14px; line-height: 1.5; color: var(--text-dim); }
+.simple-add p:last-child { margin: 10px 0 0; }
+.simple-add code { display: block; margin-bottom: 10px; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+@media (min-width: 1100px) {
+  .simple-market { max-width: 1240px; display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(290px, 340px); gap: 32px; align-items: start; padding-top: 32px; }
+  .simple-market[data-screen] :is(.simple-list, .simple-stock, .simple-trade) { display: block; }
+  .simple-market .simple-back, .simple-stock-actions { display: none; }
+  .simple-list li a[aria-current='page'] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .simple-trade { position: sticky; top: calc(var(--site-header-h) + 16px); padding: 20px; border: 1px solid var(--panel-border); border-radius: 16px; background: var(--panel); }
+}

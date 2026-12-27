@@ -1,0 +1,336 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Hex } from 'viem';
+import { useAccount } from 'wagmi';
+import { USDC, type CbStock } from '@/lib/stocks/tokens';
+import type { TapeRow } from '@/lib/market/tape';
+import { SLIPPAGE_BPS, type SwapQuote, type SwapSide } from '@/lib/swap/swap';
+import type { PasskeyName } from '@/lib/wallet/passkeyName';
+import type { Strings } from '@/lib/i18n/en';
+import { usd, usdExact } from '@/lib/format';
+import { simpleName } from '@/lib/stocks/simpleStocks';
+import { buyChoices, type PriceCheck, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '@/lib/swap/simpleTrade';
+import { useLang } from '../layout/Lang';
+import { useNotify } from '../notifications/notify';
+import { fmt, logSwapHash } from '../swap/swapClient';
+import {
+  ACCOUNT_CHANGED,
+  ACCOUNT_CHANGED_AFTER_APPROVAL,
+  afterFeeReserve,
+  buildSwap,
+  leavesNoFeeRoom,
+  parseAmount,
+  ROUTE_WOULD_FAIL,
+  ROUTE_WOULD_FAIL_AFTER_APPROVAL,
+  SWAP_CANCELLED,
+  SWAP_REPLACED,
+  TX_UNKNOWN,
+  useBusySignal,
+  useLiveQuote,
+  useReviewedSwap,
+  useTokenBalance,
+} from '../swap/useSwapWallet';
+import { BASE_ACCOUNT_ID } from './StartScreen';
+
+// Simple's Buy and Sell (plan task 8): the same trade as Pro's SwapPanel in plain words. The amount, then the exact numbers
+// with the legal tick box, then one button. Every step that touches money is Pro's own (useSwapWallet.ts): the build and its
+// checks on the server and in the browser, the exact approval, the dry run, the Builder Code and the caps. This file only
+// chooses an amount and words. The price limit is always the default 0.5% (SLIPPAGE_BPS): one saved in Pro would rule here
+// with nothing on screen to show it or change it.
+
+const SELL_PARTS = [25, 50, 100];
+
+/** The swap steps' own English messages, in the person's language and Simple's words; null for any other. */
+function knownError(msg: string, text: Strings['simple']['trade'], name: string): string | null {
+  if (msg === SWAP_CANCELLED) return text.declined;
+  if (msg === ACCOUNT_CHANGED) return text.accountChanged;
+  if (msg === ACCOUNT_CHANGED_AFTER_APPROVAL) return text.accountChangedApproved;
+  if (msg === TX_UNKNOWN || msg === SWAP_REPLACED) return text.unknown;
+  if (msg === ROUTE_WOULD_FAIL) return text.wouldFail;
+  if (msg === ROUTE_WOULD_FAIL_AFTER_APPROVAL) return text.wouldFailApproved;
+  if (msg.startsWith('The price moved since you reviewed it')) return text.moved;
+  if (/limited to/.test(msg)) return text.tooBig(name);
+  return null;
+}
+
+export function SimpleSwap({
+  stock,
+  row,
+  check,
+  delayed,
+  side,
+  passkey,
+  eligible,
+  eligibility,
+  onReview,
+  onBusy,
+}: {
+  stock: CbStock;
+  row: TapeRow;
+  /** The page's own price check, null when there is nothing to compare with. */
+  check: PriceCheck | null;
+  /** The prices on the page are old, so no cost can be worked out from them. */
+  delayed: boolean;
+  side: SwapSide;
+  passkey: PasskeyName;
+  /** The legal tick box, kept by the page (it locks it while `onBusy` is true), shown at the last step. */
+  eligible: boolean;
+  eligibility: React.ReactNode;
+  /** A new review is about to show: the page unticks the box, so it is ticked for every trade. */
+  onReview: () => void;
+  onBusy: (busy: boolean) => void;
+}) {
+  const { lang, t } = useLang();
+  const text = t.simple.trade;
+  const { notify } = useNotify();
+  const { connector } = useAccount();
+  const name = simpleName(stock);
+  const buying = side === 'buy';
+  const noMarket = !!row.noMarket;
+
+  const { balance, refetchBalance } = useTokenBalance(buying ? USDC.address : stock.tokenAddress);
+  const { refetchBalance: refetchHeld } = useTokenBalance(stock.tokenAddress);
+  // A buy's amount is typed or tapped in dollars; a sale's is a part of what the wallet holds, fixed when it is tapped.
+  const [dollars, setDollars] = useState('');
+  const [part, setPart] = useState<{ percent: number; raw: bigint; of: bigint; account?: string } | null>(null);
+  const amountIn = buying ? parseAmount(dollars, USDC.decimals) : part && part.raw > BigInt(0) ? part.raw : null;
+  const amountKey = amountIn?.toString() ?? '';
+  const belowMin = buying && amountIn !== null && amountIn < BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals);
+  const overBalance = amountIn !== null && balance !== undefined && amountIn > balance;
+  const buyOff = noMarket && buying;
+  const { quote: liveQuote, quoteError } = useLiveQuote(amountKey && !belowMin && !buyOff ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}` : null);
+  // The preview can still be the last amount's for a moment.
+  const quote = liveQuote && liveQuote.amountIn === amountKey && liveQuote.side === side ? liveQuote : null;
+
+  // Shares, or the tokens themselves when shares per token couldn't be read: never a blank next to a button that trades.
+  const sharesText = (raw: string | bigint) => {
+    const n = sharesOf(raw, stock, row);
+    return n == null ? `${fmt(raw, stock.decimals, 8)} ${stock.symbol}` : t.simple.shares(sharesFigure(n));
+  };
+
+  /** The wallet has sent this trade and nothing says it failed: any error from here on leaves its outcome unknown. */
+  const sent = useRef(false);
+  const words = (msg: string) => (sent.current ? text.unknown : knownError(msg, text, name));
+  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, canBatch, hasLeft } = useReviewedSwap({
+    oneSignature: true,
+    build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps: SLIPPAGE_BPS, source: 'stock' }),
+    sameTrade: (tx, reviewed) => tx.quote.amountIn === reviewed.quote.amountIn && tx.quote.symbol === reviewed.quote.symbol && tx.quote.side === reviewed.quote.side && tx.tokenIn === reviewed.tokenIn,
+    texts: {
+      declined: text.declined,
+      declinedTitle: text.declinedTitle,
+      declinedBody: text.declined,
+      // An approval whose outcome couldn't be read (TX_UNKNOWN) comes before the trade is sent.
+      failedTitle: (_, e) => (sent.current || [TX_UNKNOWN, SWAP_REPLACED].includes((e as Error).message) ? text.unknownTitle : text.failedTitle),
+      say: (msg) => words(msg) ?? msg,
+      leftTitle: text.leftTitle,
+      approvalReverted: text.approvalReverted,
+      reverted: text.reverted,
+    },
+    onStarted: () => {
+      sent.current = true;
+    },
+    onStartFailed: () => {
+      sent.current = false;
+    },
+    onSwapped: (tx, hash) => {
+      const said = buying ? text.bought(sharesText(tx.quote.amountOut), name) : text.sold(usdcFigure(tx.quote.amountOut), name);
+      setDone({ hash, text: said });
+      setDollars('');
+      setPart(null);
+      notify({ kind: 'tx', tone: 'success', title: buying ? text.boughtTitle(name) : text.soldTitle(name), body: said, stay: hasLeft() });
+      void refetchBalance();
+      void refetchHeld();
+      void logSwapHash(hash);
+    },
+  });
+  useBusySignal(busy !== null, onBusy);
+
+  // A card is only good for the amount and account it was built for, and not once the pool has emptied.
+  useEffect(() => setReview(null), [amountKey, address, setReview]);
+  useEffect(() => {
+    if (buyOff && busy === null) setReview(null);
+  }, [buyOff, busy, setReview]);
+
+  // A tapped part is of one wallet's holding: another account, or more tokens arriving, and it is no longer that part.
+  useEffect(() => {
+    if (busy === null) setPart((p) => (p && (p.of !== balance || p.account !== address) ? null : p));
+  }, [balance, address, busy]);
+  // The prices the card was built beside: its quote stands still, so its cost must not move with the live price.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cardRow = useMemo(() => ({ row, delayed }), [review]);
+
+  // Base Account takes its network fee in USDC. Asked of the wallet itself, not of `canBatch`: other wallets batch too and
+  // pay in ETH, and `canBatch` is false for Base Account as well until its capabilities are read, or if that fails.
+  const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
+  const spendable = balance === undefined ? undefined : isBaseAccount ? afterFeeReserve(balance) : balance;
+  const noFeeRoom = buying && isBaseAccount && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
+  // On what can be spent, so $5.00 in a wallet that pays its fee in USDC still says to add a little.
+  const cantAfford = buying && spendable !== undefined && spendable < BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals);
+  const confirmLabel = isBaseAccount && passkey === 'faceId' ? text.confirmFaceId[side] : isBaseAccount && passkey === 'fingerprint' ? text.confirmFingerprint[side] : buying ? text.buyName(name) : text.sellName(name);
+  const said = error && words(error);
+  const costText = (q: SwapQuote) => {
+    const beside = review ? cardRow : { row, delayed };
+    const cost = beside.delayed ? null : tradeCostUsd(q, stock, beside.row);
+    return cost == null ? '—' : cost < 0.01 ? '<$0.01' : usd(cost);
+  };
+  const facts = (q: SwapQuote, minOut?: string) => (
+    <dl className="simple-facts">
+      {minOut !== undefined && (
+        <div>
+          <dt>{buying ? text.youPay : text.youSell}</dt>
+          <dd>{buying ? usdcFigure(q.amountIn) : sharesText(q.amountIn)}</dd>
+        </div>
+      )}
+      <div>
+        <dt>{text.youGet}</dt>
+        <dd>{buying ? sharesText(q.amountOut) : usdcFigure(q.amountOut)}</dd>
+      </div>
+      {minOut !== undefined && (
+        <div>
+          <dt>{text.atLeast}</dt>
+          <dd>{buying ? sharesText(minOut) : usdcFigure(minOut)}</dd>
+        </div>
+      )}
+      <div>
+        <dt>{text.cost}</dt>
+        <dd>{costText(q)}</dd>
+      </div>
+      <div>
+        <dt>{text.priceCheck}</dt>
+        <dd className={check?.verdict === 'fair' ? 'basis-pos' : undefined}>{t.simple.check.short[check?.verdict ?? 'none']}</dd>
+      </div>
+    </dl>
+  );
+
+  const nothing = !buying && balance === BigInt(0);
+
+  return (
+    <div className="simple-swap" lang={lang}>
+      {buyOff && busy === null ? (
+        <p className="geo-note">{t.simple.noMarket(name)}</p>
+      ) : review ? (
+        <>
+          {facts(review.quote, review.minAmountOut)}
+          <p className="geo-note">
+            {text.costNote}
+            {!isBaseAccount && ` ${text.ethFee}`}
+            {!canBatch && ` ${text.twoSteps}`}
+          </p>
+          {eligibility}
+          <button type="button" className="btn simple-wide-btn" onClick={() => {
+              if (!eligible) return;
+              sent.current = false;
+              void confirm();
+            }} disabled={busy !== null || !eligible}>
+            {busy ? text.busy[busy as keyof typeof text.busy] : confirmLabel}
+          </button>
+          <button type="button" className="btn btn-secondary simple-wide-btn" onClick={() => setReview(null)} disabled={busy !== null}>
+            {text.change}
+          </button>
+        </>
+      ) : (
+        <>
+          {buying ? (
+            <label className="simple-amount">
+              <span aria-hidden="true">$</span>
+              <input
+                inputMode="decimal"
+                aria-label={text.amount}
+                placeholder="0"
+                value={dollars}
+                style={{ width: `${Math.max(1, dollars.length) + 0.3}ch` }}
+                onChange={(e) => {
+                  const next = e.target.value.replace(',', '.').replace(/[^0-9.]/g, '');
+                  if (/^\d{0,6}(\.\d{0,2})?$/.test(next)) setDollars(next);
+                }}
+                disabled={busy !== null}
+              />
+            </label>
+          ) : (
+            <p className="simple-amount">{sharesText(part?.raw ?? BigInt(0))}</p>
+          )}
+          <p className="simple-have">{balance === undefined ? text.reading : nothing ? text.nothingToSell(name) : text.youHave(buying ? usdcFigure(balance) : sharesText(balance))}</p>
+          <div className="simple-choices" role="group" aria-label={text.choices}>
+            {buying
+              ? buyChoices(spendable).map((n) => (
+                  <button key={n} type="button" className={`preset-btn${dollars === String(n) ? ' preset-btn-active' : ''}`} aria-pressed={dollars === String(n)} onClick={() => setDollars(String(n))} disabled={busy !== null}>
+                    {usdExact(n)}
+                  </button>
+                ))
+              : !nothing &&
+                SELL_PARTS.map((n) => (
+                  <button key={n} type="button" className={`preset-btn${part?.percent === n ? ' preset-btn-active' : ''}`} aria-pressed={part?.percent === n} onClick={() => balance !== undefined && setPart({ percent: n, raw: sellPart(balance, n), of: balance, account: address })} disabled={busy !== null || !balance}>
+                    {n === 100 ? text.all : `${n}%`}
+                  </button>
+                ))}
+          </div>
+          {belowMin && !cantAfford && <p className="geo-note">{text.min(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
+          {overBalance && !cantAfford && <p className="geo-note">{text.tooMuch}</p>}
+          {noFeeRoom && !cantAfford && <p className="geo-note">{text.keepFee}</p>}
+          {quote && !overBalance && facts(quote)}
+          {quoteError && amountKey && !belowMin && <p className="geo-note">{/limited to/.test(quoteError) ? text.tooBig(name) : text.priceFailed}</p>}
+          {cantAfford && address && busy === null && <AddUsdc address={address} refetch={refetchBalance} feeShort={balance !== undefined && balance >= BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals)} />}
+          {/* Also while a trade is with the wallet: buying with everything leaves a balance under the minimum. */}
+          {(busy !== null || (!cantAfford && !nothing)) && (
+            <button
+              type="button"
+              className="btn simple-wide-btn"
+              onClick={() => {
+                sent.current = false;
+                onReview();
+                void startReview();
+              }}
+              disabled={busy !== null || amountIn === null || belowMin || overBalance || !quote}
+            >
+              {busy ? text.busy[busy as keyof typeof text.busy] : text.next}
+            </button>
+          )}
+        </>
+      )}
+      {error && (
+        <p className="geo-note geo-note-blocked" role="alert" lang={said || Object.values(text).includes(error) ? lang : 'en'}>
+          {said ?? error}
+        </p>
+      )}
+      {done && (
+        <p className="simple-done" role="status">
+          {done.text}{' '}
+          <a href={`https://basescan.org/tx/${done.hash as Hex}`} target="_blank" rel="noopener noreferrer" className="emph-link">
+            {text.receipt}&nbsp;<span className="ext-arrow">↗</span>
+          </a>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Under $5 in the wallet: where to send USDC. Its own screens come with the plan's "Add money" tasks. */
+function AddUsdc({ address, refetch, feeShort }: { address: `0x${string}`; refetch: () => unknown; feeShort: boolean }) {
+  const { t } = useLang();
+  const text = t.simple.trade;
+  const [copied, setCopied] = useState(false);
+  const latest = useRef(refetch);
+  latest.current = refetch;
+  useEffect(() => {
+    const id = setInterval(() => document.visibilityState === 'visible' && latest.current(), 15_000);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(id);
+  }, [copied]);
+  return (
+    <div className="simple-add">
+      <h3>{text.addTitle}</h3>
+      {feeShort && <p>{text.addForFee(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
+      <p>{text.addBody}</p>
+      <code>{address}</code>
+      <button type="button" className="btn btn-secondary simple-wide-btn" onClick={() => navigator.clipboard.writeText(address).then(() => setCopied(true), () => {})}>
+        {copied ? t.wallet.copied : t.wallet.copy}
+      </button>
+      <p>{text.addWait}</p>
+    </div>
+  );
+}

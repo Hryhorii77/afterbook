@@ -30,7 +30,7 @@ why; that file is the product/architecture reference, not this one.
 | Folder | What lives there |
 | --- | --- |
 | `home/` | The Trade home page (`TradeHome.tsx`) |
-| `simple/` | The Simple version's screens (`SimpleHome.tsx`, the sign-up `StartScreen.tsx`) |
+| `simple/` | The Simple version's screens (`SimpleHome.tsx`, the sign-up `StartScreen.tsx`, the stocks `SimpleMarket.tsx`) and its buy and sell panel `SimpleSwap.tsx` (real money) |
 | `agent/` | The trade plan page (`PlanClient.tsx`) and stock rules (`RulesClient.tsx`) |
 | `swap/` | The swap panel and its shared wallet steps (`useSwapWallet.ts`), slippage, Portfolio's router approvals (real money) |
 | `lending/` | The in-app Aave borrow and lend panels and the loan calculator (real money) |
@@ -106,7 +106,7 @@ No lint script yet. CI (`.github/workflows/ci.yml`) runs `npm audit --omit=dev -
 ## UI conventions
 
 - **Font: Manrope** (owner, 2026-12-23; `app/layout.tsx`, self-hosted by next/font), because Poppins has no Cyrillic letters. Bold is 700 (Manrope's 600 looks too thin), medium 500. A replacement must have the Ukrainian letters (і ї є ґ) and equal-width digits for the price columns.
-- **Simple and Pro** (2026-12-26, `lib/mode.ts`, `app/components/layout/Mode.tsx`): Pro is today's site; Simple is a preview until the owner makes it the default (plan task 10): no cookie means Pro and no switch, `/simple` turns the preview on. Don't link `/simple` or show the switch to everyone before that. A page with a Simple version goes in `hasSimple`; any other opens in Pro even for someone who chose Simple. Simple's screens use the same swap panel checks, gates and caps as Pro, never their own.
+- **Simple and Pro** (2026-12-26, `lib/mode.ts`, `app/components/layout/Mode.tsx`): Pro is today's site; Simple is a preview until the owner makes it the default (plan task 10): no cookie means Pro and no switch, `/simple` turns the preview on. Don't link `/simple` or show the switch to everyone before that. A page with a Simple version goes in `hasSimple`; any other opens in Pro even for someone who chose Simple. Simple's screens use the same swap panel checks, gates and caps as Pro, never their own: `SimpleSwap.tsx` (2026-12-27) only picks an amount and words, and trades through `useReviewedSwap` and `buildSwap`; the eligibility box is at its last step, unticked for every trade. A stock's Simple page is `/simple/<SYMBOL>`; `/<SYMBOL>` stays Pro, so sent links open as sent.
 - **Languages** (2026-12-26): a text on a translated part of the site (header, tabs, wallet and bell panels, home page) goes in `lib/i18n/en.ts` and `uk.ts`, read with `useLang()` (`app/components/layout/Lang.tsx`), never written in the component. Ukrainian speaks to the reader as "ти". English is the default; never guess the language. When a page is translated, add it to `isTranslated` (`lang.ts`). The legal tick box and terms stay English until a lawyer has seen a translation. Ukrainian words are longer: check 320, 390, 901 and 1280px in both.
 - Tokens, not hard-coded colours: dark values on `:root`, light on
   `:root[data-theme='light']` in `app/styles/tokens.css`. New surfaces use the
@@ -146,7 +146,7 @@ No lint script yet. CI (`.github/workflows/ci.yml`) runs `npm audit --omit=dev -
 ## Working process
 
 - The full checklist is the `ship-and-verify` skill.
-- Before opening a PR that touches Glider, the baskets, the deposit panel, the swap (`lib/swap/swap.ts`, `lib/swap/swapBuild.ts`, `lib/swap/kyberClient.ts`, `app/api/swap/*`, `app/components/swap/useSwapWallet.ts`, `SwapPanel.tsx`, `MemeBuyPanel.tsx`, `RouterApprovals.tsx`, `AaveBorrowPanel.tsx`, `AaveLendPanel.tsx`, `aaveTwoSteps.ts`, `aaveOneSignature.ts`, `lib/lending/aaveBorrow.ts`, `BasketBuyPanel.tsx`, `BasketSellPanel.tsx`, `lib/swap/basketBuy.ts`, the rules pages `RulesClient.tsx` and `RebalanceRun.tsx`, the plan link page `SavedPlanClient.tsx`), a wallet transaction, or the secrets/permission setup, run the read-only `real-money-reviewer` subagent (`.claude/agents/real-money-reviewer.md`) on the diff and act on its findings. If a check in it stops being true (a new route, a new guard), update the agent file in the same PR.
+- Before opening a PR that touches Glider, the baskets, the deposit panel, the swap (`lib/swap/swap.ts`, `lib/swap/swapBuild.ts`, `lib/swap/kyberClient.ts`, `app/api/swap/*`, `app/components/swap/useSwapWallet.ts`, `SwapPanel.tsx`, `SimpleSwap.tsx`, `MemeBuyPanel.tsx`, `RouterApprovals.tsx`, `AaveBorrowPanel.tsx`, `AaveLendPanel.tsx`, `aaveTwoSteps.ts`, `aaveOneSignature.ts`, `lib/lending/aaveBorrow.ts`, `BasketBuyPanel.tsx`, `BasketSellPanel.tsx`, `lib/swap/basketBuy.ts`, the rules pages `RulesClient.tsx` and `RebalanceRun.tsx`, the plan link page `SavedPlanClient.tsx`), a wallet transaction, or the secrets/permission setup, run the read-only `real-money-reviewer` subagent (`.claude/agents/real-money-reviewer.md`) on the diff and act on its findings. If a check in it stops being true (a new route, a new guard), update the agent file in the same PR.
 - Branch → PR → merge only when the user asks → wait for the Vercel
   deploy → verify the **live** site (curl, and a real browser for
   anything client-rendered; the ticker strip, for example, is empty in

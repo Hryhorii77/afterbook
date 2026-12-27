@@ -4,7 +4,10 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useAccount } from 'wagmi';
 import { isRestoringWallet, onWalletStatus } from '@/lib/wallet/wagmiConfig';
 import type { PasskeyName } from '@/lib/wallet/passkeyName';
+import type { SimpleRegion } from '@/lib/mode';
+import type { TapeResult } from '@/lib/market/tape';
 import { useLang } from '../layout/Lang';
+import { SimpleMarket } from './SimpleMarket';
 import { StartScreen } from './StartScreen';
 
 /** False while a wallet may still be coming back: on the server, which can't know, and while wagmi restores a saved
@@ -20,9 +23,9 @@ function useWalletKnown(): boolean {
   return known || waited;
 }
 
-// The Simple home page (lib/mode.ts). With no wallet: the start screen. With one: for now only a note; the total, "My
-// stocks" and Buy come with plan tasks 8 and 9.
-export function SimpleHome({ passkey, region }: { passkey: PasskeyName; region: 'ok' | 'us' | 'unknown' }) {
+// Every Simple page (lib/mode.ts). With no wallet: the start screen. With one: the stocks, `symbol` open. The total and
+// "My stocks" come with plan task 9.
+export function SimpleHome({ passkey, region, initialTape, symbol }: { passkey: PasskeyName; region: SimpleRegion; initialTape: TapeResult; symbol?: string }) {
   const { address } = useAccount();
   const known = useWalletKnown();
   const { lang, t } = useLang();
@@ -35,21 +38,5 @@ export function SimpleHome({ passkey, region }: { passkey: PasskeyName; region: 
       </main>
     );
   if (!address) return <StartScreen passkey={passkey} region={region} />;
-  return (
-    <main className="simple-start" lang={lang}>
-      <h1>{t.simple.title}</h1>
-      {/* Where trading is off, "everything works in Pro" would be false. */}
-      {region === 'ok' ? (
-        <p className="simple-start-body">{t.simple.body}</p>
-      ) : (
-        <p className="geo-note geo-note-blocked">{region === 'us' ? t.home.offUs : t.home.offUnknown}</p>
-      )}
-      <p className="geo-note">
-        {t.home.legal}{' '}
-        <a className="emph-link" href="/terms">
-          {t.home.terms}
-        </a>
-      </p>
-    </main>
-  );
+  return <SimpleMarket initialTape={initialTape} symbol={symbol} region={region} passkey={passkey} />;
 }

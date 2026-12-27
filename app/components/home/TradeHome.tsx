@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { TapeResult, TapeRow } from '@/lib/market/tape';
+import type { TapeResult } from '@/lib/market/tape';
 import type { GeoInfo } from '@/lib/server/geo';
 import { STOCKS, getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
+import { stockReference } from '@/lib/market/stockReference';
 import { bpClass, bpPct, usd } from '@/lib/format';
 import { heroGapBp } from '@/lib/share/shareText';
 import { SwapPanel } from '../swap/SwapPanel';
@@ -13,7 +14,6 @@ import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { SymbolTile } from '../ui/SymbolTile';
 import { EligibilityText } from '../ui/EligibilityText';
 import { useLang } from '../layout/Lang';
-import type { StockPriceKind } from '@/lib/i18n/en';
 
 // The home page (owner, 2026-11-03, from an external review): one sentence on what the site is,
 // the market's state, the five deepest stocks and one action card (Swap, Borrow, Lend). The tape,
@@ -26,15 +26,6 @@ const AAVE_URL = 'https://app.aave.com/';
 const MORPHO_URL = 'https://app.morpho.org/base/borrow';
 
 type CardTab = 'swap' | 'borrow' | 'lend';
-
-/** The real stock's price the gap is measured against, and what it is. Labels come from the row's
- *  data (cashPriceType), never from the clock alone (CLAUDE.md). */
-function stockReference(row: TapeRow, state: string): { usd: number | null; kind: StockPriceKind } {
-  if (state === 'open') return { usd: row.cashLastUsd, kind: 'live' };
-  const { cashPriceType } = row;
-  if (!state.startsWith('closed') && (cashPriceType === 'pre-market' || cashPriceType === 'after-hours')) return { usd: row.cashLastUsd, kind: cashPriceType };
-  return { usd: row.closeUsd ?? row.cashLastUsd, kind: 'close' };
-}
 
 function gapClass(gapBp: number | null): string {
   return bpClass(gapBp);
