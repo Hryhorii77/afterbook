@@ -79,7 +79,7 @@ function useClosedMarketPrices(enabled: boolean) {
         const res = await fetch('/api/tape');
         if (!res.ok) throw new Error();
         const tape = (await res.json()) as {
-          rows: { symbol: string; onchainMidUsd: number | null; multiplier: number | null }[];
+          rows: { symbol: string; tokenUsd?: number | null }[];
           session: { state: string; nextOpenIso: string };
           fetchedAt: number;
           error?: string;
@@ -89,7 +89,7 @@ function useClosedMarketPrices(enabled: boolean) {
         // Only while the cash market is fully shut, and never from a carried-over or old tape (no stale "Base price").
         if (!shut || !tape.session.nextOpenIso || tape.error || Date.now() - tape.fetchedAt > 90_000) return setState(null);
         const prices = new Map<string, number>();
-        for (const r of tape.rows) if (r.onchainMidUsd != null && r.multiplier != null) prices.set(r.symbol, r.onchainMidUsd * r.multiplier);
+        for (const r of tape.rows) if (r.tokenUsd != null) prices.set(r.symbol, r.tokenUsd);
         const nextOpenDay = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'long' }).format(new Date(tape.session.nextOpenIso));
         setState({ prices, nextOpenDay });
       } catch {

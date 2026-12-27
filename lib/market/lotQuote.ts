@@ -49,6 +49,8 @@ export interface BuyQuoter {
 
 export async function getBuyQuoter(stock: CbStock): Promise<BuyQuoter> {
   const state = await getCachedPoolState(stock);
+  // 1.0 share a token was assumed: a split stock's price and shares would be out by the split. No estimate beats a wrong one.
+  if (state.multiplierRead === false) throw new Error(`shares per token not read for ${stock.symbol}`);
   const dist = await getCachedLiquidityDistribution(stock, state).catch(() => null);
   const estimate = (usdcIn: number) => (dist ? walked(state, dist, stock, usdcIn) : estimateLot(state, stock, usdcIn));
   return {

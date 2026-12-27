@@ -65,8 +65,10 @@ export interface TapeRow {
    *  own B20 spec has cash dividends reinvested by raising this too, net of
    *  withholding tax and a Coinbase fee. All ten read exactly 1.0 today. */
   multiplier: number | null;
-  /** False when the multiplier couldn't be read and 1.0x was assumed: the onchain price may be off by a split. */
+  /** False when the multiplier couldn't be read and 1.0x was assumed: the row then has no onchain price or gap. */
   multiplierRead?: boolean;
+  /** USD for one token (not one share) at the pool: right even when shares per token weren't read. Null without a real market. */
+  tokenUsd?: number | null;
   /** ISO date (YYYY-MM-DD) of the next earnings report the company has announced, or null when none is known
    *  (not "none soon"). From lib/stocks/earningsDates.ts. */
   nextEarningsDate: string | null;
@@ -213,7 +215,7 @@ async function buildTape(): Promise<TapeRow[]> {
 
       // Not gated on liquidity — a real split or dividend, and an upcoming
       // earnings date, matter for a thin pool exactly as much as a deep one.
-      if (poolState) {
+      if (poolState && poolState.multiplierRead !== false) {
         void checkMultiplierChange(stock.symbol, poolState.multiplier, Date.now()).then((change) => {
           if (!change) return;
           const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
@@ -246,6 +248,8 @@ async function buildTape(): Promise<TapeRow[]> {
         depthShares: depth?.stockShares ?? null,
         multiplier: poolState ? Number(poolState.multiplier) / MULTIPLIER_ONE : null,
         multiplierRead: poolState?.multiplierRead,
+        // The multiplier, read or assumed, cancels out.
+        tokenUsd: poolState && onchainMid !== null ? onchainMid * (Number(poolState.multiplier) / MULTIPLIER_ONE) : null,
         nextEarningsDate: earnings.date,
         earningsCheckedOn: earnings.checkedOn,
       };
@@ -257,7 +261,8 @@ async function buildTape(): Promise<TapeRow[]> {
       .map((r) => ({ symbol: r.symbol, depthUsd: r.depthUsd, usdcDepthUsd: r.usdcDepthUsd ?? null, stockDepthUsd: r.stockDepthUsd ?? null })),
   );
   return rows.map((r) => ({
-    ...(none.has(r.symbol) ? withoutPrice(r) : { ...r, noMarket: false }),
+    // Shares per token not read: 1.0x was assumed, so a split stock's price would be out by the split. No price is shown instead.
+    ...(none.has(r.symbol) ? { ...withoutPrice(r), tokenUsd: null } : { ...r, noMarket: false, ...(r.multiplierRead === false ? { onchainMidUsd: null, basisBp: null } : {}) }),
     ...(undecided.has(r.symbol) ? { marketUndecided: true } : {}),
   }));
 }

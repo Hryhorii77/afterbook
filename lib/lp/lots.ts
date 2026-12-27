@@ -318,6 +318,9 @@ function sharesFromRaw(raw: bigint, stock: CbStock, multiplierRaw: bigint): numb
   return (Number(raw) / 10 ** stock.decimals) * multiplierRatio;
 }
 
+/** What raw token units are worth, by the price of a token: shares per token don't come into it, so a failed read of them can't make it $0. */
+const tokensUsd = (raw: bigint, stock: CbStock, row: TapeRow | undefined) => (Number(raw) / 10 ** stock.decimals) * (row?.tokenUsd ?? 0);
+
 export async function getMyLots(address: `0x${string}`, tapeRows: TapeRow[]): Promise<MyLots> {
   const client = getClient();
 
@@ -352,7 +355,7 @@ export async function getMyLots(address: `0x${string}`, tapeRows: TapeRow[]): Pr
 
     const shares = sharesFromRaw(balanceRaw, stock, multiplierBySymbol.get(stock.symbol)!);
     const row = tapeRows.find((r) => r.symbol === stock.symbol);
-    const usdValue = row?.onchainMidUsd != null ? shares * row.onchainMidUsd : 0;
+    const usdValue = tokensUsd(balanceRaw, stock, row);
 
     return { symbol: stock.symbol, shares, usdValue, noMarket: row?.noMarket === true };
   }).filter((s): s is SpotHolding => s !== null);
@@ -376,7 +379,7 @@ export async function getMyLots(address: `0x${string}`, tapeRows: TapeRow[]): Pr
       const multiplier = multiplierBySymbol.get(stock.symbol)!;
       const shares = sharesFromRaw(stockRaw, stock, multiplier);
       const row = tapeRows.find((r) => r.symbol === stock.symbol);
-      const shareUsd = row?.onchainMidUsd != null ? shares * row.onchainMidUsd : 0;
+      const shareUsd = tokensUsd(stockRaw, stock, row);
 
       // An old pool has its own tick, not the tape's (which is the stock's current pool).
       const tick = legacy ? await getCachedPoolState(stock).then((st) => st.tick, () => null) : (row?.tick ?? null);
@@ -395,7 +398,7 @@ export async function getMyLots(address: `0x${string}`, tapeRows: TapeRow[]): Pr
       const earnedUsdcRaw = stock.pool.token0 === 'USDC' ? totalEarned0 : totalEarned1;
       const earnedStockRaw = stock.pool.token0 === 'USDC' ? totalEarned1 : totalEarned0;
       const earnedUsdc = Number(earnedUsdcRaw) / 1e6;
-      const earnedStockUsd = row?.onchainMidUsd != null ? sharesFromRaw(earnedStockRaw, stock, multiplier) * row.onchainMidUsd : 0;
+      const earnedStockUsd = tokensUsd(earnedStockRaw, stock, row);
       const feesEarnedUsd = earnedUsdc + earnedStockUsd;
       const emissionsEarnedAero = Number(pos.emissions_earned) / 10 ** AERO_DECIMALS;
 

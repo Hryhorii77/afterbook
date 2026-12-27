@@ -158,13 +158,17 @@ export async function readPoolState(stock: CbStock, publicClient: PublicClient =
   }
 
   const [sqrtPriceX96, tick] = slot0.result as readonly [bigint, number, number, number, number, boolean];
-  const multiplier = multiplierResult.status === 'success' ? (multiplierResult.result as bigint) : BigInt(MULTIPLIER_ONE);
+  // Asked once more when only this one failed: without it a stock has no price (lib/market/tape.ts).
+  const shares =
+    multiplierResult.status === 'success'
+      ? (multiplierResult.result as bigint)
+      : await publicClient.readContract({ address: stock.tokenAddress, abi: TOKEN_ABI, functionName: 'multiplier' }).then((m) => m as bigint, () => null);
   return {
     sqrtPriceX96,
     tick,
     liquidity: liquidity.result as bigint,
-    multiplier,
-    multiplierRead: multiplierResult.status === 'success',
+    multiplier: shares ?? BigInt(MULTIPLIER_ONE),
+    multiplierRead: shares != null,
     usdcReserveRaw: usdcReserve.status === 'success' ? (usdcReserve.result as bigint) : 0n,
     stockReserveRaw: stockReserve.status === 'success' ? (stockReserve.result as bigint) : 0n,
     reservesRead: { usdc: usdcReserve.status === 'success', stock: stockReserve.status === 'success' },

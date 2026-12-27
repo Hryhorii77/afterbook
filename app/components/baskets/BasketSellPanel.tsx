@@ -69,6 +69,10 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   const [rest, setRest] = useState<BasketLegAmount[] | null>(null);
   /** After a stop: the stock the router can still spend, read live from the chain (whatever run approved it). */
   const [approvedLeft, setApprovedLeft] = useState<BasketLegAmount | null>(null);
+  /** The one stock whose swap was sent with an outcome that couldn't be read (one swap at a time): never told as not sold. */
+  const [unknownSymbol, setUnknownSymbol] = useState<string | null>(null);
+  /** The account the last run was on: what it sold and approved is that account's. */
+  const [runAccount, setRunAccount] = useState<string | null>(null);
   /** Stocks left out of the review because they are worth less than MIN_LEG_USDC (dust costs more in gas). */
   const [dust, setDust] = useState<string[]>([]);
   useBusySignal(busy !== null, onBusy);
@@ -117,9 +121,11 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
     run('rebuild', async () => {
       if (!address || !review) return;
       await wallet.ensureBase();
+      setRunAccount(address);
       setRest(null);
       setApprovedLeft(null);
       setMaybeSent(false);
+      setUnknownSymbol(null);
       // Over a minute old, or built for another account: every leg rebuilt now and held to its card's
       // "at least" USDC before anything is signed. A fresher one is signed as reviewed.
       const stale = !reviewMeta || Date.now() - reviewMeta.at > BATCH_FRESH_MS || reviewMeta.account.toLowerCase() !== address.toLowerCase();
@@ -184,6 +190,8 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
       setRest(null);
       setApprovedLeft(null);
       setMaybeSent(false);
+      setUnknownSymbol(null);
+      setRunAccount(address);
 
       const status: Progress[] = review.map((l) => ({ symbol: l.plan.symbol, status: 'waiting' }));
       setProgress([...status]);
@@ -246,10 +254,11 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           setApprovedLeft(open > BigInt(0) ? { symbol: leg.symbol, amountIn: open } : null);
           setReview(null);
           void refetchBalances();
+          const msg = (e as Error).message;
+          const maybe = sentThis && msg !== reverted && msg !== SWAP_CANCELLED;
+          if (maybe) setUnknownSymbol(leg.symbol);
           // The person left: the list above is gone with the page, so the notification has to say it all.
           if (wallet.hasLeft()) {
-            const msg = (e as Error).message;
-            const maybe = sentThis && msg !== reverted && msg !== SWAP_CANCELLED;
             throw new LeftPageError(
               leftBasketText({
                 side: 'sell',
@@ -294,6 +303,9 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
     if (kind === 'leg') return `Confirm ${sym} sale in wallet (${Number(idx) + 1} of ${n})…`;
     return `Confirming ${sym} onchain…`;
   })();
+  // The stopped run was another account's (the wallet switched since): its leftovers aren't this account's to use.
+  const ranOnOther = runAccount !== null && !!address && runAccount.toLowerCase() !== address.toLowerCase();
+  const notSold = (rest ?? []).filter((l) => l.symbol !== unknownSymbol);
   const sold = progress?.filter((p) => p.status === 'done') ?? [];
   const totalOut = review?.reduce((s, l) => s + legFloor(BigInt(l.tx.minAmountOut)), BigInt(0)) ?? BigInt(0);
   const feeBps = review?.[0]?.tx.quote.feeBps ?? 0;
@@ -404,7 +416,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
                 </>
               ) : p.status === 'sending' ? (
                 'in progress'
-              ) : maybeSent && oneSignature ? (
+              ) : (unknownSymbol ? p.symbol === unknownSymbol : maybeSent) ? (
                 'not confirmed yet'
               ) : (
                 'not sold'
@@ -414,23 +426,41 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         </ul>
       )}
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
-      {approvedLeft && !busy && (
+      {ranOnOther && !review && !busy && maybeSent && !unknownSymbol && (
         <p className="geo-note">
-          The router may still be approved to spend {fmt(approvedLeft.amountIn, stockOf(approvedLeft.symbol).decimals)} {approvedLeft.symbol} from your wallet.
-          Selling the rest uses it, or you can revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
+          That basket was sent from your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}, and its outcome couldn’t be read: check that account’s activity before selling again.
         </p>
       )}
-      {rest && rest.length > 0 && !review && (
+      {ranOnOther && !review && !busy && rest && rest.length > 0 && (
+        <p className="geo-note">
+          That run was on your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}. {sold.length > 0 ? 'The USDC from what was sold above is there. ' : ''}
+          {unknownSymbol ? `${unknownSymbol} was sent, but its outcome couldn’t be read: check that account’s activity first. ` : ''}
+          {notSold.length ? `Not sold: ${notSold.map((l) => `${fmt(l.amountIn, stockOf(l.symbol).decimals)} ${l.symbol}`).join(', ')}. ` : ''}
+          {approvedLeft && `The router may still be approved to spend ${fmt(approvedLeft.amountIn, stockOf(approvedLeft.symbol).decimals)} ${approvedLeft.symbol} from it. `}
+          Switch back to that account{notSold.length ? ' to sell the rest' : ''}
+          {approvedLeft && <>{notSold.length ? ', or' : ''} to revoke the approval on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link></>}.
+        </p>
+      )}
+      {approvedLeft && !ranOnOther && !busy && (
+        <p className="geo-note">
+          The router may still be approved to spend {fmt(approvedLeft.amountIn, stockOf(approvedLeft.symbol).decimals)} {approvedLeft.symbol} from your wallet.{' '}
+          {approvedLeft.symbol === unknownSymbol ? 'You' : 'Selling the rest uses it, or you'} can revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
+        </p>
+      )}
+      {rest && rest.length > 0 && !ranOnOther && !review && (
         <>
           <p className="geo-note">
-            {sold.length > 0 ? 'The USDC from what was sold above is in your wallet. ' : ''}Not sold:{' '}
-            {rest.map((l) => `${fmt(l.amountIn, stockOf(l.symbol).decimals)} ${l.symbol}`).join(', ')}.
+            {sold.length > 0 ? 'The USDC from what was sold above is in your wallet. ' : ''}
+            {unknownSymbol ? `${unknownSymbol} was sent, but its outcome couldn’t be read: check your wallet activity before selling it again. ` : ''}
+            {notSold.length > 0 ? `Not sold: ${notSold.map((l) => `${fmt(l.amountIn, stockOf(l.symbol).decimals)} ${l.symbol}`).join(', ')}.` : ''}
           </p>
-          <div className="basket-row">
-            <button type="button" className="btn" onClick={() => startReview(rest)} disabled={busy !== null}>
-              {label ?? 'Review the rest'}
-            </button>
-          </div>
+          {notSold.length > 0 && (
+            <div className="basket-row">
+              <button type="button" className="btn" onClick={() => startReview(notSold)} disabled={busy !== null}>
+                {label ?? 'Review the rest'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

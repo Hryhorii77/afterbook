@@ -49,6 +49,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (err) {
     if (err instanceof GliderError) return NextResponse.json({ ok: false, error: err.message, code: err.code }, { status: 502 });
+    console.error('[basket-tilt]', err instanceof Error ? err.message : err);
     return NextResponse.json({ ok: false, error: 'unexpected error' }, { status: 500 });
   }
 }

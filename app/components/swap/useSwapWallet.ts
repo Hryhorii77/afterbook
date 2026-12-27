@@ -404,7 +404,7 @@ export function useSwapWallet() {
   const needsApproval = async (tx: SwapTx): Promise<boolean> =>
     isEthBuy(tx) ? false : (await routerAllowance(tx.tokenIn)) < BigInt(tx.quote.amountIn);
 
-  return { address, hasLeft, mustBeOnScreen, mustPayAccount, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
+  return { address, hasLeft, mustBeOnScreen, mustBeSameAccount, mustPayAccount, ensureBase, routerAllowance, needsApproval, approveExact, sendSwap, revokeRouter, canBatch, sendBatch, sendCheckedBatch, simulateSwapCalls };
 }
 
 /** Wording for a run that stops: what the panel says and what the toast says. */
