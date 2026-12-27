@@ -28,7 +28,7 @@ export function useEthPrice(enabled: boolean): { ethUsd: number | null; failed: 
   useEffect(() => {
     if (!enabled || !client) return;
     let cancelled = false;
-    let readAt = Date.now();
+    let readAt = 0;
     const load = () =>
       readEthUsd(client).then(
         (ethUsd) => {
@@ -36,7 +36,8 @@ export function useEthPrice(enabled: boolean): { ethUsd: number | null; failed: 
           readAt = Date.now();
           setState({ ethUsd, failed: false });
         },
-        () => !cancelled && setState({ ethUsd: null, failed: true }),
+        // One failed refresh keeps a price still under 45 s old: it must not lock the amount while someone types.
+        () => !cancelled && Date.now() - readAt > 45_000 && setState({ ethUsd: null, failed: true }),
       );
     void load();
     const every = setInterval(load, 30_000);

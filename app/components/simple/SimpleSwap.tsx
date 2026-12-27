@@ -5,6 +5,7 @@ import type { Hex } from 'viem';
 import { useAccount } from 'wagmi';
 import { USDC, type CbStock } from '@/lib/stocks/tokens';
 import type { TapeRow } from '@/lib/market/tape';
+import { MAX_SWAP_USD } from '@/lib/swap/swapConstants';
 import { SLIPPAGE_BPS, type SwapQuote, type SwapSide } from '@/lib/swap/swap';
 import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { Strings } from '@/lib/i18n/en';
@@ -196,11 +197,12 @@ export function SimpleSwap({
   // pay in ETH, and `canBatch` is false for Base Account as well until its capabilities are read, or if that fails.
   const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
   const ethReserve = useEthReserve(payEth, routeGasOf(quote?.routeGas));
-  /** What can be spent, in raw USDC: an ETH balance at the ETH price, less the fee's ETH (Base Account pays its in USDC). */
+  /** What can be spent, in raw USDC: an ETH balance at the ETH price, less the fee's ETH (Base Account pays its in USDC).
+   *  At most 1% under the cap, which the server checks at its own ETH price: a button must not offer what it then refuses. */
   const spendable = payEth
     ? ethBalance === undefined || !ethUsd
       ? undefined
-      : BigInt(centsOf(isBaseAccount ? ethBalance : ethAfterReserve(ethBalance, ethReserve), ethUsd, 18)) * BigInt(10 ** (USDC.decimals - 2))
+      : BigInt(Math.min(centsOf(isBaseAccount ? ethBalance : ethAfterReserve(ethBalance, ethReserve), ethUsd, 18), MAX_SWAP_USD * 99)) * BigInt(10 ** (USDC.decimals - 2))
     : balance === undefined
       ? undefined
       : isBaseAccount
@@ -364,7 +366,7 @@ export function SimpleSwap({
                 onReview();
                 void startReview();
               }}
-              disabled={busy !== null || amountIn === null || belowMin || overBalance || !quote}
+              disabled={busy !== null || amountIn === null || belowMin || overBalance || !quote || (payEth && !ethUsd)}
             >
               {busy ? text.busy[busy as keyof typeof text.busy] : text.next}
             </button>
