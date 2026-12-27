@@ -85,7 +85,7 @@ describe('what it says about the price', () => {
   it('counts cents and shares in both languages', () => {
     expect([1, 4].map(en.simple.check.cents)).toEqual(['1 cent', '4 cents']);
     expect([1, 4, 11].map(uk.simple.check.cents)).toEqual(['1 цент', '4 центи', '11 центів']);
-    expect(['1', '0.3', '5'].map(uk.simple.shares)).toEqual(['1 акція', '0.3 акції', '5 акцій']);
+    expect(['1', '0.3', '5', '1,000', '1,002', '1,000.5'].map(uk.simple.shares)).toEqual(['1 акція', '0.3 акції', '5 акцій', '1,000 акцій', '1,002 акції', '1,000.5 акції']);
   });
 });
 

@@ -81,7 +81,7 @@ export const uk: Strings = {
       none: 'Зараз не вдається отримати ціну з біржі США.',
     },
     own: 'У тебе є',
-    shares: (n) => (/^\d+$/.test(n) ? `${n} ${ukPlural(Number(n), 'акція', 'акції', 'акцій')}` : `${n} акції`),
+    shares: (n) => (/^[\d,]+$/.test(n) ? `${n} ${ukPlural(Number(n.replace(/,/g, '')), 'акція', 'акції', 'акцій')}` : `${n} акції`),
     market: 'Біржа США',
     openUntil: (time) => `Відкрита до ${time}`,
     opensAt: (time) => `Закрита, відкриття: ${time}`,

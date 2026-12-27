@@ -208,7 +208,7 @@ export function SimpleSwap({
           {facts(review.quote, review.minAmountOut)}
           <p className="geo-note">
             {text.costNote}
-            {!isBaseAccount && ` ${text.ethFee}`}
+            {!canBatch && !isBaseAccount && ` ${text.ethFee}`}
             {!canBatch && ` ${text.twoSteps}`}
           </p>
           {eligibility}

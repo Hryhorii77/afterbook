@@ -440,6 +440,9 @@ export function useTxRun(texts: RunTexts) {
   // The run going on now and whether the panel is gone, readable from a run that outlives the panel.
   const going = useRef<string | null>(null);
   const gone = useRef(false);
+  // True from the first tap to the end of the run. The buttons lock only once the screen has updated, so a very fast
+  // second tap would otherwise start a second run, and a second wallet request.
+  const running = useRef(false);
   const onLeave = useRef(() => {});
   onLeave.current = () => {
     if (texts.leftTitle && going.current && going.current !== 'review') {
@@ -456,6 +459,8 @@ export function useTxRun(texts: RunTexts) {
   }, []);
 
   const run = async (label: string, fn: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
     going.current = label;
     setBusy(label);
     setError(null);
@@ -474,6 +479,7 @@ export function useTxRun(texts: RunTexts) {
           : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
       );
     } finally {
+      running.current = false;
       going.current = null;
       setBusy(null);
     }
