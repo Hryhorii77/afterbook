@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAccount } from 'wagmi';
@@ -22,43 +22,82 @@ import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
 
 const rowId = (id: string) => `trade-${id}`;
 
+interface Place {
+  id: string;
+  y: number;
+  filter: HistoryFilter;
+}
+// Kept for the tab, so Back still finds the list as it was after a reload, or after a visit to the stock from its trade.
+const PLACE_KEY = 'afterbook-history-place';
+function savedPlace(trade: string | null): Place | null {
+  try {
+    const place = JSON.parse(sessionStorage.getItem(PLACE_KEY) ?? 'null') as Place | null;
+    return trade && place?.id === trade && HISTORY_FILTERS.includes(place.filter) ? place : null;
+  } catch {
+    return null;
+  }
+}
+function savePlace(place: Place | null) {
+  try {
+    if (place) sessionStorage.setItem(PLACE_KEY, JSON.stringify(place));
+    else sessionStorage.removeItem(PLACE_KEY);
+  } catch {
+    // private mode: Back opens the list at its top after leaving the page
+  }
+}
+
 export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
   const { address } = useAccount();
   const { lang, t } = useLang();
   const text = t.simple.trades;
-  const { trades, complete, failed, stale, pending, reports } = useWalletTrades(address, null);
+  const { trades, complete, failed, stale, rereading, pending, reports } = useWalletTrades(address, null);
   const [hidden] = useHiddenMoney();
-  const [filter, setFilter] = useState<HistoryFilter>('all');
   const wanted = useSearchParams().get('trade');
   const shown = trades?.find((x) => x.id === wanted);
   const shownId = shown?.id;
 
-  /** The row that was tapped here and how far down the list was, to come back to both. */
-  const from = useRef<{ id: string; y: number } | null>(null);
-  /** Back was tapped and the list isn't drawn yet: a second tap would leave the page. */
+  /** Where the list was when a trade was opened from it. Null: the trade was opened by its address. */
+  const [start] = useState(() => savedPlace(wanted));
+  const from = useRef(start);
+  const [filter, setFilter] = useState<HistoryFilter>(start?.filter ?? 'all');
+  /** A tap already taken but not drawn yet: a second one would open the trade twice, or go back twice. */
+  const opening = useRef(false);
   const closing = useRef(false);
   const title = useRef<HTMLHeadingElement>(null);
+  const loaded = trades !== null;
   useLayoutEffect(() => {
-    closing.current = false;
+    if (!loaded) return;
+    opening.current = false;
     if (shownId) {
       window.scrollTo(0, 0);
       title.current?.focus({ preventScroll: true });
-    } else if (from.current) {
+      return;
+    }
+    if (from.current) {
       window.scrollTo(0, from.current.y);
       document.getElementById(rowId(from.current.id))?.focus({ preventScroll: true });
-      from.current = null;
     }
-  }, [shownId]);
+    from.current = null;
+    savePlace(null);
+  }, [shownId, loaded]);
+  useEffect(() => {
+    const moved = () => void (closing.current = false);
+    window.addEventListener('popstate', moved);
+    return () => window.removeEventListener('popstate', moved);
+  }, []);
   // The address only, as a stock's `?do=buy` (SimpleMarket.tsx).
   const open = (id: string) => {
-    from.current = { id, y: window.scrollY };
+    if (opening.current) return;
+    opening.current = true;
+    from.current = { id, y: window.scrollY, filter };
+    savePlace(from.current);
     window.history.pushState(null, '', `?trade=${encodeURIComponent(id)}`);
   };
   const close = () => {
-    if (closing.current) return;
+    if (closing.current || !window.location.search) return;
+    if (!from.current) return window.history.replaceState(null, '', window.location.pathname);
     closing.current = true;
-    if (from.current) window.history.back();
-    else window.history.replaceState(null, '', window.location.pathname);
+    window.history.back();
   };
 
   const show = (s: string) => (hidden ? '••••' : s);
@@ -118,7 +157,7 @@ export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
 
   const days = tradesByDay(trades ?? [], filter);
   // One made in this tab, still being reported or read back.
-  const late = reports.open > 0 || (reports.logged > 0 && trades?.length === 0);
+  const late = reports.open > 0 || (rereading && trades?.length === 0);
   return (
     <main className="simple-history" lang={lang}>
       <h1>{t.simple.history}</h1>
@@ -171,13 +210,11 @@ export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
           ))}
           {trades.length > 0 && days.length === 0 && filter !== 'all' && <p className="geo-note">{text.noneOf[filter]}</p>}
           {/* "No trades" only when that is known: the last read worked, the list is whole, and no trade is on its way to it. */}
-          {trades.length === 0 && complete && !pending && !late && (
-            <>
-              <p className="geo-note">{text.none}</p>
-              <Link href={SIMPLE_STOCKS_PATH} className="btn">
-                {text.toStocks}
-              </Link>
-            </>
+          {trades.length === 0 && complete && !pending && !late && <p className="geo-note">{text.none}</p>}
+          {trades.length === 0 && (
+            <Link href={SIMPLE_STOCKS_PATH} className="btn">
+              {text.toStocks}
+            </Link>
           )}
           <p className="geo-note">
             {text.onlyHere}
