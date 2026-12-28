@@ -114,9 +114,9 @@ export function SimpleSwap({
   const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
   const { balance: usdcHeld, refetchBalance: refetchUsdc } = useTokenBalance(USDC.address);
   const feeInUsdc = isBaseAccount && usdcHeld !== undefined && usdcHeld >= USDC_FEE_RESERVE_RAW;
-  /** Said only when sure: a Base Account with under a cent of USDC can't pay a 1-2 cent fee in it. From there to 5 cents, or
-   *  with its USDC unread, either coin is possible: the 2 cents are counted, the card names no coin, and ETH is still kept back. */
-  const feeInEth = !isBaseAccount || (usdcHeld !== undefined && usdcHeld < BigInt(10_000));
+  /** Said only when sure: a Base Account with under half a cent of USDC can't pay its fee in it. From there to 5 cents, or
+   *  with its USDC unread, either coin is possible: its USDC fee is counted, the card names no coin, and ETH is still kept back. */
+  const feeInEth = !isBaseAccount || (usdcHeld !== undefined && usdcHeld < BigInt(5_000));
   const usdcCents = !buying || balance === undefined ? undefined : centsOf(isBaseAccount ? afterFeeReserve(balance) : balance, 1, USDC.decimals);
   const usdcShort = usdcCents !== undefined && usdcCents < MIN_BUY_CENTS;
   // Also read when the USDC is too little: the ETH may be enough, and is then offered.
@@ -187,10 +187,15 @@ export function SimpleSwap({
       setAllEthOf(null);
       setPart(null);
       notify({ kind: 'tx', tone: 'success', title: buying ? text.boughtTitle(name) : text.soldTitle(name), body: said, stay: hasLeft() });
-      void refetchBalance();
-      if (ethAllowed) void refetchEth();
-      void refetchHeld();
-      if (!buying) void refetchUsdc();
+      const reread = () => {
+        void refetchBalance();
+        if (ethAllowed) void refetchEth();
+        void refetchHeld();
+        if (!buying) void refetchUsdc();
+      };
+      reread();
+      // Once more: a node a block or two behind still answers the balance from before the trade.
+      setTimeout(reread, 5000);
       void logSwapHash(hash);
     },
   });
@@ -203,12 +208,22 @@ export function SimpleSwap({
   }, [buyOff, busy, setReview]);
 
   // A tapped part is of one wallet's holding: another account, or more tokens arriving, and it is no longer that part.
-  const partGone = part !== null && (part.of !== balance || part.account !== address);
+  // Typed dollars mean the same whatever the balance, so they stay (the balance is read again after a trade, while someone may
+  // already type the next one); only a card for more than is held now closes. With nothing left to sell they clear too.
+  const partGone = part !== null && (part.account !== address || balance === BigInt(0) || (part.percent !== null && part.of !== balance));
   useEffect(() => {
     if (busy !== null || !partGone) return;
     setPart(null);
     setDollars('');
   }, [busy, partGone]);
+  useEffect(() => {
+    if (busy !== null || !part || partGone || balance === undefined || part.of === balance) return;
+    // A card that is still covered stays as it is; the amount is worked out again once it closes.
+    if (review && part.raw <= balance) return;
+    if (review) setReview(null);
+    // Against what is held now: the same dollars may have become all of it.
+    setPart({ ...part, raw: (tokenUsd && sellForUsd(dollars, tokenUsd, balance, stock.decimals)) || part.raw, of: balance });
+  }, [busy, review, part, partGone, balance, dollars, tokenUsd, stock.decimals, setReview]);
   const allEthGone = allEthOf !== null && (allEthOf.account !== address || allEthOf.balance !== ethBalance);
   useEffect(() => {
     if (busy !== null || !allEthGone) return;
