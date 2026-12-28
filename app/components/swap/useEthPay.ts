@@ -13,11 +13,12 @@ import { gasLimitFor } from '@/lib/swap/dryRun';
 const GAS_PRICE_ORACLE = '0x420000000000000000000000000000000000000F' as const;
 const oracleAbi = parseAbi(['function getL1FeeUpperBound(uint256 unsignedTxSize) view returns (uint256)']);
 
-/** The connected wallet's ETH on Base (wei), and a refetch. */
+/** The connected wallet's ETH on Base (wei), a refetch, and whether the read has failed with nothing read yet (it stays true
+ *  through later tries, until one works). */
 export function useEthBalance(enabled: boolean) {
   const { address } = useAccount();
-  const { data, refetch } = useBalance({ address, chainId: base.id, query: { enabled: enabled && !!address } });
-  return { ethBalance: data?.value, refetchEth: refetch };
+  const { data, refetch, errorUpdateCount } = useBalance({ address, chainId: base.id, query: { enabled: enabled && !!address } });
+  return { ethBalance: data?.value, refetchEth: refetch, ethFailed: !data && errorUpdateCount > 0 };
 }
 
 /** USD per ETH, read in the browser (readEthUsd: Chainlink cross-checked with the pool), every 30 s while `enabled`. Only

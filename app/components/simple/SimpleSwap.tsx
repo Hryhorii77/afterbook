@@ -11,7 +11,7 @@ import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { Strings } from '@/lib/i18n/en';
 import { usd, usdExact } from '@/lib/format';
 import { simpleName } from '@/lib/stocks/simpleStocks';
-import { buyChoices, centsOf, offTyped, type PriceCheck, rawForUsd, sellForUsd, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '@/lib/swap/simpleTrade';
+import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, highCostShare, offTyped, type PriceCheck, rawForUsd, sellForUsd, sellPart, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, tradeFeeUsd, usdcFigure } from '@/lib/swap/simpleTrade';
 import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
@@ -43,9 +43,14 @@ import { BASE_ACCOUNT_ID } from './StartScreen';
 // checks on the server and in the browser, the exact approval, the dry run, the Builder Code and the caps. This file only
 // chooses an amount and words. The price limit is always the default 0.5% (SLIPPAGE_BPS): one saved in Pro would rule here
 // with nothing on screen to show it or change it. Amounts are dollars everywhere: a sale's and an ETH buy's become tokens or
-// ETH when typed, and again if the price moves before the review: never behind a card.
+// ETH when typed, and again if the price moves before the review: never behind a card. A tapped part, or "All" in ETH, stays
+// the same tokens or ETH, and its dollars follow the price.
 
 const SELL_PARTS = [25, 50, 100];
+const MIN_BUY_CENTS = SIMPLE_MIN_BUY_USD * 100;
+/** About 1.5 cents (2026-12-28), when an approval and a swap took under half a cent. */
+const MIN_FEE_WEI = BigInt(10_000_000_000_000);
+const inUsdc = (raw: string | bigint) => `${usdcFigure(raw).slice(1)} USDC`;
 
 /** The swap steps' own English messages, in the person's language and Simple's words; null for any other. */
 function knownError(msg: string, text: Strings['simple']['trade'], name: string): string | null {
@@ -102,9 +107,17 @@ export function SimpleSwap({
   const ethAllowed = ethBuysEnabled() && buying;
   const [payWith, setPayWith] = useState<'USDC' | 'ETH'>('USDC');
   const payEth = ethAllowed && payWith === 'ETH';
-  const { ethBalance, refetchEth } = useEthBalance(payEth);
-  const { ethUsd, failed: ethPriceFailed } = useEthPrice(payEth);
+  const { ethBalance, refetchEth, ethFailed } = useEthBalance(ethAllowed);
+  // Base Account takes its network fee in USDC. Asked of the wallet itself, not of `canBatch`: other wallets batch too and
+  // pay in ETH, and `canBatch` is false for Base Account as well until its capabilities are read, or if that fails.
+  const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
+  const usdcCents = !buying || balance === undefined ? undefined : centsOf(isBaseAccount ? afterFeeReserve(balance) : balance, 1, USDC.decimals);
+  const usdcShort = usdcCents !== undefined && usdcCents < MIN_BUY_CENTS;
+  // Also read when the USDC is too little: the ETH may be enough, and is then offered.
+  const { ethUsd, failed: ethPriceFailed } = useEthPrice(payEth || (ethAllowed && usdcShort && !!ethBalance));
   const [wei, setWei] = useState<bigint | null>(null);
+  /** The account and balance whose "All" in ETH was tapped: the ETH then stays as it is and its dollars follow the price. */
+  const [allEthOf, setAllEthOf] = useState<{ account?: string; balance?: bigint } | null>(null);
   // The amount in dollars, typed or tapped. A sale's `part` is the tokens it stands for (`percent` only when
   // a part was tapped: typed dollars stay as typed, even when they are all of it).
   const [dollars, setDollars] = useState('');
@@ -118,6 +131,7 @@ export function SimpleSwap({
   const overBalance = amountIn !== null && paying !== undefined && amountIn > paying;
   const typeDollars = (next: string) => {
     setDollars(next);
+    setAllEthOf(null);
     if (payEth) setWei(ethUsd ? rawForUsd(next, ethUsd, 18) : null);
     if (!buying) {
       const raw = tokenUsd && balance !== undefined ? sellForUsd(next, tokenUsd, balance, stock.decimals) : null;
@@ -164,10 +178,11 @@ export function SimpleSwap({
       setDone({ hash, text: said });
       setDollars('');
       setWei(null);
+      setAllEthOf(null);
       setPart(null);
       notify({ kind: 'tx', tone: 'success', title: buying ? text.boughtTitle(name) : text.soldTitle(name), body: said, stay: hasLeft() });
       void refetchBalance();
-      if (payEth) void refetchEth();
+      if (ethAllowed) void refetchEth();
       void refetchHeld();
       void logSwapHash(hash);
     },
@@ -187,12 +202,22 @@ export function SimpleSwap({
     setPart(null);
     setDollars('');
   }, [busy, partGone]);
+  const allEthGone = allEthOf !== null && (allEthOf.account !== address || allEthOf.balance !== ethBalance);
+  useEffect(() => {
+    if (busy !== null || !allEthGone) return;
+    setAllEthOf(null);
+    setWei(null);
+    setDollars('');
+  }, [busy, allEthGone]);
   // The box and the amount behind it stay the same money as the price moves or comes back after a gap: typed dollars get a
   // new amount, a tapped part gets new dollars. Never under a card or a trade, nor for a part just
   // cleared above.
   useEffect(() => {
     if (review || busy !== null) return;
-    if (payEth && ethUsd && dollars) {
+    if (payEth && ethUsd && wei && allEthOf) {
+      const next = (centsOf(wei, ethUsd, 18) / 100).toFixed(2);
+      if (!allEthGone && next !== dollars) setDollars(next);
+    } else if (payEth && ethUsd && dollars) {
       const next = rawForUsd(dollars, ethUsd, 18);
       if (next !== wei && (wei === null || offTyped(wei, dollars, ethUsd, 18))) setWei(next);
     }
@@ -204,66 +229,90 @@ export function SimpleSwap({
       const next = sellForUsd(dollars, tokenUsd, part.of, stock.decimals);
       if (next !== null && next !== part.raw) setPart({ ...part, raw: next });
     }
-  }, [review, busy, payEth, ethUsd, dollars, wei, part, partGone, tokenUsd, stock.decimals]);
+  }, [review, busy, payEth, ethUsd, dollars, wei, allEthOf, allEthGone, part, partGone, tokenUsd, stock.decimals]);
   // The prices the card was built beside: its quote stands still, so its cost must not move with the live price.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cardRow = useMemo(() => ({ row, delayed }), [review]);
 
-  // Base Account takes its network fee in USDC. Asked of the wallet itself, not of `canBatch`: other wallets batch too and
-  // pay in ETH, and `canBatch` is false for Base Account as well until its capabilities are read, or if that fails.
-  const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
-  const ethReserve = useEthReserve(payEth, routeGasOf(quote?.routeGas));
-  /** What can be spent, in raw USDC: an ETH balance at the ETH price, less the fee's ETH (Base Account pays its in USDC).
+  const ethReserve = useEthReserve(payEth || (ethAllowed && usdcShort), routeGasOf(quote?.routeGas));
+  /** What can be spent, in cents: an ETH balance at the ETH price, less the fee's ETH (Base Account pays its in USDC).
    *  At most 1% under the cap, which the server checks at its own ETH price: a button must not offer what it then refuses. */
-  const spendable = payEth
-    ? ethBalance === undefined || !ethUsd
-      ? undefined
-      : BigInt(Math.min(centsOf(isBaseAccount ? ethBalance : ethAfterReserve(ethBalance, ethReserve), ethUsd, 18), MAX_SWAP_USD * 99)) * BigInt(10 ** (USDC.decimals - 2))
-    : balance === undefined
-      ? undefined
-      : isBaseAccount
-        ? afterFeeReserve(balance)
-        : balance;
+  const maxEthCents = MAX_SWAP_USD * 99;
+  const ethCents = ethBalance === undefined || !ethUsd ? undefined : Math.min(centsOf(isBaseAccount ? ethBalance : ethAfterReserve(ethBalance, ethReserve), ethUsd, 18), maxEthCents);
+  const spendable = payEth ? ethCents : usdcCents;
   // Notes only, as in Pro: the dry run and the wallet decide.
   const ethShort = payEth && !isBaseAccount && amountIn !== null && ethBalance !== undefined && amountIn <= ethBalance && amountIn + ethReserve > ethBalance;
   const noFeeRoom = buying && !payEth && isBaseAccount && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
-  // On what can be spent, so $5.00 in a wallet that pays its fee in USDC still says to add a little.
-  const cantAfford = buying && spendable !== undefined && spendable < BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals);
+  // On what can be spent, so $0.10 in a wallet that pays its fee in USDC still says to add a little.
+  // ETH: on the smallest buy plus a usual fee. The larger reserve is only for "All"; into it, the note above warns.
+  const ethEnough = ethBalance !== undefined && !!ethUsd && centsOf(isBaseAccount ? ethBalance : ethAfterReserve(ethBalance, MIN_FEE_WEI), ethUsd, 18) >= MIN_BUY_CENTS;
+  const cantAfford = buying && spendable !== undefined && (payEth ? !ethEnough : usdcShort);
+  /** Base Account without the USDC for its fee: paying with ETH doesn't help then, so it isn't offered. */
+  const noUsdcForFee = isBaseAccount && buying && balance !== undefined && balance < USDC_FEE_RESERVE_RAW;
+  /** Any other wallet without ETH for its fee: USDC doesn't help then either. Far under what "All" keeps back, which is six
+   *  times a usual fee: this only catches a wallet that really can't pay one. */
+  const noEthForFee = ethAllowed && !isBaseAccount && ethBalance !== undefined && ethBalance < MIN_FEE_WEI;
+  const other = !cantAfford ? null : payEth ? (usdcCents !== undefined && !usdcShort && !noEthForFee ? 'USDC' : null) : ethEnough && !noUsdcForFee ? 'ETH' : null;
+  // Too little USDC, and the ETH isn't known: wait for it before saying "Add money", and say so if it can't be read.
+  const ethUnknown = ethAllowed && !payEth && usdcShort && (ethBalance === undefined || (ethBalance > BigInt(0) && !ethUsd));
+  const ethUnreadable = ethUnknown && (ethBalance === undefined ? ethFailed : ethPriceFailed);
+  const otherUnread = ethUnknown && !ethUnreadable;
+  const choices = buyChoices(spendable);
+  const pickPayWith = (p: 'USDC' | 'ETH') => {
+    if (p === payWith) return;
+    setPayWith(p);
+    setDollars('');
+    setWei(null);
+    setAllEthOf(null);
+    clearQuote();
+    if (p === 'ETH') void refetchEth();
+    if (said === text.ethPriceFailed) reset();
+  };
   const confirmLabel = isBaseAccount && passkey === 'faceId' ? text.confirmFaceId[side] : isBaseAccount && passkey === 'fingerprint' ? text.confirmFingerprint[side] : buying ? text.buyName(name) : text.sellName(name);
   const said = error && words(error);
-  const costText = (q: SwapQuote) => {
+  const minFeeUsd = isBaseAccount ? BASE_ACCOUNT_FEE_USD : 0;
+  const costOf = (q: SwapQuote) => {
     const beside = review ? cardRow : { row, delayed };
-    const cost = beside.delayed ? null : tradeCostUsd(q, stock, beside.row);
+    return beside.delayed ? null : tradeCostUsd(q, stock, beside.row, minFeeUsd);
+  };
+  const costText = (q: SwapQuote) => {
+    const cost = costOf(q);
     return cost == null ? '—' : cost < 0.01 ? '<$0.01' : usd(cost);
   };
-  const facts = (q: SwapQuote, minOut?: string) => (
-    <dl className="simple-facts">
-      {(minOut !== undefined || !buying || payEth) && (
-        <div>
-          <dt>{buying ? text.youPay : text.youSell}</dt>
-          <dd>{q.payWith === 'ETH' ? `${usd(q.amountInUsd)} · ${fmt(q.amountIn, 18, 6)} ETH` : buying ? usdcFigure(q.amountIn) : sharesText(q.amountIn)}</dd>
-        </div>
-      )}
-      <div>
-        <dt>{text.youGet}</dt>
-        <dd>{buying ? sharesText(q.amountOut) : usdcFigure(q.amountOut)}</dd>
-      </div>
-      {minOut !== undefined && (
-        <div>
-          <dt>{text.atLeast}</dt>
-          <dd>{buying ? sharesText(minOut) : usdcFigure(minOut)}</dd>
-        </div>
-      )}
-      <div>
-        <dt>{text.cost}</dt>
-        <dd>{costText(q)}</dd>
-      </div>
-      <div>
-        <dt>{text.priceCheck}</dt>
-        <dd className={check?.verdict === 'fair' ? 'basis-pos' : undefined}>{t.simple.check.short[check?.verdict ?? 'none']}</dd>
-      </div>
-    </dl>
-  );
+  const facts = (q: SwapQuote, minOut?: string) => {
+    const high = highCostShare(q, costOf(q) ?? tradeFeeUsd(q, minFeeUsd));
+    return (
+      <>
+        <dl className="simple-facts">
+          {(minOut !== undefined || !buying || payEth) && (
+            <div>
+              <dt>{buying ? text.youPay : text.youSell}</dt>
+              <dd>{q.payWith === 'ETH' ? `${usd(q.amountInUsd)} · ${fmt(q.amountIn, 18, 8)} ETH` : buying ? inUsdc(q.amountIn) : sharesText(q.amountIn)}</dd>
+            </div>
+          )}
+          <div>
+            <dt>{text.youGet}</dt>
+            <dd>{buying ? sharesText(q.amountOut) : usdcFigure(q.amountOut)}</dd>
+          </div>
+          {minOut !== undefined && (
+            <div>
+              <dt>{text.atLeast}</dt>
+              <dd>{buying ? sharesText(minOut) : usdcFigure(minOut)}</dd>
+            </div>
+          )}
+          <div>
+            <dt>{text.cost}</dt>
+            <dd>{costText(q)}</dd>
+          </div>
+          <div>
+            <dt>{text.priceCheck}</dt>
+            <dd className={check?.verdict === 'fair' ? 'basis-pos' : undefined}>{t.simple.check.short[check?.verdict ?? 'none']}</dd>
+          </div>
+        </dl>
+        {high && <p className="geo-note">{text.costHigh(high)}</p>}
+      </>
+    );
+  };
 
   const tapPart = (percent: number) => {
     if (balance === undefined) return;
@@ -276,7 +325,7 @@ export function SimpleSwap({
     if (payEth) return ethPriceFailed ? text.ethPriceFailed : ethBalance === undefined || !ethUsd ? text.reading : text.youHave(`${usd(centsOf(ethBalance, ethUsd, 18) / 100)} · ${fmt(ethBalance, 18, 6)} ETH`);
     if (balance === undefined) return text.reading;
     if (nothing) return text.nothingToSell(name);
-    if (buying) return text.youHave(usdcFigure(balance));
+    if (buying) return text.youHave(inUsdc(balance));
     return text.youHave(tokenUsd ? `${usd(centsOf(balance, tokenUsd, stock.decimals) / 100)} · ${sharesText(balance)}` : sharesText(balance));
   };
 
@@ -314,17 +363,10 @@ export function SimpleSwap({
                   type="button"
                   aria-pressed={payWith === p}
                   className={payWith === p ? 'carry-direction-tab carry-direction-tab-active' : 'carry-direction-tab'}
-                  onClick={() => {
-                    if (p === payWith) return;
-                    setPayWith(p);
-                    setDollars('');
-                    setWei(null);
-                    clearQuote();
-                    if (said === text.ethPriceFailed) reset();
-                  }}
+                  onClick={() => pickPayWith(p)}
                   disabled={busy !== null}
                 >
-                  {p === 'USDC' ? text.dollars : 'ETH'}
+                  {p}
                 </button>
               ))}
             </div>
@@ -351,11 +393,26 @@ export function SimpleSwap({
           <p className="simple-have">{have()}</p>
           <div className="simple-choices" role="group" aria-label={text.choices}>
             {buying
-              ? buyChoices(spendable).map((n) => (
-                  <button key={n} type="button" className={`preset-btn${dollars === String(n) ? ' preset-btn-active' : ''}`} aria-pressed={dollars === String(n)} onClick={() => typeDollars(String(n))} disabled={busy !== null || (payEth && !ethUsd)}>
-                    {usdExact(n)}
-                  </button>
-                ))
+              ? [...choices.picks, ...(choices.all === null ? [] : ['all' as const])].map((n) => {
+                  const amount = n === 'all' ? choices.all! : n;
+                  const on = n === 'all' && allEthOf !== null ? true : dollars !== '' && Number(dollars) === amount;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      className={`preset-btn${on ? ' preset-btn-active' : ''}`}
+                      aria-pressed={on}
+                      onClick={() => {
+                        typeDollars(Number.isInteger(amount) ? String(amount) : amount.toFixed(2));
+                        // At the cap the dollars are the limit, so they stay and the ETH follows, as when typed.
+                        if (n === 'all' && payEth && ethCents !== maxEthCents) setAllEthOf({ account: address, balance: ethBalance });
+                      }}
+                      disabled={busy !== null || (payEth && !ethUsd)}
+                    >
+                      {n === 'all' ? text.all : usdExact(n)}
+                    </button>
+                  );
+                })
               : !nothing &&
                 SELL_PARTS.map((n) => {
                   const on = part !== null && (part.percent === n || (n === 100 && part.raw === part.of));
@@ -371,10 +428,21 @@ export function SimpleSwap({
           {noFeeRoom && !cantAfford && <p className="geo-note">{text.keepFee}</p>}
           {ethShort && !cantAfford && <p className="geo-note">{text.keepEth}</p>}
           {payEth && cantAfford && <p className="geo-note">{text.ethTooLittle(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
-          {payEth && isBaseAccount && balance !== undefined && balance < USDC_FEE_RESERVE_RAW && <p className="geo-note">{text.ethFeeInUsdc}</p>}
+          {other && busy === null && (
+            <>
+              <p className="geo-note">{text.otherCoin(other === 'ETH' ? usd(centsOf(ethBalance!, ethUsd!, 18) / 100) : usdcFigure(balance!), other)}</p>
+              <button type="button" className="btn simple-wide-btn" onClick={() => pickPayWith(other)}>
+                {text.payWithCoin(other)}
+              </button>
+            </>
+          )}
+          {noEthForFee && !usdcShort && <p className="geo-note">{text.ethFee}</p>}
+          {noUsdcForFee && (payEth || ethEnough) && <p className="geo-note">{text.ethFeeInUsdc}</p>}
           {quote && !overBalance && facts(quote)}
           {quoteError && amountKey && !belowMin && !overBalance && <p className="geo-note">{/limited to/.test(quoteError) ? text.tooBig(name) : text.priceFailed}</p>}
-          {cantAfford && !payEth && address && busy === null && <AddUsdc address={address} refetch={refetchBalance} feeShort={balance !== undefined && balance >= BigInt(SIMPLE_MIN_BUY_USD * 10 ** USDC.decimals)} />}
+          {otherUnread && busy === null && <p className="geo-note">{text.reading}</p>}
+          {ethUnreadable && busy === null && <p className="geo-note">{text.ethUnread}</p>}
+          {cantAfford && !other && !otherUnread && !(payEth && !usdcShort) && balance !== undefined && address && busy === null && <AddUsdc address={address} refetch={() => (refetchBalance(), ethAllowed && refetchEth())} feeShort={centsOf(balance, 1, USDC.decimals) >= MIN_BUY_CENTS} />}
           {/* Also while a trade is with the wallet: buying with everything leaves a balance under the minimum. */}
           {(busy !== null || (!cantAfford && !nothing)) && (
             <button
@@ -409,7 +477,7 @@ export function SimpleSwap({
   );
 }
 
-/** Under $5 in the wallet: where to send USDC. Its own screens come with the plan's "Add money" tasks. */
+/** Too little in the wallet for the smallest buy: where to send USDC. Its own screens come with the plan's "Add money" tasks. */
 function AddUsdc({ address, refetch, feeShort }: { address: `0x${string}`; refetch: () => unknown; feeShort: boolean }) {
   const { t } = useLang();
   const text = t.simple.trade;

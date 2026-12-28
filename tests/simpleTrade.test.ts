@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
-import { buyChoices, centsOf, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, highCostShare, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, tradeFeeUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { acrossSplits, bucket, changeSince, chartLines } from '../lib/market/priceChart';
@@ -35,15 +35,25 @@ describe('which stocks', () => {
 });
 
 describe('amounts', () => {
-  it('$5, $10, $20 and all there is, never more than the wallet has or the swap cap', () => {
-    expect(buyChoices(undefined)).toEqual([5, 10, 20]);
-    expect(buyChoices(usdc(24.1))).toEqual([5, 10, 20, 24]);
-    expect(buyChoices(usdc(12.99))).toEqual([5, 10, 12]);
-    expect(buyChoices(usdc(5))).toEqual([SIMPLE_MIN_BUY_USD]);
-    expect(buyChoices(usdc(4.99))).toEqual([]);
-    expect(buyChoices(afterFeeReserve(usdc(5)))).toEqual([]); // Base Account's own fee: SimpleSwap then says to add money
-    expect(buyChoices(afterFeeReserve(usdc(5.05)))).toEqual([5]);
-    expect(buyChoices(usdc(90_000))).toEqual([5, 10, 20, MAX_SWAP_USD]);
+  it('$0.50, $1, $5 and all there is to the cent, never more than the wallet has or the swap cap', () => {
+    const cents = (raw: bigint) => centsOf(raw, 1, 6);
+    expect(SIMPLE_MIN_BUY_USD).toBe(0.1);
+    expect(buyChoices(undefined)).toEqual({ picks: [0.5, 1, 5], all: null });
+    expect(buyChoices(cents(usdc(24.109999)))).toEqual({ picks: [0.5, 1, 5], all: 24.1 });
+    expect(buyChoices(cents(usdc(3.64)))).toEqual({ picks: [0.5, 1], all: 3.64 });
+    expect(buyChoices(cents(usdc(0.5)))).toEqual({ picks: [0.5], all: 0.5 });
+    expect(buyChoices(cents(usdc(0.1)))).toEqual({ picks: [], all: 0.1 });
+    for (const n of [0, 0.02, 0.09, 0.099999]) expect(buyChoices(cents(usdc(n)))).toEqual({ picks: [], all: null });
+    // Base Account keeps 5 cents for its fee.
+    expect(buyChoices(cents(afterFeeReserve(usdc(0.14))))).toEqual({ picks: [], all: null });
+    expect(buyChoices(cents(afterFeeReserve(usdc(0.15))))).toEqual({ picks: [], all: 0.1 });
+    expect(buyChoices(cents(usdc(90_000)))).toEqual({ picks: [0.5, 1, 5], all: MAX_SWAP_USD });
+  });
+  it('every cent amount survives the way to raw units and back, so "All" stays the amount shown', () => {
+    for (let c = 10; c < 3_000; c++) {
+      expect(centsOf(usdc(c / 100), 1, 6)).toBe(c);
+      expect(centsOf(rawForUsd((c / 100).toFixed(2), 1_540.58069884, 18)!, 1_540.58069884, 18)).toBe(c);
+    }
   });
   it('"All" sells exactly the balance, a part never more', () => {
     const held = BigInt('300000000000000001');
@@ -99,6 +109,18 @@ describe('what it says about the price', () => {
     expect(tradeCostUsd(buy, nvda, row({ onchainMidUsd: null }))).toBeNull();
     // Paid with ETH: amountIn is wei, so its dollars are the checked ETH price's.
     expect(tradeCostUsd({ ...buy, amountIn: '10000000000000000', payWith: 'ETH' }, nvda, row())).toBeCloseTo(0.03);
+  });
+  it('says a buy costs over 3% in words, counting the fee Base Account really takes', () => {
+    const buy = (usd: number, more = {}) => ({ side: 'buy' as const, amountIn: usdc(usd).toString(), amountOut: tokens(usd / 100), gasUsd: 0.0035, amountInUsd: usd, ...more });
+    const share = (q: ReturnType<typeof buy>, fee = 0) => highCostShare(q, tradeCostUsd(q, nvda, row(), fee));
+    expect(share(buy(0.1))).toBe('3.5%');
+    expect([0.5, 1, 5].map((n) => share(buy(n)))).toEqual([null, null, null]);
+    expect([0.1, 0.5].map((n) => share(buy(n), BASE_ACCOUNT_FEE_USD))).toEqual(['20%', '4.0%']);
+    expect(share(buy(1), BASE_ACCOUNT_FEE_USD)).toBeNull();
+    expect(share(buy(0.1, { payWith: 'ETH', amountIn: '65000000000000' }))).toBe('3.5%'); // of its dollars, not its wei
+    expect(highCostShare(buy(0.1), null)).toBeNull();
+    expect(highCostShare(buy(0.1), tradeFeeUsd(buy(0.1), BASE_ACCOUNT_FEE_USD))).toBe('20%'); // no price: the fee alone
+    expect(highCostShare({ ...buy(0.1), side: 'sell' }, 0.05)).toBeNull();
   });
   it('fair within 0.5% either way; the difference is between the two prices shown', () => {
     expect(priceCheck(row({ onchainMidUsd: 100.04 }), 'open')).toEqual({ verdict: 'fair', refUsd: 100, kind: 'live', cents: 4 });
