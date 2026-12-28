@@ -5,7 +5,6 @@ import { useConnect, useConnectors } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { isDecline } from '@/lib/swap/leftPage';
-import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import { useLang } from '../layout/Lang';
 
 /** Our Base Account connector (lib/wallet/baseAccountWallet.ts), by the id wagmi gives it. */
@@ -14,7 +13,7 @@ export const BASE_ACCOUNT_ID = 'baseAccount';
 // The first screen of Simple with no wallet connected (plan task 7). "Create account" opens Base Account's own window
 // directly, the same connection as "Base" in the wallet list, which also signs in someone who has one; "I have a wallet"
 // opens that list. Nothing here asks for a signature or moves money.
-export function StartScreen({ passkey, region }: { passkey: PasskeyName; region: 'ok' | 'us' | 'unknown' }) {
+export function StartScreen({ region }: { region: 'ok' | 'us' | 'unknown' }) {
   const connectors = useConnectors();
   const { connect, isPending, error } = useConnect();
   const { openConnectModal } = useConnectModal();
@@ -27,7 +26,6 @@ export function StartScreen({ passkey, region }: { passkey: PasskeyName; region:
 
   return (
     <StartView
-      passkey={passkey}
       region={region}
       onCreate={baseAccount ? () => connect({ connector: baseAccount, chainId: base.id }) : undefined}
       onWallet={openConnectModal}
@@ -37,7 +35,6 @@ export function StartScreen({ passkey, region }: { passkey: PasskeyName; region:
 }
 
 export interface StartViewProps {
-  passkey: PasskeyName;
   region: 'ok' | 'us' | 'unknown';
   onCreate?: () => void;
   onWallet?: () => void;
@@ -46,7 +43,7 @@ export interface StartViewProps {
 
 // Plain props, so every state can be rendered in a test. While it waits, "Create account" can still be tapped: that brings
 // the window back to the front, or opens a new one if the phone closed it without telling the page.
-export function StartView({ passkey, region, onCreate, onWallet, state }: StartViewProps) {
+export function StartView({ region, onCreate, onWallet, state }: StartViewProps) {
   const { lang, t } = useLang();
   const text = t.simple.start;
   return (
@@ -56,7 +53,7 @@ export function StartView({ passkey, region, onCreate, onWallet, state }: StartV
       {region !== 'ok' && <p className="geo-note geo-note-blocked">{region === 'us' ? t.home.offUs : t.home.offUnknown}</p>}
       <div className="simple-start-actions">
         <button type="button" className="btn" onClick={onCreate} disabled={!onCreate}>
-          {text.create[passkey]}
+          {text.create}
         </button>
         <button type="button" className="btn btn-secondary" onClick={onWallet} disabled={!onWallet}>
           {text.haveWallet}

@@ -114,8 +114,6 @@ export const en = {
       priceCheck: 'Price check',
       next: 'Continue',
       change: 'Change amount',
-      confirmFaceId: { buy: 'Buy with Face ID', sell: 'Sell with Face ID' },
-      confirmFingerprint: { buy: 'Buy with your fingerprint', sell: 'Sell with your fingerprint' },
       ethFee: 'The network fee is paid in ETH on Base, so your wallet needs a little ETH.',
       twoSteps: 'Your wallet may ask twice: first to allow exactly this amount, then for the trade.',
       busy: {
@@ -153,16 +151,12 @@ export const en = {
     },
     /** The first screen, with no wallet connected. */
     start: {
-      title: 'Invest in NVIDIA from $1',
-      body: 'Buy stock tokens of real companies day or night, even on weekends. They stay in your own wallet.',
-      create: {
-        faceId: 'Create account with Face ID',
-        fingerprint: 'Create account with your fingerprint',
-        passkey: 'Create account with a passkey',
-      },
+      title: 'Stocks, made simple',
+      body: 'Buy tokenized stocks like Apple, Tesla and NVIDIA. Start with $1 or less, 24/7. They stay in your own wallet.',
+      create: 'Create account or sign in',
       haveWallet: 'I have a wallet',
-      how: 'The first button opens Base Account, Coinbase’s wallet. No password or secret phrase to write down: you confirm with your face, fingerprint or device PIN. If you already have one, sign in there.',
-      waiting: 'Finish in the Base Account window. If you don’t see it, tap the first button again.',
+      how: 'Opens Base Account by Coinbase. Use your email or a passkey. No secret phrase to write down.',
+      waiting: 'Finish in the Base Account window. If you don’t see it, tap “Create account or sign in” again.',
       closed: 'The window was closed, so you’re not signed in. You can try again.',
       failed: 'The Base Account window couldn’t open or finish. Allow pop-ups for this site and try again, or use a wallet you have.',
       risk: 'These are tokens, not company shares. Prices can fall.',

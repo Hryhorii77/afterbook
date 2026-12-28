@@ -1,4 +1,4 @@
-import { cookies, headers } from 'next/headers';
+import { cookies } from 'next/headers';
 import { getTape } from '@/lib/market/tape';
 import { getGeoInfo } from '@/lib/server/geo';
 import { buildTodaySnapshot } from '@/lib/market/todaySnapshot';
@@ -6,7 +6,6 @@ import TradeHome from '@/app/components/home/TradeHome';
 import { ModeSync } from '@/app/components/layout/Mode';
 import { SimpleHome } from '@/app/components/simple/SimpleHome';
 import { MODE_COOKIE, parseMode, simpleRegion } from '@/lib/mode';
-import { passkeyName } from '@/lib/wallet/passkeyName';
 import { shareMetadata } from '@/lib/share/shareMeta';
 import { getAaveStockLending } from '@/lib/lending/aave';
 
@@ -27,7 +26,7 @@ export default async function Page() {
     return (
       <>
         <ModeSync mode={mode} />
-        <SimpleHome passkey={passkeyName((await headers()).get('user-agent'))} region={simpleRegion(geo)} initialTape={tape} />
+        <SimpleHome region={simpleRegion(geo)} initialTape={tape} />
       </>
     );
   }
