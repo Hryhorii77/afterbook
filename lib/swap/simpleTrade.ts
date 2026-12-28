@@ -35,11 +35,22 @@ export function rawForUsd(dollars: string, unitUsd: number, decimals: number): b
 /** What raw units are worth, as whole cents, rounded down. */
 export const centsOf = (raw: bigint, unitUsd: number, decimals: number): number => Math.floor((Number(raw) / 10 ** decimals) * unitUsd * 100 * (1 + 1e-12));
 
+/** What raw units are worth in dollars, as the box and the balance show it: rounded down to the cent, and under $1 to a
+ *  hundredth of a cent, where a cent is too coarse ($0.0999 is not $0.09). */
+export function dollarsOf(raw: bigint, unitUsd: number, decimals: number): string {
+  const cents = centsOf(raw, unitUsd, decimals);
+  if (cents >= 100) return (cents / 100).toFixed(2);
+  return (centsOf(raw, unitUsd * 100, decimals) / 10_000).toFixed(4).replace(/0{1,2}$/, '');
+}
+
 /** The tokens to sell for a typed dollar amount. All the holding's dollars mean exactly all of it, so no dust stays behind;
- *  more than that comes back as more than the balance. */
+ *  more than that comes back as more than the balance. Under $1 a cent is too much to round over, so there it is anything
+ *  within 0.5%: the price moves between reading the balance and typing it. */
 export function sellForUsd(dollars: string, tokenUsd: number, balance: bigint, decimals: number): bigint | null {
   const raw = rawForUsd(dollars, tokenUsd, decimals);
-  return raw !== null && Math.round(Number(dollars) * 100) === centsOf(balance, tokenUsd, decimals) ? balance : raw;
+  if (raw === null) return null;
+  const all = Number(dollars) < 1 ? !offTyped(balance, dollars, tokenUsd, decimals) : Math.round(Number(dollars) * 100) === centsOf(balance, tokenUsd, decimals);
+  return all ? balance : raw;
 }
 
 /** The price has moved enough since `raw` was worked out (0.5%) that it no longer stands for the dollars typed. */
@@ -70,8 +81,9 @@ export function sharesFigure(n: number): string {
   return (Math.floor(n * scale * (1 + 1e-12)) / scale).toLocaleString('en-US', { maximumFractionDigits: digits });
 }
 
-/** Raw USDC as dollars, rounded down to the cent. */
-export const usdcFigure = (raw: string | bigint): string => usd(Number(BigInt(raw) / BigInt(10 ** (USDC.decimals - 2))) / 100);
+/** Raw USDC as dollars, rounded down as `dollarsOf` does. */
+export const usdcFigure = (raw: string | bigint): string =>
+  BigInt(raw) < BigInt(10 ** USDC.decimals) ? `$${dollarsOf(BigInt(raw), 1, USDC.decimals)}` : usd(Number(BigInt(raw) / BigInt(10 ** (USDC.decimals - 2))) / 100);
 
 /** What the trade costs in dollars: what is lost against the price on screen (the pool's fee and the push on its price),
  *  plus the network fee: `minFeeUsd` when the wallet's own fee is higher than the gas. Null without a price to compare with. */
@@ -90,12 +102,13 @@ export const tradeFeeUsd = (quote: Pick<SwapQuote, 'gasUsd'>, minFeeUsd: number)
 
 const paidUsd = (quote: Pick<SwapQuote, 'amountIn' | 'payWith' | 'amountInUsd'>) => (quote.payWith === 'ETH' ? quote.amountInUsd : units(quote.amountIn, USDC.decimals));
 
-/** What Base Account takes for a transaction, in USDC: 1-2 cents, more than the gas a quote counts (feeReserve.ts). */
+/** What Base Account takes for a transaction when it pays the fee in USDC: 1-2 cents, more than the gas a quote counts
+ *  (feeReserve.ts). With no USDC it paid the gas itself, in ETH: about half a cent (owner's trades, 2026-12-28). */
 export const BASE_ACCOUNT_FEE_USD = 0.02;
 
-/** A buy's cost as a share of what is paid, when it is over 3% and has to be said in words; else null. */
-export function highCostShare(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'payWith' | 'amountInUsd'>, costUsd: number | null): string | null {
-  const share = quote.side === 'buy' && costUsd != null ? costUsd / paidUsd(quote) : 0;
+/** The cost as a share of what a buy pays or a sale brings in, when it is over 3% and has to be said in words; else null. */
+export function highCostShare(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'payWith' | 'amountInUsd'>, costUsd: number | null): string | null {
+  const share = costUsd != null ? costUsd / (quote.side === 'buy' ? paidUsd(quote) : units(quote.amountOut, USDC.decimals)) : 0;
   return share > 0.03 && Number.isFinite(share) ? `${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%` : null;
 }
 

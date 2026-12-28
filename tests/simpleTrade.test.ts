@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
-import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, highCostShare, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, tradeFeeUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, tradeFeeUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { acrossSplits, bucket, changeSince, chartLines } from '../lib/market/priceChart';
@@ -100,6 +100,18 @@ describe('what it says about the price', () => {
     }
     expect([0, 0.29, 3, 1e-9].map(sharesFigure)).toEqual(['0', '0.29', '3', '<0.00000001']);
     expect(['4999999', '1150000', '24109999'].map(usdcFigure)).toEqual(['$4.99', '$1.15', '$24.10']);
+    expect(['99877', '500000', '20000', '999999', '1000000', '99', '0'].map(usdcFigure)).toEqual(['$0.0998', '$0.50', '$0.02', '$0.9999', '$1.00', '$0.00', '$0.00']);
+  });
+  it('under $1 a holding shows a hundredth of a cent, and only all of it sells all of it', () => {
+    const held = BigInt(71_453);
+    expect(dollarsOf(held, 139.8, 8)).toBe('0.0998');
+    expect(sellForUsd('0.0998', 139.8, held, 8)).toBe(held);
+    expect(sellForUsd('0.09', 139.8, held, 8)! < held).toBe(true); // was all of it, a tenth more than typed
+    expect(sellForUsd('0.11', 139.8, held, 8)! > held).toBe(true);
+    // The price ticks between reading the balance and typing it: still all of it, never dust or "more than you have".
+    for (const tick of [0.9998, 1.0002, 0.997, 1.003]) expect(sellForUsd('0.0998', 139.8 * tick, held, 8)).toBe(held);
+    expect(sellForUsd('0.0998', 139.8 * 1.02, held, 8)! < held).toBe(true);
+    expect([0.3, 12.5, 1, 0.99999].map((n) => dollarsOf(BigInt(Math.round(n * 1e8)), 1, 8))).toEqual(['0.30', '12.50', '1.00', '0.9999']);
   });
   it('the cost is what is lost against the price on screen, plus the network fee', () => {
     const buy = { side: 'buy' as const, amountIn: usdc(20).toString(), amountOut: tokens(0.1998), gasUsd: 0.01, amountInUsd: 20 };
@@ -120,7 +132,9 @@ describe('what it says about the price', () => {
     expect(share(buy(0.1, { payWith: 'ETH', amountIn: '65000000000000' }))).toBe('3.5%'); // of its dollars, not its wei
     expect(highCostShare(buy(0.1), null)).toBeNull();
     expect(highCostShare(buy(0.1), tradeFeeUsd(buy(0.1), BASE_ACCOUNT_FEE_USD))).toBe('20%'); // no price: the fee alone
-    expect(highCostShare({ ...buy(0.1), side: 'sell' }, 0.05)).toBeNull();
+    // The owner's sale of 2026-12-28: of the dollars it brings in, not of the tokens sold.
+    const sale = { side: 'sell' as const, amountIn: '71453', amountOut: '99877', amountInUsd: 0.1 };
+    expect([0.0051, 0.02, 0.002].map((c) => highCostShare(sale, c))).toEqual(['5.1%', '20%', null]);
   });
   it('fair within 0.5% either way; the difference is between the two prices shown', () => {
     expect(priceCheck(row({ onchainMidUsd: 100.04 }), 'open')).toEqual({ verdict: 'fair', refUsd: 100, kind: 'live', cents: 4 });
