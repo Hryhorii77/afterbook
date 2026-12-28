@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useAccount, usePublicClient, useReadContracts, useWriteContract } from 'wagmi';
+import { useAccount, useConfig, usePublicClient, useReadContracts, useWriteContract } from 'wagmi';
+import { readContracts } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { encodeFunctionData, erc20Abi, formatUnits, getAddress, type ContractFunctionParameters } from 'viem';
 import {
@@ -12,10 +13,13 @@ import {
   fallToLiquidation,
   healthAtPrices,
   healthFactor,
+  LIMIT_MARGIN,
   MAX_BORROW_USD,
   MAX_UINT256,
   maxBorrowRaw,
   maxWithdrawRaw,
+  RISKY_HEALTH,
+  SAFE_HEALTH,
   repayAllApproval,
   repayAllApprovalNow,
   showRepayFeeNote,
@@ -36,9 +40,11 @@ import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
 // Borrow USDC against stock tokens on Aave V4's MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Three actions:
 // - Borrow: optionally add a stock as collateral (exact approval of the spoke, then one multicall:
-//   supply, setUsingAsCollateral, borrow), up to the protocol limit less a small margin, $25k per borrow (adding collateral and repaying have no cap).
+//   supply, setUsingAsCollateral, borrow), $25k per borrow (adding collateral and repaying have no cap).
 // - Repay: exact approval (or the debt plus 1 bp for "all"), then repay.
-// - Withdraw: take collateral back while the loan stays within the limit.
+// - Withdraw: take collateral back.
+// A borrow or withdrawal leaves the loan at a health of at least 1.5, or 1.25 with "Higher risk" ticked (typed amounts
+// too), checked again on a fresh read of the loan and the prices before each request to the wallet.
 // The rescue planner (LoanRescue.tsx) only fills the Repay or Add field; these buttons do the rest.
 // Every call is on behalf of the signer and carries the Builder Code. Before acting, each reserve's
 // token and the oracle are checked against what the page expects; any mismatch stops everything.
@@ -112,6 +118,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const { address } = useAccount();
   const { notify } = useNotify();
   const wallet = useSwapWallet();
+  const config = useConfig();
   const publicClient = usePublicClient({ chainId: base.id });
   const { writeContractAsync } = useWriteContract();
   const { busy, setBusy, error, run, settled } = useTxRun({
@@ -130,37 +137,41 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const [repayText, setRepayText] = useState('');
   const [repayAll, setRepayAll] = useState(false);
   const [withdrawText, setWithdrawText] = useState('');
+  /** "Higher risk" is ticked for one wallet and one tab, and only until that action went through. */
+  const [riskyFor, setRiskyFor] = useState<string | null>(null);
   const [done, setDone] = useState<{ hash: string; text: string } | null>(null);
   const closed = useClosedMarketPrices(!!address);
 
   const ids = [...stocks.map((s) => BigInt(s.reserveId)), BigInt(usdc.reserveId)];
   const acct = address ?? '0x0000000000000000000000000000000000000000';
   const spoke = { address: AAVE_MAG7_SPOKE, abi: SPOKE_ABI, chainId: base.id } as const;
+  const contracts = [
+    { ...spoke, functionName: 'ORACLE' },
+    { address: oracle, abi: AAVE_ORACLE_ABI, functionName: 'getReservesPrices', args: [ids], chainId: base.id },
+    { ...spoke, functionName: 'getReserve', args: [BigInt(usdc.reserveId)] },
+    { ...spoke, functionName: 'getUserTotalDebt', args: [BigInt(usdc.reserveId), acct] },
+    { ...spoke, functionName: 'getUserAccountData', args: [acct] },
+    { address: usdc.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
+    { address: usdc.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
+    ...stocks.flatMap((s) => [
+      { ...spoke, functionName: 'getReserve', args: [BigInt(s.reserveId)] },
+      { ...spoke, functionName: 'getUserReserveStatus', args: [BigInt(s.reserveId), acct] },
+      { ...spoke, functionName: 'getUserSuppliedAssets', args: [BigInt(s.reserveId), acct] },
+      { address: s.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
+      { address: s.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
+    ]),
+    // Mixed ABIs: results are decoded and checked by position below.
+  ] as unknown as readonly ContractFunctionParameters[];
   const { data, refetch, isLoading } = useReadContracts({
-    contracts: [
-      { ...spoke, functionName: 'ORACLE' },
-      { address: oracle, abi: AAVE_ORACLE_ABI, functionName: 'getReservesPrices', args: [ids], chainId: base.id },
-      { ...spoke, functionName: 'getReserve', args: [BigInt(usdc.reserveId)] },
-      { ...spoke, functionName: 'getUserTotalDebt', args: [BigInt(usdc.reserveId), acct] },
-      { ...spoke, functionName: 'getUserAccountData', args: [acct] },
-      { address: usdc.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
-      { address: usdc.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
-      ...stocks.flatMap((s) => [
-        { ...spoke, functionName: 'getReserve', args: [BigInt(s.reserveId)] },
-        { ...spoke, functionName: 'getUserReserveStatus', args: [BigInt(s.reserveId), acct] },
-        { ...spoke, functionName: 'getUserSuppliedAssets', args: [BigInt(s.reserveId), acct] },
-        { address: s.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
-        { address: s.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
-      ]),
-      // Mixed ABIs: results are decoded and checked by position below.
-    ] as unknown as readonly ContractFunctionParameters[],
-    query: { enabled: !!address },
+    contracts,
+    // Read again every few seconds while something couldn't be read: the form is hidden until it can.
+    query: { enabled: !!address, refetchInterval: (q) => ((q.state.data as { status: string }[] | undefined)?.some((d) => d.status !== 'success') ? 5000 : false) },
   });
 
   // Decode the reads; any failure or mismatch leaves `state` null and every action disabled.
-  const state = (() => {
-    if (!data || data.some((d) => d.status !== 'success')) return null;
-    const r = data.map((d) => d.result as unknown);
+  const decode = (read: typeof data) => {
+    if (!read || read.some((d) => d.status !== 'success')) return null;
+    const r = read.map((d) => d.result as unknown);
     if (getAddress(r[0] as string) !== getAddress(oracle)) return { mismatch: 'the spoke now uses a different price oracle' } as const;
     const prices = r[1] as readonly bigint[];
     const usdcReserve = r[2] as { underlying: string; decimals: number };
@@ -185,7 +196,8 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     };
     const chainHf = account.healthFactor >= MAX_UINT256 / BigInt(2) ? Infinity : Number(account.healthFactor) / 1e18;
     return { mismatch: null, perStock, position, chainHf, usdcBalance: r[5] as bigint, usdcAllowance: r[6] as bigint };
-  })();
+  };
+  const state = decode(data);
 
   if (!address) {
     return (
@@ -213,15 +225,25 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const repayRaw = tab === 'repay' ? (repayAll ? position.debtRaw : parseAmount(repayText, 6) ?? BigInt(0)) : BigInt(0);
   const withdrawRaw = tab === 'withdraw' ? parseAmount(withdrawText, sel.s.decimals) ?? BigInt(0) : BigInt(0);
   const next = withChange(position, { reserveId: sel.s.reserveId, addRaw, borrowRaw, repayRaw, withdrawRaw });
-  const borrowLimit = maxBorrowRaw(withChange(position, { reserveId: sel.s.reserveId, addRaw }), poolLiquidityUsd);
-  const withdrawLimit = maxWithdrawRaw(position, sel.s.reserveId);
+  // The most this action can take from `pos` with its health still at least `minHealth`.
+  const mostAt = (pos: AavePosition, minHealth: number) =>
+    tab === 'withdraw' ? maxWithdrawRaw(pos, sel.s.reserveId, minHealth) : maxBorrowRaw(withChange(pos, { reserveId: sel.s.reserveId, addRaw }), poolLiquidityUsd, minHealth);
+  const riskKey = `${address}:${tab}`;
+  const risky = riskyFor === riskKey;
+  const minHealth = risky ? RISKY_HEALTH : SAFE_HEALTH;
+  /** What "Max" fills in. */
+  const most = mostAt(position, minHealth * (1 + LIMIT_MARGIN));
+  /** "Higher risk" would allow more than this (not when the pool, the $25k cap or an empty loan decides). */
+  const riskHelps = tab !== 'repay' && mostAt(position, RISKY_HEALTH) > mostAt(position, SAFE_HEALTH);
+  const overHealth = (amount: string) => `${amount} with your loan’s health at ${minHealth} or more.${riskHelps && !risky ? ' “Higher risk” below allows more.' : ''}`;
 
   const problem = (() => {
     if (tab === 'borrow') {
       if (addRaw === BigInt(0) && borrowRaw === BigInt(0)) return null;
       if (addRaw > sel.balance) return `That is more ${sel.s.symbol} than your wallet holds.`;
       if (borrowRaw > BigInt(MAX_BORROW_USD) * BigInt(1e6)) return `Up to $${MAX_BORROW_USD.toLocaleString('en-US')} per borrow here.`;
-      if (borrowRaw > borrowLimit) return `Over what this collateral allows right now (at most ${fmt(borrowLimit, 6, 2)} USDC).`;
+      if (Number(borrowRaw) / 1e6 > poolLiquidityUsd) return `Aave’s pool has only ${fmt(BigInt(Math.floor(poolLiquidityUsd * 1e6)), 6, 2)} USDC left to lend right now.`;
+      if (borrowRaw > mostAt(position, minHealth)) return overHealth(`At most ${fmt(most, 6, 2)} USDC can be borrowed`);
     }
     if (tab === 'repay') {
       if (repayRaw === BigInt(0)) return null;
@@ -230,7 +252,8 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     }
     if (tab === 'withdraw') {
       if (withdrawRaw === BigInt(0)) return null;
-      if (withdrawRaw > withdrawLimit) return `At most ${fmt(withdrawLimit, sel.s.decimals)} ${sel.s.symbol} can come out while your loan stays within the limit.`;
+      if (withdrawRaw > sel.supplied) return `That is more ${sel.s.symbol} than you posted.`;
+      if (withdrawRaw > mostAt(position, minHealth)) return overHealth(`At most ${fmt(most, sel.s.decimals)} ${sel.s.symbol} can come out`);
     }
     return null;
   })();
@@ -254,6 +277,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     setRepayText('');
     setRepayAll(false);
     setWithdrawText('');
+    setRiskyFor(null);
     await refetch();
   };
 
@@ -263,16 +287,38 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     sendAaveOneSignature({ wallet, reserves: reserveTokens, spokeData, approval, reverted, wouldRevert, nothing, standing, href: HERE, repayAllCap, setBusy });
   // Every other wallet: the approval, then the call (aaveTwoSteps.ts).
   type TwoSteps = Parameters<typeof sendAaveTwoSteps>[0];
-  const sendTwoSteps = (call: TwoSteps['call'], approval: TwoSteps['approval'], reverted: string, nothing: string, standing: string | null) =>
-    sendAaveTwoSteps({ wallet, client: publicClient, address, write: writeContractAsync as TwoSteps['write'], approval, call, reverted, nothing, standing, href: HERE, setBusy });
+  const sendTwoSteps = (call: TwoSteps['call'], approval: TwoSteps['approval'], reverted: string, nothing: string, standing: string | null, recheck?: () => Promise<void>) =>
+    sendAaveTwoSteps({ recheck, wallet, client: publicClient, address, write: writeContractAsync as TwoSteps['write'], approval, call, reverted, nothing, standing, href: HERE, setBusy });
+
+  // The page can have been open for hours: the loan and Aave's prices are read again before the wallet is asked, and the
+  // call is built from what was read. (The stocks' collateral factors are still the page's.)
+  // Its own read, not the page's: one that fails must not take the form away in the middle of an action.
+  const readNow = async (waitMs: number, nothing = 'Nothing was sent.') => {
+    const late = new Promise<null>((r) => setTimeout(() => r(null), waitMs));
+    const read = await Promise.race([readContracts(config, { contracts }).catch(() => null), late]);
+    const now = read && decode(read as typeof data);
+    if (now && now.mismatch !== null) throw new Error(`Borrowing here is paused: ${now.mismatch}. ${nothing}`);
+    const stock = now?.perStock.find((x) => x.s.reserveId === sel.s.reserveId);
+    return now && stock ? { position: now.position, stock } : null;
+  };
+  const checkHealthNow = async (raw: bigint, nothing = 'Nothing was sent.') => {
+    const now = await readNow(15_000, nothing);
+    if (!now) throw new Error(`Could not check your loan right now. ${nothing} Try again in a moment.`);
+    if (raw > mostAt(now.position, minHealth)) void refetch(); // so Max shows the amount now
+    if (tab === 'withdraw' && raw > now.stock.supplied) throw new Error(`That is more ${sel.s.symbol} than you have posted now. ${nothing}`);
+    if (raw > mostAt(now.position, minHealth)) throw new Error(`Aave’s prices or your loan changed: that amount would now leave its health under ${minHealth}. ${nothing} Tap Max for the amount now.`);
+    return now;
+  };
 
   const doBorrow = () =>
     run('start', async () => {
       setDone(null);
       await wallet.ensureBase();
-      const calls = borrowCalls(address, { stock: sel.s, addRaw, enableCollateral: !sel.enabled, usdc, borrowRaw });
+      // Only adding collateral (it can be saving a loan) never waits long for this read, or stops when it fails.
+      const now = borrowRaw > BigInt(0) ? await checkHealthNow(borrowRaw) : await readNow(3000);
+      const calls = borrowCalls(address, { stock: sel.s, addRaw, enableCollateral: !(now?.stock ?? sel).enabled, usdc, borrowRaw });
       const reverted = 'The transaction reverted onchain (the price or the limit may have moved). Nothing changed except the network fee.';
-      const needsApproval = addRaw > BigInt(0) && sel.allowance < addRaw;
+      const needsApproval = addRaw > BigInt(0) && (now?.stock ?? sel).allowance < addRaw;
       const nothing = addRaw === BigInt(0) ? 'Nothing was borrowed.' : borrowRaw === BigInt(0) ? 'No collateral was added.' : 'No collateral was added and nothing was borrowed.';
       const standing = addRaw > BigInt(0) ? sel.s.symbol : null;
       let hash: `0x${string}`;
@@ -280,7 +326,13 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
         hash = await sendOneSignature(encodeFunctionData({ abi: SPOKE_ABI, functionName: 'multicall', args: [calls] }), needsApproval ? { token: sel.s.token, amount: addRaw } : null, reverted, 'This would revert right now (the price or the limit may have moved).', nothing, standing);
       } else {
         const approval = needsApproval ? { token: sel.s.token, amount: addRaw, symbol: sel.s.symbol, text: `${fmt(addRaw, sel.s.decimals)} ${sel.s.symbol}` } : null;
-        hash = await sendTwoSteps({ functionName: 'multicall', args: [calls] }, approval, reverted, nothing, standing);
+        const stopped = `${nothing} Your approval of ${approval?.text} for Aave stays until it is used or revoked.`;
+        const recheck = async () => {
+          const again = await checkHealthNow(borrowRaw, stopped);
+          // Switched off as collateral meanwhile: the call built above wouldn't turn it on again.
+          if (now?.stock.enabled && !again.stock.enabled) throw new Error(`${sel.s.symbol} stopped counting as collateral meanwhile. ${stopped}`);
+        };
+        hash = await sendTwoSteps({ functionName: 'multicall', args: [calls] }, approval, reverted, nothing, standing, borrowRaw > BigInt(0) ? recheck : undefined);
       }
       const parts = [addRaw > BigInt(0) ? `added ${fmt(addRaw, sel.s.decimals)} ${sel.s.symbol} as collateral` : '', borrowRaw > BigInt(0) ? `borrowed ${fmt(borrowRaw, 6, 2)} USDC` : ''].filter(Boolean);
       await finish(hash, `You ${parts.join(' and ')}.`, borrowRaw > BigInt(0) ? 'Borrowed' : 'Collateral added');
@@ -315,7 +367,8 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     run('start', async () => {
       setDone(null);
       await wallet.ensureBase();
-      const all = withdrawRaw === sel.supplied && !owes;
+      const now = await checkHealthNow(withdrawRaw);
+      const all = withdrawRaw === now.stock.supplied && now.position.debtRaw === BigInt(0);
       const amountArg = all ? MAX_UINT256 : withdrawRaw;
       const reverted = 'The withdrawal reverted onchain (it may have put the loan over the limit). Nothing changed except the network fee.';
       let hash: `0x${string}`;
@@ -460,10 +513,10 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
               Max
             </button>
           </div>
-          <p className="geo-note">Borrow USDC · up to {fmt(borrowLimit, 6, 2)} with this collateral</p>
+          <p className="geo-note">Borrow USDC · up to {fmt(most, 6, 2)} with this collateral</p>
           <div className="basket-row">
             {amountInput(borrowText, setBorrowText, 6, 'USDC to borrow')}
-            <button type="button" className="btn btn-secondary" onClick={() => setBorrowText(formatUnits(borrowLimit, 6))} disabled={busy !== null || borrowLimit === BigInt(0)}>
+            <button type="button" className="btn btn-secondary" onClick={() => setBorrowText(formatUnits(most, 6))} disabled={busy !== null || most === BigInt(0)}>
               Max
             </button>
           </div>
@@ -486,15 +539,25 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       {tab === 'withdraw' && (
         <>
           <p className="geo-note">
-            Posted {fmt(sel.supplied, sel.s.decimals)} {sel.s.symbol} · up to {fmt(withdrawLimit, sel.s.decimals)} can come out now
+            Posted {fmt(sel.supplied, sel.s.decimals)} {sel.s.symbol} · up to {fmt(most, sel.s.decimals)} can come out now
           </p>
           <div className="basket-row">
             {amountInput(withdrawText, setWithdrawText, sel.s.decimals, `${sel.s.symbol} to withdraw`)}
-            <button type="button" className="btn btn-secondary" onClick={() => setWithdrawText(formatUnits(withdrawLimit, sel.s.decimals))} disabled={busy !== null || withdrawLimit === BigInt(0)}>
+            <button type="button" className="btn btn-secondary" onClick={() => setWithdrawText(formatUnits(most, sel.s.decimals))} disabled={busy !== null || most === BigInt(0)}>
               Max
             </button>
           </div>
         </>
+      )}
+
+      {(riskHelps || risky) && (
+        <label className="eligibility loan-risk">
+          <input type="checkbox" checked={risky} onChange={(e) => setRiskyFor(e.target.checked ? riskKey : null)} disabled={busy !== null} />
+          <span>
+            Higher risk: let my loan&apos;s health go down to {RISKY_HEALTH}. A fall of about 20% in my collateral could then get part of it sold,
+            instead of about 33% at {SAFE_HEALTH}.
+          </span>
+        </label>
       )}
 
       {problem && <p className="geo-note geo-note-blocked">{problem}</p>}
@@ -524,7 +587,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
             ? wallet.canBatch
               ? `One signature: the USDC approval${repayAll ? ' (what you owe plus 0.01% for interest until it is mined; only what is owed is taken)' : ''} (if needed) and the repay, together or not at all. `
               : `Your wallet asks to approve the USDC${repayAll ? ' (what you owe plus 0.01% for interest until it is mined; only what is owed is taken)' : ''}, then the repay. `
-            : 'One transaction; it reverts if it would put your loan over the limit. '}
+            : 'One transaction; it reverts if it would put your loan over Aave’s limit. '}
         Aave&apos;s stock prices can stop updating while the stock market is closed, and interest keeps running all weekend. {NETWORK_FEE_NOTE}
       </p>
       {error && <p className="geo-note geo-note-blocked">{error}</p>}

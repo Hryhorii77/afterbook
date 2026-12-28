@@ -8,7 +8,6 @@ import {
   fallToLiquidation,
   healthAtPrices,
   healthFactor,
-  LIMIT_MARGIN,
   lendWithdrawArg,
   MAX_LEND_USD,
   MAX_UINT256,
@@ -17,6 +16,8 @@ import {
   maxBorrowRaw,
   maxWithdrawRaw,
   repayAllApproval,
+  RISKY_HEALTH,
+  SAFE_HEALTH,
   SPOKE_ABI,
   withChange,
   type AavePosition,
@@ -68,32 +69,45 @@ describe('health at Base’s price (display only)', () => {
 });
 
 describe('max borrow', () => {
-  it('is the protocol limit less the margin', () => {
-    expect(Number(maxBorrowRaw(pos(), 1e9)) / 1e6).toBeCloseTo(1400 * (1 - LIMIT_MARGIN) - 700, 4);
+  it('stops at the health asked for: 1.5, or 1.25 for "Higher risk"', () => {
+    expect([SAFE_HEALTH, RISKY_HEALTH]).toEqual([1.5, 1.25]);
+    for (const h of [SAFE_HEALTH, RISKY_HEALTH]) {
+      const max = maxBorrowRaw(pos(), 1e9, h);
+      expect(Number(max) / 1e6).toBeCloseTo(1400 / h - 700, 4);
+      const after = healthFactor(withChange(pos(), { borrowRaw: max }));
+      expect(after).toBeGreaterThanOrEqual(h - 1e-9);
+      expect(after).toBeCloseTo(h, 5);
+    }
   });
   it('is capped by the $25k rule and the pool', () => {
     const rich: AavePosition = { collateral: [{ reserve: NVDA, suppliedRaw: tokens(1000), enabled: true, priceUsd: 200 }], debtRaw: BigInt(0) };
-    expect(Number(maxBorrowRaw(rich, 1e9)) / 1e6).toBe(MAX_BORROW_USD);
-    expect(Number(maxBorrowRaw(rich, 1234.5)) / 1e6).toBeCloseTo(1234.5);
+    expect(Number(maxBorrowRaw(rich, 1e9, SAFE_HEALTH)) / 1e6).toBe(MAX_BORROW_USD);
+    expect(Number(maxBorrowRaw(rich, 1234.5, SAFE_HEALTH)) / 1e6).toBeCloseTo(1234.5);
   });
-  it('is zero over the limit', () => {
-    expect(maxBorrowRaw(pos(1400), 1e9)).toBe(BigInt(0));
+  it('is zero for a loan already under that health', () => {
+    expect(maxBorrowRaw(pos(1000), 1e9, SAFE_HEALTH)).toBe(BigInt(0)); // health 1.4
+    expect(maxBorrowRaw(pos(1000), 1e9, RISKY_HEALTH)).toBeGreaterThan(BigInt(0));
+    expect(maxBorrowRaw(pos(1150), 1e9, RISKY_HEALTH)).toBe(BigInt(0)); // 1.22
   });
 });
 
 describe('max withdraw', () => {
   it('is everything with no debt', () => {
-    expect(maxWithdrawRaw(pos(0), NVDA.reserveId)).toBe(tokens(10));
+    expect(maxWithdrawRaw(pos(0), NVDA.reserveId, SAFE_HEALTH)).toBe(tokens(10));
   });
-  it('keeps the position within the limit (less the margin)', () => {
-    const w = maxWithdrawRaw(pos(), NVDA.reserveId);
-    const after = withChange(pos(), { reserveId: NVDA.reserveId, withdrawRaw: w });
-    expect(borrowPowerUsd(after) * (1 - LIMIT_MARGIN)).toBeGreaterThanOrEqual(700 - 1e-6);
-    expect(Number(w) / 1e8).toBeGreaterThan(4.9);
-    expect(Number(w) / 1e8).toBeLessThan(5);
+  it('stops at the health asked for', () => {
+    for (const h of [SAFE_HEALTH, RISKY_HEALTH]) {
+      const w = maxWithdrawRaw(pos(), NVDA.reserveId, h);
+      expect(Number(w) / 1e8).toBeCloseTo(10 - (700 * h) / 140, 5);
+      expect(healthFactor(withChange(pos(), { reserveId: NVDA.reserveId, withdrawRaw: w }))).toBeGreaterThanOrEqual(h - 1e-9);
+    }
+    expect(maxWithdrawRaw(pos(1000), NVDA.reserveId, SAFE_HEALTH)).toBe(BigInt(0));
+  });
+  it('is everything for a stock that isn’t counted as collateral, whatever the health', () => {
+    expect(maxWithdrawRaw(pos(1000, false), NVDA.reserveId, SAFE_HEALTH)).toBe(tokens(10));
   });
   it('is zero for a reserve with nothing supplied', () => {
-    expect(maxWithdrawRaw(pos(), AAPL.reserveId)).toBe(BigInt(0));
+    expect(maxWithdrawRaw(pos(), AAPL.reserveId, SAFE_HEALTH)).toBe(BigInt(0));
   });
 });
 
@@ -122,10 +136,10 @@ describe('USDC priced by the oracle', () => {
   it('values debt at the oracle USDC price, as Aave does', () => {
     const p = { ...pos(), usdcPriceUsd: 1.004 };
     expect(healthFactor(p)).toBeCloseTo(1400 / (700 * 1.004));
-    // Max borrow keeps the projected value within the margin at that price.
-    const max = maxBorrowRaw(p, 1e9);
+    // Max borrow keeps the health at that price.
+    const max = maxBorrowRaw(p, 1e9, SAFE_HEALTH);
     const after = withChange(p, { borrowRaw: max });
-    expect(healthFactor(after)).toBeGreaterThanOrEqual(1 / (1 - LIMIT_MARGIN) - 1e-9);
+    expect(healthFactor(after)).toBeGreaterThanOrEqual(SAFE_HEALTH - 1e-9);
   });
 });
 
