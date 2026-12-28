@@ -102,14 +102,15 @@ export const tradeFeeUsd = (quote: Pick<SwapQuote, 'gasUsd'>, minFeeUsd: number)
 
 const paidUsd = (quote: Pick<SwapQuote, 'amountIn' | 'payWith' | 'amountInUsd'>) => (quote.payWith === 'ETH' ? quote.amountInUsd : units(quote.amountIn, USDC.decimals));
 
-/** What Base Account takes for a transaction when it pays the fee in USDC: 1-2 cents, more than the gas a quote counts
- *  (feeReserve.ts). With no USDC it paid the gas itself, in ETH: about half a cent (owner's trades, 2026-12-28). */
-export const BASE_ACCOUNT_FEE_USD = 0.02;
+/** What Base Account takes for a transaction when it pays the fee in USDC, rounded up: 0.57 and 0.71 cents in the owner's
+ *  trades of 2026-12-28 (1-2 cents on 2026-11-24), more than the gas a quote counts. With no USDC it paid the gas itself, in
+ *  ETH: about half a cent. */
+export const BASE_ACCOUNT_FEE_USD = 0.01;
 
 /** The cost as a share of what a buy pays or a sale brings in, when it is over 3% and has to be said in words; else null. */
 export function highCostShare(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'payWith' | 'amountInUsd'>, costUsd: number | null): string | null {
   const share = costUsd != null ? costUsd / (quote.side === 'buy' ? paidUsd(quote) : units(quote.amountOut, USDC.decimals)) : 0;
-  return share > 0.03 && Number.isFinite(share) ? `${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%` : null;
+  return share > 0.03 && Number.isFinite(share) ? `${(share * 100).toFixed(share < 0.0995 ? 1 : 0)}%` : null;
 }
 
 export interface PriceCheck {

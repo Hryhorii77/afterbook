@@ -127,11 +127,10 @@ describe('what it says about the price', () => {
     const share = (q: ReturnType<typeof buy>, fee = 0) => highCostShare(q, tradeCostUsd(q, nvda, row(), fee));
     expect(share(buy(0.1))).toBe('3.5%');
     expect([0.5, 1, 5].map((n) => share(buy(n)))).toEqual([null, null, null]);
-    expect([0.1, 0.5].map((n) => share(buy(n), BASE_ACCOUNT_FEE_USD))).toEqual(['20%', '4.0%']);
-    expect(share(buy(1), BASE_ACCOUNT_FEE_USD)).toBeNull();
+    expect([0.1, 0.5].map((n) => share(buy(n), BASE_ACCOUNT_FEE_USD))).toEqual(['10%', null]);
     expect(share(buy(0.1, { payWith: 'ETH', amountIn: '65000000000000' }))).toBe('3.5%'); // of its dollars, not its wei
     expect(highCostShare(buy(0.1), null)).toBeNull();
-    expect(highCostShare(buy(0.1), tradeFeeUsd(buy(0.1), BASE_ACCOUNT_FEE_USD))).toBe('20%'); // no price: the fee alone
+    expect(highCostShare(buy(0.1), tradeFeeUsd(buy(0.1), BASE_ACCOUNT_FEE_USD))).toBe('10%'); // no price: the fee alone
     // The owner's sale of 2026-12-28: of the dollars it brings in, not of the tokens sold.
     const sale = { side: 'sell' as const, amountIn: '71453', amountOut: '99877', amountInUsd: 0.1 };
     expect([0.0051, 0.02, 0.002].map((c) => highCostShare(sale, c))).toEqual(['5.1%', '20%', null]);
