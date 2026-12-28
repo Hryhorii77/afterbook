@@ -495,8 +495,8 @@ export function SimpleSwap({
   );
 }
 
-/** Too little in the wallet for the smallest buy: where to send USDC. Its own screens come with the plan's "Add money" tasks. */
-function AddUsdc({ address, refetch, feeShort }: { address: `0x${string}`; refetch: () => unknown; feeShort: boolean }) {
+/** Too little in the wallet for the smallest buy, or "Add money" on Home (`title`): where to send USDC. Its own screens come with the plan's "Add money" tasks. */
+export function AddUsdc({ address, refetch, feeShort, title }: { address: `0x${string}`; refetch: () => unknown; feeShort: boolean; title?: string }) {
   const { t } = useLang();
   const text = t.simple.trade;
   const [copied, setCopied] = useState(false);
@@ -513,7 +513,7 @@ function AddUsdc({ address, refetch, feeShort }: { address: `0x${string}`; refet
   }, [copied]);
   return (
     <div className="simple-add">
-      <h3>{text.addTitle}</h3>
+      <h3>{title ?? text.addTitle}</h3>
       {feeShort && <p>{text.addForFee(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
       <p>{text.addBody}</p>
       <code>{address}</code>

@@ -200,8 +200,9 @@ export default function TermsPage() {
         <ul className="geo-note">
           <li>No account and no identity check. Your wallet address is public onchain; the site reads it to show balances and build trades.</li>
           <li>
-            Swaps built by Afterbook: a record of each verified swap (its transaction, stock, side, size, source and the wallet as a short hash, which anyone who
-            knows an address can recompute, so it is not anonymity), kept {days(SWAP_RECORD_TTL_S)} days. A swap made from a plan link is also kept in that plan&apos;s list of fills for{' '}
+            Swaps built by Afterbook: a record of each verified swap (its transaction, stock, side, size in dollars and tokens, source and the wallet as a short hash, which anyone who
+            knows an address can recompute, so it is not anonymity), kept {days(SWAP_RECORD_TTL_S)} days. Simple&apos;s Home reads a wallet&apos;s records to show its
+            last trades and profit or loss: anyone who knows the address can ask for the same list. A swap made from a plan link is also kept in that plan&apos;s list of fills for{' '}
             {days(PLAN_FILLS_TTL_S)} days; the receipts it shows have no wallet or transaction.
           </li>
           <li>
@@ -234,6 +235,11 @@ export default function TermsPage() {
           </li>
           <li>
             Free API keys: only a hash of the key, when it was made and when it expires, for {days(API_KEY_TTL_S)} days.
+          </li>
+          <li>
+            In your browser: two cookies for a year (your language, and Simple or Pro), and settings such as the theme, hidden amounts, your price limit,
+            notifications, your recent plans and stock rules, and whether a wallet was connected. They hold no name or address, but your wallet&apos;s connection, which the wallet software
+            saves so you stay signed in, holds your address.
           </li>
           <li>
             Page views: counted by Vercel Web Analytics, which uses no cookies and gives Afterbook totals such as pages, referrers, countries
