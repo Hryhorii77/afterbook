@@ -8,7 +8,7 @@ import { useAccount, useReadContracts } from 'wagmi';
 import type { TapeRow } from '@/lib/market/tape';
 import { getStock, STOCKS, USDC } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
-import { dollarsOf, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
+import { centsText, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
 import { openProfit, positionOf, signedUsd, type WalletTrade } from '@/lib/swap/profit';
 import { simpleStockPath, SIMPLE_STOCKS_PATH, type SimpleRegion } from '@/lib/mode';
 import type { Lang } from '@/lib/i18n/lang';
@@ -26,11 +26,6 @@ const HIDE_KEY = 'afterbook-hide-money';
 const TRADES_SHOWN = 3;
 const BALANCES = [USDC.address, ...STOCKS.map((s) => s.tokenAddress)];
 
-/** Dollars as Simple shows them: rounded down to the cent, under $1 to a hundredth of a cent. */
-const money = (n: number) => {
-  const text = dollarsOf(BigInt(Math.floor(Math.max(0, n) * 1e6 + 1e-6)), 1, 6);
-  return Number(text) < 1 ? `$${text}` : usd(Number(text));
-};
 const gainClass = (n: number) => (Math.abs(n) < 0.005 ? undefined : n > 0 ? 'basis-pos' : 'basis-neg');
 
 function when(at: number, lang: Lang): string {
@@ -196,11 +191,11 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
           </svg>
         </button>
       </div>
-      <p className="simple-total">{total === null ? (unread ? '—' : '…') : show(money(total))}</p>
+      <p className="simple-total">{total === null ? (unread ? '—' : '…') : show(centsText(total))}</p>
       <p className="simple-change">
         {gain !== null ? (
           <>
-            <span className={hidden ? undefined : gainClass(gain)}>{show(signedUsd(gain))}</span> {text.since}
+            <span className={hidden ? undefined : gainClass(gain)}>{show(signedUsd(gain))}</span> {[...positions.values()].some((p) => p?.realizedUsd) ? text.sinceSold : text.since}
           </>
         ) : (
           '\u00a0'
@@ -241,7 +236,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
                   {shares != null && <span className="simple-sub">{show(t.simple.shares(sharesFigure(shares)))}</span>}
                 </span>
                 <span className="simple-list-price">
-                  <span>{value == null ? '—' : show(money(value))}</span>
+                  <span>{value == null ? '—' : show(centsText(value))}</span>
                   {g != null && <span className={hidden ? undefined : gainClass(g)}>{show(signedUsd(g))}</span>}
                 </span>
               </Link>
@@ -258,7 +253,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
             USDC
             <span className="simple-sub">{text.usdc}</span>
           </span>
-          <span className="simple-list-price">{usdc === undefined ? '…' : show(money(Number(usdc) / 1e6))}</span>
+          <span className="simple-list-price">{usdc === undefined ? '…' : show(centsText(Number(usdc) / 1e6))}</span>
         </li>
         {hasEth && (
           <li className="simple-coin">
@@ -266,7 +261,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
               ETH
               <span className="simple-sub">{show(`${sharesFigure(Number(ethBalance) / 1e18)} ETH`)}</span>
             </span>
-            <span className="simple-list-price">{ethValue === null ? '…' : show(money(ethValue))}</span>
+            <span className="simple-list-price">{ethValue === null ? '…' : show(centsText(ethValue))}</span>
           </li>
         )}
       </ul>
@@ -288,7 +283,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
                     </span>
                     <span className="simple-list-price">
                       <span>
-                        {show(money(trade.usd))}&nbsp;<span className="ext-arrow" aria-hidden="true">↗</span>
+                        {show(trade.side === 'buy' ? usd(trade.usd) : centsText(trade.usd))}&nbsp;<span className="ext-arrow" aria-hidden="true">↗</span>
                       </span>
                     </span>
                   </a>

@@ -75,7 +75,16 @@ main .simple-swap .simple-amount input:focus-visible { outline: none; box-shadow
 .simple-choices { display: flex; gap: 8px; margin-bottom: 12px; }
 .simple-choices .preset-btn { flex: 1; min-height: 48px; padding: 6px 4px; font-size: 15px; font-weight: 700; }
 .simple-swap .eligibility { font-size: 14px; }
-.simple-done { font-size: 15px; line-height: 1.5; }
+.simple-done { padding-top: 16px; text-align: center; }
+.simple-done svg { display: block; margin: 0 auto 16px; }
+.simple-done-disc { fill: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
+.simple-done h2 { display: block; margin: 0 0 8px; font-size: 28px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.simple-done h2:focus { outline: none; }
+.simple-done > p { margin: 0; font-size: 16px; line-height: 1.45; color: var(--text-dim); }
+.simple-done .simple-facts { margin: 24px 0; padding: 4px 16px; border-radius: 16px; background: var(--inset); border: 1px solid var(--panel-border); }
+.simple-receipt { display: inline-flex; align-items: center; min-height: 44px; }
+.simple-done-actions { display: flex; gap: 10px; }
+.simple-done-actions .btn { flex: 1; }
 .simple-switch { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 700; color: var(--text-dim); cursor: pointer; }
 .simple-switch:hover:not(:disabled) { color: var(--text); }
 .simple-switch:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -92,7 +101,8 @@ main .simple-swap .simple-amount input:focus-visible { outline: none; box-shadow
   .simple-market .simple-money { display: contents; }
   .simple-money + .simple-list { order: 1; margin-top: 28px; }
   .simple-last { order: 2; }
-  .simple-market .simple-back, .simple-stock-actions { display: none; }
+  /* Home is already beside the trade. */
+  .simple-market .simple-back, .simple-stock-actions, .simple-done-actions a { display: none; }
   :is(.simple-list, .simple-money) li a[aria-current='page'] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .simple-trade { position: sticky; top: calc(var(--site-header-h) + 16px); padding: 20px; border: 1px solid var(--panel-border); border-radius: 16px; background: var(--panel); }
 }

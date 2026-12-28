@@ -81,6 +81,13 @@ export function sharesFigure(n: number): string {
   return (Math.floor(n * scale * (1 + 1e-12)) / scale).toLocaleString('en-US', { maximumFractionDigits: digits });
 }
 
+/** Money held or received, in whole cents, rounded down: Home and the Done screen. Amounts being typed or traded keep
+ *  `dollarsOf`'s hundredths of a cent. */
+export const centsText = (n: number): string => {
+  const cents = Math.floor(Math.max(0, n) * 100 + 1e-6);
+  return cents === 0 && n > 0 ? '<$0.01' : usd(cents / 100);
+};
+
 /** Raw USDC as dollars, rounded down as `dollarsOf` does. */
 export const usdcFigure = (raw: string | bigint): string =>
   BigInt(raw) < BigInt(10 ** USDC.decimals) ? `$${dollarsOf(BigInt(raw), 1, USDC.decimals)}` : usd(Number(BigInt(raw) / BigInt(10 ** (USDC.decimals - 2))) / 100);
