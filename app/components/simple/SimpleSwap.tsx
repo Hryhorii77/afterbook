@@ -208,12 +208,19 @@ export function SimpleSwap({
   }, [buyOff, busy, setReview]);
 
   // A tapped part is of one wallet's holding: another account, or more tokens arriving, and it is no longer that part.
-  const partGone = part !== null && (part.of !== balance || part.account !== address);
+  // Typed dollars mean the same whatever the balance, so they stay (the balance is read again after a trade, while someone may
+  // already type the next one); only a card for more than is held now closes. With nothing left to sell they clear too.
+  const partGone = part !== null && (part.account !== address || balance === BigInt(0) || (part.percent !== null && part.of !== balance));
   useEffect(() => {
     if (busy !== null || !partGone) return;
     setPart(null);
     setDollars('');
   }, [busy, partGone]);
+  useEffect(() => {
+    if (busy !== null || !part || partGone || balance === undefined || part.of === balance) return;
+    setPart({ ...part, of: balance });
+    if (part.raw > balance) setReview(null);
+  }, [busy, part, partGone, balance, setReview]);
   const allEthGone = allEthOf !== null && (allEthOf.account !== address || allEthOf.balance !== ethBalance);
   useEffect(() => {
     if (busy !== null || !allEthGone) return;
