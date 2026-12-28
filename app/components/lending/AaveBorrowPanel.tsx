@@ -31,6 +31,7 @@ import { useNotify } from '../notifications/notify';
 import { FEE_RESERVE_NOTE, parseAmount, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
+import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
 
 // Borrow USDC against stock tokens on Aave V4's MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Three actions:
@@ -524,8 +525,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
               ? `One signature: the USDC approval${repayAll ? ' (what you owe plus 0.01% for interest until it is mined; only what is owed is taken)' : ''} (if needed) and the repay, together or not at all. `
               : `Your wallet asks to approve the USDC${repayAll ? ' (what you owe plus 0.01% for interest until it is mined; only what is owed is taken)' : ''}, then the repay. `
             : 'One transaction; it reverts if it would put your loan over the limit. '}
-        Aave&apos;s stock prices can stop updating while the stock market is closed, and interest keeps running all weekend. Network fees are paid in ETH on Base, or in USDC with
-        Base Account.
+        Aave&apos;s stock prices can stop updating while the stock market is closed, and interest keeps running all weekend. {NETWORK_FEE_NOTE}
       </p>
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
       {done && (

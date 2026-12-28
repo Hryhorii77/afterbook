@@ -102,7 +102,7 @@ export function GetUsdcGuide({ balance, needed, refetch, canPayWithEth = false }
         </p>
         <p>
           <strong>Network fees.</strong> A buy also needs a little ETH on Base for network fees, unless your wallet pays
-          them in USDC (Base Account does: leave a few cents of USDC). If you only have USDC, get a few dollars of ETH on Base the same way.
+          them in USDC (Base Account usually does: leave a few cents of USDC). If you only have USDC, get a few dollars of ETH on Base the same way.
         </p>
       </div>
     </details>

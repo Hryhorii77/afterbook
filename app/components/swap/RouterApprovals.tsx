@@ -98,7 +98,7 @@ export function RouterApprovals() {
         <a href={`https://basescan.org/address/${KYBER_ROUTER}`} target="_blank" rel="noopener noreferrer" className="emph-link">
           {KYBER_ROUTER.slice(0, 6)}…{KYBER_ROUTER.slice(-4)}&nbsp;<span className="ext-arrow">↗</span>
         </a>
-        . Revoking asks your wallet to sign one approval of zero (a small network fee in ETH). Approvals you gave other contracts are not listed.
+        . Revoking asks your wallet to sign one approval of zero (a small network fee). Approvals you gave other contracts are not listed.
       </p>
     </section>
   );

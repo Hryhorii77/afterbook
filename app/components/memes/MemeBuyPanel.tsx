@@ -10,6 +10,7 @@ import { useNotify } from '../notifications/notify';
 import { buildSwap, parseAmount, useBusySignal, useLiveQuote, useReviewedSwap, useTokenBalance } from '../swap/useSwapWallet';
 import { GetUsdcGuide } from '../swap/GetUsdcGuide';
 import { SlippageControl, useSlippage } from '../swap/slippage';
+import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
 
 // Buy an allowlisted meme with USDC or the stock token its pool is priced in, from the visitor's own
 // wallet, routed by KyberSwap. Same rules as SwapPanel: the server (lib/swap/memeSwap.ts + lib/swap/swap.ts)
@@ -193,8 +194,7 @@ export function MemeBuyPanel({ meme, stock, onBusy }: { meme: { address: `0x${st
             buy what you can lose.
           </p>
           <p className="geo-note">
-            Your wallet may first ask to approve exactly {fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol} for this router, then the buy. Network fees are paid in ETH on Base, or in USDC with
-            Base Account.
+            Your wallet may first ask to approve exactly {fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol} for this router, then the buy. {NETWORK_FEE_NOTE}
           </p>
           <div className="basket-row">
             <button type="button" className="btn" onClick={confirm} disabled={busy !== null}>
