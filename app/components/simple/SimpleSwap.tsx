@@ -218,9 +218,12 @@ export function SimpleSwap({
   }, [busy, partGone]);
   useEffect(() => {
     if (busy !== null || !part || partGone || balance === undefined || part.of === balance) return;
-    setPart({ ...part, of: balance });
-    if (part.raw > balance) setReview(null);
-  }, [busy, part, partGone, balance, setReview]);
+    // A card that is still covered stays as it is; the amount is worked out again once it closes.
+    if (review && part.raw <= balance) return;
+    if (review) setReview(null);
+    // Against what is held now: the same dollars may have become all of it.
+    setPart({ ...part, raw: (tokenUsd && sellForUsd(dollars, tokenUsd, balance, stock.decimals)) || part.raw, of: balance });
+  }, [busy, review, part, partGone, balance, dollars, tokenUsd, stock.decimals, setReview]);
   const allEthGone = allEthOf !== null && (allEthOf.account !== address || allEthOf.balance !== ethBalance);
   useEffect(() => {
     if (busy !== null || !allEthGone) return;
