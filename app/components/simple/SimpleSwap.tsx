@@ -195,7 +195,9 @@ export function SimpleSwap({
       setWei(null);
       setAllEthOf(null);
       setPart(null);
-      notify({ kind: 'tx', tone: 'success', title: buying ? text.boughtTitle(name) : text.soldTitle(name), body: said, stay: hasLeft() });
+      // No Done screen for someone who left or whose wallet moved to another account: the notification stays, with the receipt.
+      const unseen = hasLeft() || confirmed.current.account !== accountNow.current;
+      notify({ kind: 'tx', tone: 'success', title: buying ? text.boughtTitle(name) : text.soldTitle(name), body: said, stay: unseen, ...(unseen && { href: `https://basescan.org/tx/${hash}` }) });
       const reread = () => {
         void refetchBalance();
         if (ethAllowed) void refetchEth();
@@ -209,6 +211,8 @@ export function SimpleSwap({
     },
   });
   useBusySignal(busy !== null, onBusy);
+  const accountNow = useRef(address);
+  accountNow.current = address;
   // Another account's trade isn't this one's news; its notification stays.
   const over = done !== null && finished !== null && finished.account === address;
   useBusySignal(over, onFinished);
@@ -378,6 +382,11 @@ export function SimpleSwap({
               sent.current = false;
               const q = review.quote;
               confirmed.current = { fair: check?.verdict === 'fair' && !highCostShare(q, costOf(q) ?? tradeFeeUsd(q, beside.minFeeUsd)), account: address, heldBefore: held };
+              // The balance on the page may be from before the last trade. Not waited for, and no use once this trade is sent.
+              const pending = confirmed.current;
+              void refetchHeld().then((r) => {
+                if (r.data !== undefined && !sent.current) pending.heldBefore = r.data;
+              });
               void confirm();
             }} disabled={busy !== null || !eligible}>
             {busy ? text.busy[busy as keyof typeof text.busy] : text[side]}

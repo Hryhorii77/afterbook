@@ -46,15 +46,16 @@ export function SimpleDone({ trade, stock, row, delayed, onAgain }: { trade: Fin
 
   const before = trade.heldBefore;
   const settled = balance !== undefined && before !== undefined && (trade.side === 'buy' ? balance > before : balance < before);
-  const waiting = before !== undefined && !settled && reads < READS;
+  // Read on for a while even once it has moved: a node that is behind may have answered with an earlier trade's balance.
+  const reading = before !== undefined && reads < READS;
   useEffect(() => {
-    if (!waiting) return;
+    if (!reading) return;
     const id = setTimeout(() => {
       void refetchBalance();
       setReads((n) => n + 1);
     }, READ_EVERY_MS);
     return () => clearTimeout(id);
-  }, [waiting, reads, refetchBalance]);
+  }, [reading, reads, refetchBalance]);
 
   const own = settled ? sharesOf(balance, stock, row) : null;
   const price = delayed ? null : sharePrice(row);
@@ -70,7 +71,7 @@ export function SimpleDone({ trade, stock, row, delayed, onAgain }: { trade: Fin
       </h2>
       <p>{trade.side === 'buy' ? (trade.fair ? text.boughtFair : text.bought)(usd(trade.usd)) : text.got(centsText(trade.usd))}</p>
       <dl className="simple-facts">
-        {(own !== null || waiting) && (
+        {(own !== null || (reading && !settled)) && (
           <div>
             <dt>{text.own}</dt>
             <dd>{own === null ? '…' : t.simple.shares(sharesFigure(own))}</dd>
