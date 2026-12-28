@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
-import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, tradeFeeUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { centsText, BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, tradeFeeUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { acrossSplits, bucket, changeSince, chartLines } from '../lib/market/priceChart';
@@ -192,4 +192,11 @@ it('the US market closes at 4 pm in New York, 1 pm on an early-close day, winter
   expect(sessionClose(new Date('2026-12-28T15:00:00Z')).toISOString()).toBe('2026-12-28T21:00:00.000Z');
   expect(sessionClose(new Date('2026-07-01T15:00:00Z')).toISOString()).toBe('2026-07-01T20:00:00.000Z');
   expect(sessionClose(new Date('2026-12-24T15:00:00Z')).toISOString()).toBe('2026-12-24T18:00:00.000Z');
+});
+
+describe('money on Home and the Done screen', () => {
+  it('is whole cents, rounded down, and never $0.00 for something', () => {
+    expect([223.019, 0.9013, 0.5596, 0.29, 1.1, 0].map(centsText)).toEqual(['$223.01', '$0.90', '$0.55', '$0.29', '$1.10', '$0.00']);
+    expect(centsText(0.004)).toBe('<$0.01');
+  });
 });

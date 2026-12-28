@@ -52,6 +52,7 @@ export const en = {
       title: 'Your money',
       hide: 'Hide amounts',
       since: 'since you started',
+      sinceSold: 'since you started, including stocks you sold',
       add: 'Add money',
       stocks: 'My stocks',
       noStocks: 'You don’t own any stocks yet.',
@@ -149,7 +150,6 @@ export const en = {
       sold: (amount: string, name: string) => `Done. You sold ${name} for about ${amount}.`,
       boughtTitle: (name: string) => `Bought ${name}`,
       soldTitle: (name: string) => `Sold ${name}`,
-      receipt: 'See the receipt',
       declined: 'You cancelled it. Nothing was bought or sold.',
       declinedTitle: 'Cancelled',
       failedTitle: 'The trade didn’t go through',
@@ -169,6 +169,19 @@ export const en = {
       addForFee: (min: string) => `A ${min} buy also needs about 5 cents for the network fee.`,
       addBody: 'Send USDC (digital dollars) to your address below, on the Base network only. Money sent as another coin or on another network can be lost.',
       addWait: 'Your balance updates here once it arrives.',
+    },
+    /** After a trade went through. */
+    done: {
+      yours: (name: string) => `${name} is yours`,
+      sold: (name: string) => `You sold ${name}`,
+      bought: (amount: string) => `You paid ${amount}.`,
+      boughtFair: (amount: string) => `You paid ${amount}, at a fair price.`,
+      got: (amount: string) => `You got about ${amount} in USDC.`,
+      own: 'You now own',
+      worth: 'Worth now',
+      receipt: 'Receipt',
+      open: 'Open',
+      again: 'Another trade',
     },
     /** The first screen, with no wallet connected. */
     start: {

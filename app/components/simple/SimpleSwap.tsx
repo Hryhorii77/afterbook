@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Hex } from 'viem';
 import { useAccount } from 'wagmi';
 import { USDC, type CbStock } from '@/lib/stocks/tokens';
 import type { TapeRow } from '@/lib/market/tape';
@@ -35,6 +34,7 @@ import {
   useTokenBalance,
 } from '../swap/useSwapWallet';
 import { useEthBalance, useEthPrice, useEthReserve } from '../swap/useEthPay';
+import { SimpleDone, type FinishedTrade } from './SimpleDone';
 import { BASE_ACCOUNT_ID } from './StartScreen';
 
 // Simple's Buy and Sell (plan task 8): the same trade as Pro's SwapPanel in plain words. The amount, then the exact numbers
@@ -77,6 +77,7 @@ export function SimpleSwap({
   eligibility,
   onReview,
   onBusy,
+  onFinished,
 }: {
   stock: CbStock;
   row: TapeRow;
@@ -91,6 +92,8 @@ export function SimpleSwap({
   /** A new review is about to show: the page unticks the box, so it is ticked for every trade. */
   onReview: () => void;
   onBusy: (busy: boolean) => void;
+  /** The Done screen is up: it has its own title and buttons. */
+  onFinished: (finished: boolean) => void;
 }) {
   const { lang, t } = useLang();
   const text = t.simple.trade;
@@ -101,7 +104,7 @@ export function SimpleSwap({
   const noMarket = !!row.noMarket;
 
   const { balance, refetchBalance } = useTokenBalance(buying ? USDC.address : stock.tokenAddress);
-  const { refetchBalance: refetchHeld } = useTokenBalance(stock.tokenAddress);
+  const { balance: held, refetchBalance: refetchHeld } = useTokenBalance(stock.tokenAddress);
   // Paying with ETH: Pro's own path (lib/swap/ethPay.ts), behind the same switch.
   const ethAllowed = ethBuysEnabled() && buying;
   const [payWith, setPayWith] = useState<'USDC' | 'ETH'>('USDC');
@@ -155,6 +158,10 @@ export function SimpleSwap({
     return n == null ? `${fmt(raw, stock.decimals, 8)} ${stock.symbol}` : t.simple.shares(sharesFigure(n));
   };
 
+  const [finished, setFinished] = useState<FinishedTrade | null>(null);
+  /** What the Done screen says about the card that was confirmed. */
+  const confirmed = useRef<Pick<FinishedTrade, 'fair' | 'account' | 'heldBefore'>>({ fair: false });
+
   /** The wallet has sent this trade and nothing says it failed: any error from here on leaves its outcome unknown. */
   const sent = useRef(false);
   const words = (msg: string) => (sent.current ? text.unknown : knownError(msg, text, name));
@@ -182,6 +189,8 @@ export function SimpleSwap({
     onSwapped: (tx, hash) => {
       const said = buying ? text.bought(sharesText(tx.quote.amountOut), name) : text.sold(usdcFigure(tx.quote.amountOut), name);
       setDone({ hash, text: said });
+      const q = tx.quote;
+      setFinished({ ...confirmed.current, hash, side, usd: !buying ? Number(q.amountOut) / 1e6 : q.payWith === 'ETH' ? q.amountInUsd : Number(q.amountIn) / 1e6 });
       setDollars('');
       setWei(null);
       setAllEthOf(null);
@@ -200,6 +209,9 @@ export function SimpleSwap({
     },
   });
   useBusySignal(busy !== null, onBusy);
+  // Another account's trade isn't this one's news; its notification stays.
+  const over = done !== null && finished !== null && finished.account === address;
+  useBusySignal(over, onFinished);
 
   // A card is only good for the amount and account it was built for, and not once the pool has emptied.
   useEffect(() => setReview(null), [amountKey, payEth, address, setReview]);
@@ -347,6 +359,7 @@ export function SimpleSwap({
     return text.youHave(tokenUsd ? `${usdText(dollarsOf(balance, tokenUsd, stock.decimals))} · ${sharesText(balance)}` : sharesText(balance));
   };
 
+  if (over) return <SimpleDone trade={finished} stock={stock} row={row} delayed={delayed} onAgain={() => setDone(null)} />;
   return (
     <div className="simple-swap" lang={lang}>
       {buyOff && busy === null ? (
@@ -363,6 +376,8 @@ export function SimpleSwap({
           <button type="button" className="btn simple-wide-btn" onClick={() => {
               if (!eligible) return;
               sent.current = false;
+              const q = review.quote;
+              confirmed.current = { fair: check?.verdict === 'fair' && !highCostShare(q, costOf(q) ?? tradeFeeUsd(q, beside.minFeeUsd)), account: address, heldBefore: held };
               void confirm();
             }} disabled={busy !== null || !eligible}>
             {busy ? text.busy[busy as keyof typeof text.busy] : text[side]}
@@ -481,14 +496,6 @@ export function SimpleSwap({
       {error && (
         <p className="geo-note geo-note-blocked" role="alert" lang={said || Object.values(text).includes(error) ? lang : 'en'}>
           {said ?? error}
-        </p>
-      )}
-      {done && (
-        <p className="simple-done" role="status">
-          {done.text}{' '}
-          <a href={`https://basescan.org/tx/${done.hash as Hex}`} target="_blank" rel="noopener noreferrer" className="emph-link">
-            {text.receipt}&nbsp;<span className="ext-arrow">↗</span>
-          </a>
         </p>
       )}
     </div>

@@ -9,7 +9,7 @@ import { TAPE_DELAYED_AFTER_MS } from '../markets/Tape';
 import { sessionClose } from '@/lib/market/marketClock';
 import { getStock, type CbStock } from '@/lib/stocks/tokens';
 import { simpleName, simpleStocks } from '@/lib/stocks/simpleStocks';
-import { priceCheck, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
+import { centsText, priceCheck, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
 import { SIMPLE_STOCKS_PATH, simpleStockPath, type SimpleRegion } from '@/lib/mode';
 import type { SwapSide } from '@/lib/swap/swap';
 import type { Lang } from '@/lib/i18n/lang';
@@ -187,6 +187,8 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
   const [eligible, setEligible] = useState(false);
   // Unticking the box mid-trade would say one thing and do another, so it is locked while a step is with the wallet.
   const [swapBusy, setSwapBusy] = useState(false);
+  /** The trade went through and the Done screen is up, with its own title and buttons. */
+  const [finished, setFinished] = useState(false);
   /** Opened from the stock's screen here, so closing it is a step back rather than one more page in the history. */
   const opened = useRef(false);
 
@@ -247,7 +249,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
               <dt>{text.own}</dt>
               <dd>
                 {text.shares(sharesFigure(own))}
-                {price != null && ` · ${usd(own * price)}`}
+                {price != null && ` · ${centsText(own * price)}`}
               </dd>
             </div>
           )}
@@ -268,10 +270,14 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
 
       {(wide || wantedSide) && (
         <section className="simple-trade" aria-labelledby="simple-trade-title">
-          <button type="button" className="simple-back" onClick={close}>
-            <span aria-hidden="true">←</span> {text.back}
-          </button>
-          <h2 id="simple-trade-title">{side === 'buy' ? text.trade.buyName(name) : text.trade.sellName(name)}</h2>
+          {!finished && (
+            <>
+              <button type="button" className="simple-back" onClick={close}>
+                <span aria-hidden="true">←</span> {text.back}
+              </button>
+              <h2 id="simple-trade-title">{side === 'buy' ? text.trade.buyName(name) : text.trade.sellName(name)}</h2>
+            </>
+          )}
           {region === 'ok' ? (
             <>
               <SimpleSwap
@@ -289,6 +295,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
                   // A window made narrow mid-trade keeps this panel: the address then says it is open.
                   if (b && !wantedSide) switchTo(side);
                 }}
+                onFinished={setFinished}
                 eligibility={
                   <label className="eligibility">
                     <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={swapBusy} />
@@ -298,9 +305,11 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
                   </label>
                 }
               />
-              <button type="button" className="simple-switch" onClick={() => switchTo(side === 'buy' ? 'sell' : 'buy')} disabled={swapBusy}>
-                {side === 'buy' ? text.trade.sellInstead : text.trade.buyInstead}
-              </button>
+              {!finished && (
+                <button type="button" className="simple-switch" onClick={() => switchTo(side === 'buy' ? 'sell' : 'buy')} disabled={swapBusy}>
+                  {side === 'buy' ? text.trade.sellInstead : text.trade.buyInstead}
+                </button>
+              )}
             </>
           ) : (
             <p className="geo-note geo-note-blocked">{region === 'us' ? t.home.offUs : t.home.offUnknown}</p>
