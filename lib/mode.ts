@@ -18,9 +18,11 @@ export const hasSimple = (path: string) => path === '/' || path.startsWith(SIMPL
 /** A stock's Simple page is its own address: `/NVDAc` always opens in Pro, so a link an agent or a person sends (with its
  *  amount and `#execute`) works for everyone. */
 const SIMPLE_STOCK = '/simple/';
+/** Simple's list of stocks to buy (its Home is `/`). */
+export const SIMPLE_STOCKS_PATH = '/simple/stocks';
 export const simpleStockPath = (symbol: string) => `${SIMPLE_STOCK}${symbol}`;
 
-/** Where the switch goes from `path`: to the same stock in Pro, otherwise to the home page. */
+/** Where the switch goes from `path`: to the same stock in Pro (or its list of stocks), otherwise to the home page. */
 export const switchTarget = (path: string) => (path.startsWith(SIMPLE_STOCK) ? `/${path.slice(SIMPLE_STOCK.length)}` : '/');
 
 /** Which version a page shows. The choice itself isn't changed by visiting a Pro page. */

@@ -10,7 +10,7 @@ import { sessionClose } from '@/lib/market/marketClock';
 import { getStock, type CbStock } from '@/lib/stocks/tokens';
 import { simpleName, simpleStocks } from '@/lib/stocks/simpleStocks';
 import { priceCheck, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
-import { simpleStockPath, type SimpleRegion } from '@/lib/mode';
+import { SIMPLE_STOCKS_PATH, simpleStockPath, type SimpleRegion } from '@/lib/mode';
 import type { SwapSide } from '@/lib/swap/swap';
 import type { Lang } from '@/lib/i18n/lang';
 import { usd } from '@/lib/format';
@@ -20,12 +20,13 @@ import { EligibilityText } from '../ui/EligibilityText';
 import { useTrend } from '../markets/useMarketData';
 import { useTokenBalance } from '../swap/useSwapWallet';
 import { moveClass, PriceChart, signedPct, useChartLines } from './PriceChart';
+import { noteTrade, SimpleMoney } from './SimpleMoney';
 import { SimpleSwap } from './SimpleSwap';
 
-// Simple's stocks (plan task 8). A phone shows one thing per screen: the list on `/`, a stock on /simple/<SYMBOL>, and
-// buying or selling it on the same address with `?do=buy` or `?do=sell`, so the phone's Back button works. From 1100px all
-// three are on one page: the list, the stock, and the trade beside it. Rendered only with a wallet connected, so never in
-// the server's HTML (SimpleHome).
+// Simple's screens (plan tasks 8 and 9). A phone shows one thing per screen: Home (SimpleMoney.tsx) on `/`, the list on
+// /simple/stocks, a stock on /simple/<SYMBOL>, and buying or selling it on the same address with `?do=buy` or `?do=sell`, so
+// the phone's Back button works. From 1100px all are on one page: the money above the list, the stock, and the trade.
+// Rendered only with a wallet connected, so never in the server's HTML (SimpleHome).
 
 const WIDE = '(min-width: 1100px)';
 const subscribeWide = (cb: () => void) => {
@@ -39,12 +40,14 @@ function localTime(at: Date, lang: Lang, day: boolean): string {
   return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { ...(day ? { weekday: 'short' as const } : {}), hour: '2-digit', minute: '2-digit' }).format(at);
 }
 
-export function SimpleMarket({ initialTape, symbol, region }: { initialTape: TapeResult; symbol?: string; region: SimpleRegion }) {
+export function SimpleMarket({ initialTape, symbol, list: onList, region }: { initialTape: TapeResult; symbol?: string; list: boolean; region: SimpleRegion }) {
   const { lang, t } = useLang();
   const text = t.simple;
   const [tape, setTape] = useState(initialTape);
   /** The stock whose trade is being prepared or is with the wallet. */
   const trading = useRef<string | null>(null);
+  /** Goes up when a trade here ends, so Home reads the balances and trades again. */
+  const [traded, setTraded] = useState(0);
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
   const asked = useSearchParams().get('do');
   const wantedSide: SwapSide | null = asked === 'buy' || asked === 'sell' ? asked : null;
@@ -96,41 +99,47 @@ export function SimpleMarket({ initialTape, symbol, region }: { initialTape: Tap
   const shown = symbol ?? (wide || wantedSide ? first : undefined);
   const row = shown ? tape.rows.find((r) => r.symbol === shown) : undefined;
   const stock = shown ? getStock(shown) : undefined;
-  const screen = !shown ? 'list' : wantedSide ? 'trade' : symbol ? 'stock' : 'list';
+  const screen = shown && wantedSide ? 'trade' : symbol ? 'stock' : onList ? 'list' : 'home';
 
   return (
     <main className="simple-market" lang={lang} data-screen={screen}>
-      <section className="simple-list" aria-labelledby="simple-stocks">
-        <h1 id="simple-stocks">{text.stocks}</h1>
-        {list.length === 0 && <p className="geo-note">{text.noPrices}</p>}
-        <ul>
-          {list.map((r) => {
-            const s = getStock(r.symbol);
-            const move = trend?.change24h[r.symbol];
-            return (
-              s && (
-                <li key={r.symbol}>
-                  <Link href={simpleStockPath(r.symbol)} aria-current={r.symbol === shown ? 'page' : undefined}>
-                    <SymbolTile cashTicker={r.cashTicker} />
-                    <span className="simple-list-name">{simpleName(s)}</span>
-                    <span className="simple-list-price">
-                      <span>{usd(sharePrice(r))}</span>
-                      {move != null && <span className={moveClass(move)}>{signedPct(move)}</span>}
-                    </span>
-                  </Link>
-                </li>
-              )
-            );
-          })}
-        </ul>
-        <p className="geo-note">{text.proHasAll}</p>
-        <p className="geo-note">
-          {text.start.risk} {t.home.legal}{' '}
-          <a className="emph-link" href="/terms">
-            {t.home.terms}
-          </a>
-        </p>
-      </section>
+      <div className="simple-side">
+        {(wide || screen === 'home') && <SimpleMoney rows={tape.rows} shown={shown} refresh={traded} beside={wide} delayed={delayed} region={region} />}
+        <section className="simple-list" aria-labelledby="simple-stocks">
+          <Link href="/" className="simple-back simple-to-home">
+            <span aria-hidden="true">←</span> {text.home}
+          </Link>
+          {wide ? <h2 id="simple-stocks">{text.stocks}</h2> : <h1 id="simple-stocks">{text.stocks}</h1>}
+          {list.length === 0 && <p className="geo-note">{text.noPrices}</p>}
+          <ul>
+            {list.map((r) => {
+              const s = getStock(r.symbol);
+              const move = trend?.change24h[r.symbol];
+              return (
+                s && (
+                  <li key={r.symbol}>
+                    <Link href={simpleStockPath(r.symbol)} aria-current={r.symbol === shown ? 'page' : undefined}>
+                      <SymbolTile cashTicker={r.cashTicker} />
+                      <span className="simple-list-name">{simpleName(s)}</span>
+                      <span className="simple-list-price">
+                        <span>{usd(sharePrice(r))}</span>
+                        {move != null && <span className={moveClass(move)}>{signedPct(move)}</span>}
+                      </span>
+                    </Link>
+                  </li>
+                )
+              );
+            })}
+          </ul>
+          <p className="geo-note">{text.proHasAll}</p>
+          <p className="geo-note">
+            {text.start.risk} {t.home.legal}{' '}
+            <a className="emph-link" href="/terms">
+              {t.home.terms}
+            </a>
+          </p>
+        </section>
+      </div>
       {stock && row ? (
         <StockAndTrade
           key={stock.symbol}
@@ -144,15 +153,35 @@ export function SimpleMarket({ initialTape, symbol, region }: { initialTape: Tap
           onTrading={(b) => {
             trading.current = b ? stock.symbol : null;
           }}
+          onTraded={() => {
+            noteTrade();
+            setTraded((n) => n + 1);
+          }}
         />
       ) : (
         shown && <p className="geo-note simple-stock">{text.noPrices}</p>
+      )}
+      {(screen === 'home' || screen === 'list') && (
+        <nav className="tab-bar" aria-label={t.header.main}>
+          <Link href="/" aria-current={screen === 'home' ? 'page' : undefined}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 11l8-7 8 7v9H4z" />
+            </svg>
+            <span>{text.home}</span>
+          </Link>
+          <Link href={SIMPLE_STOCKS_PATH} aria-current={screen === 'list' ? 'page' : undefined}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 17l5-6 4 3 7-8" />
+            </svg>
+            <span>{text.stocks}</span>
+          </Link>
+        </nav>
       )}
     </main>
   );
 }
 
-function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, onTrading }: { stock: CbStock; row: TapeRow; tape: TapeResult; delayed: boolean; region: SimpleRegion; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void }) {
+function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, onTrading, onTraded }: { stock: CbStock; row: TapeRow; tape: TapeResult; delayed: boolean; region: SimpleRegion; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void; onTraded: () => void }) {
   const { lang, t } = useLang();
   const text = t.simple;
   const name = simpleName(stock);
@@ -190,7 +219,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
   return (
     <>
       <section className="simple-stock" aria-labelledby="simple-stock-name">
-        <Link href="/" className="simple-back">
+        <Link href={SIMPLE_STOCKS_PATH} className="simple-back">
           <span aria-hidden="true">←</span> {text.stocks}
         </Link>
         <h2 id="simple-stock-name">
@@ -260,6 +289,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
                 side={side}
                 eligible={eligible}
                 onReview={() => setEligible(false)}
+                onTraded={onTraded}
                 onBusy={(b) => {
                   setSwapBusy(b);
                   onTrading(b);

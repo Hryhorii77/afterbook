@@ -22,9 +22,9 @@ function useWalletKnown(): boolean {
   return known || waited;
 }
 
-// Every Simple page (lib/mode.ts). With no wallet: the start screen. With one: the stocks, `symbol` open. The total and
-// "My stocks" come with plan task 9.
-export function SimpleHome({ region, initialTape, symbol }: { region: SimpleRegion; initialTape: TapeResult; symbol?: string }) {
+// Every Simple page (lib/mode.ts). With no wallet: the start screen. With one: Home (the total and "My
+// stocks"), the list of stocks (`list`), or one stock (`symbol`).
+export function SimpleHome({ region, initialTape, symbol, list = false }: { region: SimpleRegion; initialTape: TapeResult; symbol?: string; list?: boolean }) {
   const { address } = useAccount();
   const known = useWalletKnown();
   const { lang, t } = useLang();
@@ -37,5 +37,5 @@ export function SimpleHome({ region, initialTape, symbol }: { region: SimpleRegi
       </main>
     );
   if (!address) return <StartScreen region={region} />;
-  return <SimpleMarket initialTape={initialTape} symbol={symbol} region={region} />;
+  return <SimpleMarket initialTape={initialTape} symbol={symbol} list={list} region={region} />;
 }

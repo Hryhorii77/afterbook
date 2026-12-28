@@ -13,17 +13,32 @@
 .simple-market { max-width: 600px; padding-top: 20px; padding-bottom: 40px; }
 .simple-market h1 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 8px; }
 .simple-market h2 { display: flex; align-items: center; gap: 10px; font-size: 20px; margin: 0; text-transform: none; letter-spacing: 0; color: var(--text); }
+.simple-market[data-screen='home'] :is(.simple-list, .simple-stock, .simple-trade),
 .simple-market[data-screen='list'] :is(.simple-stock, .simple-trade),
-.simple-market[data-screen='stock'] :is(.simple-list, .simple-trade),
-.simple-market[data-screen='trade'] :is(.simple-list, .simple-stock) { display: none; }
-.simple-list ul { list-style: none; margin: 0; padding: 0; }
-.simple-list li a { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 0 10px; margin: 0 -10px; border-radius: 12px; color: var(--text); text-decoration: none; }
-.simple-list li a:hover { background: var(--surface-hover); }
+.simple-market[data-screen='stock'] :is(.simple-side, .simple-trade),
+.simple-market[data-screen='trade'] :is(.simple-side, .simple-stock) { display: none; }
+.simple-money-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.simple-market .simple-money-head h1 { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--text-dim); margin: 0; }
+.simple-eye { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--text-dim); cursor: pointer; }
+.simple-eye:hover { color: var(--text); background: var(--surface-hover); }
+.simple-total { font-size: 48px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin: 0 0 4px; overflow-wrap: anywhere; }
+.simple-money-actions { display: flex; gap: 10px; margin: 20px 0 12px; }
+.simple-money-actions .btn { flex: 1; }
+.simple-money h2 { margin: 24px 0 4px; font-size: 18px; }
+.simple-sub { display: block; font-size: 13px; font-weight: 500; color: var(--text-dim); }
+.simple-coin { display: flex; align-items: center; gap: 12px; min-height: 60px; }
+.simple-coin + .simple-coin { border-top: 1px solid var(--panel-border); }
+:is(.simple-list, .simple-money) ul { list-style: none; margin: 0; padding: 0; }
+:is(.simple-list, .simple-money) li a { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 0 10px; margin: 0 -10px; border-radius: 12px; color: var(--text); text-decoration: none; }
+:is(.simple-list, .simple-money) li a:hover { background: var(--surface-hover); }
 .simple-list-name { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
 .simple-list-price { display: grid; justify-items: end; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .simple-list-price span + span { font-size: 13px; font-weight: 500; }
 .simple-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; margin-bottom: 8px; border: 0; background: none; font: inherit; font-size: 15px; font-weight: 700; color: var(--text-dim); text-decoration: none; cursor: pointer; }
 .simple-back:hover { color: var(--text); }
+/* Between the phone's tab bar and the wide page, which both show the way Home. */
+.simple-to-home { display: none; }
+@media (min-width: 901px) and (max-width: 1099px) { .simple-to-home { display: inline-flex; } }
 .simple-price { font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin: 12px 0 4px; }
 .simple-change { font-size: 15px; font-weight: 500; color: var(--text-dim); margin: 0; }
 .simple-chart { margin: 16px 0; }
@@ -70,9 +85,14 @@ main .simple-swap .simple-amount input:focus-visible { outline: none; box-shadow
 .simple-add p:last-child { margin: 10px 0 0; }
 .simple-add code { display: block; margin-bottom: 10px; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 @media (min-width: 1100px) {
-  .simple-market { max-width: 1240px; display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(290px, 340px); gap: 32px; align-items: start; padding-top: 32px; }
+  .simple-market { max-width: 1240px; display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(290px, 340px); gap: 32px; align-items: start; padding-top: 32px; }
   .simple-market[data-screen] :is(.simple-list, .simple-stock, .simple-trade) { display: block; }
+  /* The last trades go under the list of stocks, so the list isn't a screen away. */
+  .simple-market[data-screen] .simple-side { display: flex; flex-direction: column; }
+  .simple-market .simple-money { display: contents; }
+  .simple-money + .simple-list { order: 1; margin-top: 28px; }
+  .simple-last { order: 2; }
   .simple-market .simple-back, .simple-stock-actions { display: none; }
-  .simple-list li a[aria-current='page'] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  :is(.simple-list, .simple-money) li a[aria-current='page'] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .simple-trade { position: sticky; top: calc(var(--site-header-h) + 16px); padding: 20px; border: 1px solid var(--panel-border); border-radius: 16px; background: var(--panel); }
 }

@@ -18,6 +18,7 @@ import { getClient } from '../market/quote';
 import { redis } from '../server/redis';
 import { decodeSwapCall, decodeSwapDesc, KYBER_ROUTER, paysEthExactly, MAX_MEME_SWAP_USD, MAX_SWAP_USD, type SwapTx } from './swap';
 import { USDC } from '../stocks/tokens';
+import { MAX_WALLET_TRADES, type WalletTrade } from './profit';
 
 const KEY = (id: string) => `swap:${id.toLowerCase()}`;
 const BUILT = (data: Hex) => `swapbuild:${keccak256(data)}`;
@@ -102,6 +103,8 @@ export async function rememberBuiltSwap(tx: SwapTx, account: `0x${string}`, sour
   }
 }
 const INDEX = 'swaps';
+/** One wallet's swaps (its hashed id), for its own Home in Simple (2026-12-28). */
+const WALLET_INDEX = (wallet: string) => `swapsby:${wallet}`;
 const TTL_S = SWAP_RECORD_TTL_S;
 
 export interface SwapRecord {
@@ -122,6 +125,9 @@ export interface SwapRecord {
   /** A plan link's buy (2026-11-25): the plan's id, and the stock received (from the router's own Swapped event),
    *  what was quoted and the signed minimum, all raw units of the stock token. */
   planId?: string;
+  /** Stocks only (2026-12-28; older swaps were filled in once by scripts/backfill-swap-tokens.mts): the stock tokens bought
+   *  or sold, raw units, for the wallet's profit or loss. */
+  tokens?: string;
   amountOut?: string;
   quotedOut?: string;
   minOut?: string;
@@ -324,6 +330,7 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
     if (created) {
       await redis.zadd(INDEX, { score: checked.record.at, member: id });
       duplicate = false;
+      await indexForWallet(checked.record, id).catch((err) => console.error('[swapLog] wallet index', err instanceof Error ? err.message : err));
       // A plan link's buy: listed under that plan for its receipts, only when the plan exists, listed this stock and
       // the buy is within its amount (review of #234: off-plan buys can't push real receipts out of the 50 kept).
       // Bookkeeping: a failure here only loses the receipt.
@@ -341,6 +348,25 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
   }
   if (!direct && records.length) await redis.set(DONE(h), records.length, { ex: TTL_S });
   return records.length ? { ok: true, records, duplicate } : { ok: false, reason };
+}
+
+/** Lists a stock swap under its wallet, for as long as the swap's own record is kept. Memes are left out: Simple doesn't
+ *  show them, and they would use up the list. */
+export async function indexForWallet(record: Pick<SwapRecord, 'wallet' | 'at' | 'source'>, id: string): Promise<void> {
+  if (!redis || record.source === 'meme') return;
+  const key = WALLET_INDEX(record.wallet);
+  await redis.pipeline().zadd(key, { score: record.at, member: id }).zremrangebyscore(key, 0, Date.now() - TTL_S * 1000).expire(key, TTL_S).exec();
+}
+
+/** One wallet's logged stock trades, newest first, at most the latest 500 (two Redis requests). Null without a store. */
+export async function walletTrades(address: string): Promise<WalletTrade[] | null> {
+  if (!redis) return null;
+  const ids = await redis.zrange<string[]>(WALLET_INDEX(walletId(address)), 0, MAX_WALLET_TRADES - 1, { rev: true });
+  if (!ids.length) return [];
+  const records = await redis.mget<(SwapRecord | null)[]>(...ids.map(KEY));
+  return records
+    .filter((r): r is SwapRecord => !!r)
+    .map((r) => ({ hash: r.hash.split(':')[0], at: r.at, symbol: r.symbol, side: r.side, usd: r.usd, tokens: r.tokens ?? null }));
 }
 
 interface SwappedLog {
@@ -444,6 +470,7 @@ async function checkRouterCall(
       feeUsd: (usd * built.feeBps) / 10_000,
       wallet: walletId(call.account),
       source: built.source ?? 'stock',
+      tokens: (swap.side === 'buy' ? ran.returnAmount : ran.spentAmount).toString(),
       ...(swap.payWith === 'ETH' ? { payWith: 'ETH' as const } : {}),
       ...(built.planId && swap.side === 'buy' ? { planId: built.planId, amountOut: ran.returnAmount.toString(), quotedOut: built.quotedOut, minOut: built.minOut } : {}),
     },

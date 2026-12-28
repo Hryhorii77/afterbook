@@ -77,6 +77,7 @@ export function SimpleSwap({
   eligibility,
   onReview,
   onBusy,
+  onTraded,
 }: {
   stock: CbStock;
   row: TapeRow;
@@ -91,6 +92,8 @@ export function SimpleSwap({
   /** A new review is about to show: the page unticks the box, so it is ticked for every trade. */
   onReview: () => void;
   onBusy: (busy: boolean) => void;
+  /** A trade went through: Home's numbers are read again. */
+  onTraded: () => void;
 }) {
   const { lang, t } = useLang();
   const text = t.simple.trade;
@@ -182,6 +185,7 @@ export function SimpleSwap({
     onSwapped: (tx, hash) => {
       const said = buying ? text.bought(sharesText(tx.quote.amountOut), name) : text.sold(usdcFigure(tx.quote.amountOut), name);
       setDone({ hash, text: said });
+      onTraded();
       setDollars('');
       setWei(null);
       setAllEthOf(null);
@@ -495,8 +499,8 @@ export function SimpleSwap({
   );
 }
 
-/** Too little in the wallet for the smallest buy: where to send USDC. Its own screens come with the plan's "Add money" tasks. */
-function AddUsdc({ address, refetch, feeShort }: { address: `0x${string}`; refetch: () => unknown; feeShort: boolean }) {
+/** Too little in the wallet for the smallest buy, or "Add money" on Home (`title`): where to send USDC. Its own screens come with the plan's "Add money" tasks. */
+export function AddUsdc({ address, refetch, feeShort, title }: { address: `0x${string}`; refetch: () => unknown; feeShort: boolean; title?: string }) {
   const { t } = useLang();
   const text = t.simple.trade;
   const [copied, setCopied] = useState(false);
@@ -513,7 +517,7 @@ function AddUsdc({ address, refetch, feeShort }: { address: `0x${string}`; refet
   }, [copied]);
   return (
     <div className="simple-add">
-      <h3>{text.addTitle}</h3>
+      <h3>{title ?? text.addTitle}</h3>
       {feeShort && <p>{text.addForFee(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
       <p>{text.addBody}</p>
       <code>{address}</code>

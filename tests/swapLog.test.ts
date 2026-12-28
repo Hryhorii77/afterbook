@@ -8,9 +8,11 @@ import { entryPoint06Abi } from 'viem/account-abstraction';
 const r = vi.hoisted(() => {
   const store = new Map<string, unknown>();
   const index: string[] = [];
+  const byWallet = new Map<string, string[]>();
   return {
     store,
     index,
+    byWallet,
     redis: {
       get: async (k: string) => store.get(k) ?? null,
       set: async (k: string, v: unknown, o?: { nx?: boolean }) => {
@@ -19,7 +21,7 @@ const r = vi.hoisted(() => {
         return 'OK';
       },
       zadd: async (_k: string, m: { member: string }) => void index.push(m.member),
-      zrange: async () => [...index],
+      zrange: async (k: string) => (k === 'swaps' ? [...index] : [...(byWallet.get(k) ?? [])].reverse()),
       mget: async (...keys: string[]) => keys.map((k) => store.get(k) ?? null),
       lrange: async (k: string, start: number) => ((store.get(k) as string[] | undefined) ?? []).slice(start),
       pipeline: () => {
@@ -27,6 +29,8 @@ const r = vi.hoisted(() => {
         const p = {
           rpush: (k: string, v: string) => (ops.push(() => store.set(k, [...((store.get(k) as string[] | undefined) ?? []), v])), p),
           ltrim: (k: string, start: number) => (ops.push(() => store.set(k, ((store.get(k) as string[] | undefined) ?? []).slice(start))), p),
+          zadd: (k: string, m: { member: string }) => (ops.push(() => byWallet.set(k, [...(byWallet.get(k) ?? []), m.member])), p),
+          zremrangebyscore: () => p,
           expire: () => p,
           exec: async () => ops.forEach((o) => o()),
         };
@@ -57,7 +61,7 @@ vi.mock('../lib/market/quote', () => ({
   }),
 }));
 
-import { logSwap, planFills, rememberBuiltSwap, routerCalls, swapStats } from '../lib/swap/swapLog';
+import { logSwap, planFills, rememberBuiltSwap, routerCalls, swapStats, walletTrades } from '../lib/swap/swapLog';
 import { KYBER_ROUTER, type SwapTx } from '../lib/swap/swap';
 import { BUILDER_CODE_SUFFIX } from '../lib/wallet/builderCode';
 import { getStock, USDC } from '../lib/stocks/tokens';
@@ -155,6 +159,7 @@ beforeEach(() => {
   chain.upgrades = [];
   r.store.clear();
   r.index.length = 0;
+  r.byWallet.clear();
 });
 
 describe('routerCalls', () => {
@@ -381,5 +386,31 @@ describe('buys paid with ETH (2026-12-13)', () => {
     mine({ to: KYBER_ROUTER, from: ACCOUNT, input: withCode(ethBuy) }, [ranEvent()]);
     const res = await logSwap(HASH);
     expect(!res.ok && res.reason).toBe('not the swap Afterbook built');
+  });
+});
+
+// 2026-12-28: Simple's Home works out profit or loss from these.
+describe('one wallet\'s trades', () => {
+  const log = async (data: Hex, event: ReturnType<typeof swappedEvent>, hash: Hex) => {
+    mine({ to: KYBER_ROUTER, from: ACCOUNT, input: withCode(data) }, [event]);
+    return logSwap(hash);
+  };
+  it('keeps the tokens a buy received, only for the wallet that made it', async () => {
+    await remember(buyData('NVDAc', 40), 'NVDAc');
+    await log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(29_000_000)), HASH);
+    expect(await walletTrades(ACCOUNT)).toEqual([{ hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'buy', usd: 40, tokens: '29000000' }]);
+    expect(await walletTrades(ACCOUNT.toLowerCase())).toHaveLength(1);
+    expect(await walletTrades(OTHER)).toEqual([]);
+  });
+  it('newest first; a swap reported twice is listed once; an old record without its tokens says so', async () => {
+    const second = ('0x' + 'cd'.repeat(32)) as Hex;
+    await remember(buyData('NVDAc', 40), 'NVDAc');
+    await log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(5)), HASH);
+    await log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(5)), HASH);
+    await remember(buyData('AAPLc', 60), 'AAPLc');
+    await log(buyData('AAPLc', 60), swappedEvent('USDC', 'AAPLc', BigInt(60e6), BigInt(7)), second);
+    const { tokens: _, ...old } = r.store.get(`swap:${HASH}`) as Record<string, unknown>;
+    r.store.set(`swap:${HASH}`, old);
+    expect((await walletTrades(ACCOUNT))!.map((t) => [t.symbol, t.tokens])).toEqual([['AAPLc', '7'], ['NVDAc', null]]);
   });
 });
