@@ -105,7 +105,8 @@ export function SimpleSwap({
   const { ethBalance, refetchEth } = useEthBalance(payEth);
   const { ethUsd, failed: ethPriceFailed } = useEthPrice(payEth);
   const [wei, setWei] = useState<bigint | null>(null);
-  // The amount in dollars, typed or tapped. A sale's `part` is the tokens it stands for (`percent` when a part was tapped).
+  // The amount in dollars, typed or tapped. A sale's `part` is the tokens it stands for (`percent` only when
+  // a part was tapped: typed dollars stay as typed, even when they are all of it).
   const [dollars, setDollars] = useState('');
   const [part, setPart] = useState<{ percent: number | null; raw: bigint; of: bigint; account?: string } | null>(null);
   /** A token's price, which a sale's dollars need; without a fresh one only the parts can be tapped. */
@@ -120,7 +121,7 @@ export function SimpleSwap({
     if (payEth) setWei(ethUsd ? rawForUsd(next, ethUsd, 18) : null);
     if (!buying) {
       const raw = tokenUsd && balance !== undefined ? sellForUsd(next, tokenUsd, balance, stock.decimals) : null;
-      setPart(raw !== null && balance !== undefined ? { percent: raw === balance ? 100 : null, raw, of: balance, account: address } : null);
+      setPart(raw !== null && balance !== undefined ? { percent: null, raw, of: balance, account: address } : null);
     }
   };
   const buyOff = noMarket && buying;
@@ -180,28 +181,30 @@ export function SimpleSwap({
   }, [buyOff, busy, setReview]);
 
   // A tapped part is of one wallet's holding: another account, or more tokens arriving, and it is no longer that part.
+  const partGone = part !== null && (part.of !== balance || part.account !== address);
   useEffect(() => {
-    if (busy !== null || !part || (part.of === balance && part.account === address)) return;
+    if (busy !== null || !partGone) return;
     setPart(null);
     setDollars('');
-  }, [balance, address, busy, part]);
+  }, [busy, partGone]);
   // The box and the amount behind it stay the same money as the price moves or comes back after a gap: typed dollars get a
-  // new amount, a tapped part gets new dollars. Never under a card or a trade.
+  // new amount, a tapped part gets new dollars. Never under a card or a trade, nor for a part just
+  // cleared above.
   useEffect(() => {
     if (review || busy !== null) return;
     if (payEth && ethUsd && dollars) {
       const next = rawForUsd(dollars, ethUsd, 18);
       if (next !== wei && (wei === null || offTyped(wei, dollars, ethUsd, 18))) setWei(next);
     }
-    if (!part || !tokenUsd) return;
+    if (!part || partGone || !tokenUsd) return;
     if (part.percent !== null) {
       const cents = centsOf(part.raw, tokenUsd, stock.decimals);
       if (!dollars || Math.round(Number(dollars) * 100) !== cents) setDollars((cents / 100).toFixed(2));
     } else if (dollars && offTyped(part.raw, dollars, tokenUsd, stock.decimals)) {
       const next = sellForUsd(dollars, tokenUsd, part.of, stock.decimals);
-      if (next !== null && next !== part.raw) setPart({ ...part, raw: next, percent: next === part.of ? 100 : null });
+      if (next !== null && next !== part.raw) setPart({ ...part, raw: next });
     }
-  }, [review, busy, payEth, ethUsd, dollars, wei, part, tokenUsd, stock.decimals]);
+  }, [review, busy, payEth, ethUsd, dollars, wei, part, partGone, tokenUsd, stock.decimals]);
   // The prices the card was built beside: its quote stands still, so its cost must not move with the live price.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cardRow = useMemo(() => ({ row, delayed }), [review]);
@@ -354,11 +357,14 @@ export function SimpleSwap({
                   </button>
                 ))
               : !nothing &&
-                SELL_PARTS.map((n) => (
-                  <button key={n} type="button" className={`preset-btn${part?.percent === n ? ' preset-btn-active' : ''}`} aria-pressed={part?.percent === n} onClick={() => tapPart(n)} disabled={busy !== null || !balance}>
-                    {n === 100 ? text.all : `${n}%`}
-                  </button>
-                ))}
+                SELL_PARTS.map((n) => {
+                  const on = part !== null && (part.percent === n || (n === 100 && part.raw === part.of));
+                  return (
+                    <button key={n} type="button" className={`preset-btn${on ? ' preset-btn-active' : ''}`} aria-pressed={on} onClick={() => tapPart(n)} disabled={busy !== null || !balance}>
+                      {n === 100 ? text.all : `${n}%`}
+                    </button>
+                  );
+                })}
           </div>
           {belowMin && !cantAfford && <p className="geo-note">{text.min(usdExact(SIMPLE_MIN_BUY_USD))}</p>}
           {overBalance && !cantAfford && <p className="geo-note">{text.tooMuch}</p>}
