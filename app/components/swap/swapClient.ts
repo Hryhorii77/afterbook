@@ -13,11 +13,34 @@ export async function api<T>(path: string, init?: { body: unknown }): Promise<T>
   return json as T;
 }
 
+// This tab's reports, from every panel, for Simple's Home. `open`: swaps not known to be in the log, still being reported or
+// given up on. `logged`: how many got there. Kept outside the pages: someone can open Home before a report is through.
+const open = new Set<string>();
+let logged = 0;
+let reports = { open: 0, logged: 0 };
+const listeners = new Set<() => void>();
+function tellReports() {
+  reports = { open: open.size, logged };
+  listeners.forEach((heard) => heard());
+}
+export const swapReports = {
+  subscribe: (heard: () => void) => {
+    listeners.add(heard);
+    return () => void listeners.delete(heard);
+  },
+  get: () => reports,
+};
+
 // Reports a confirmed swap for the metrics; retried because the server's RPC can lag the wallet's.
 export async function logSwapHash(hash: string) {
+  open.add(hash);
+  tellReports();
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await api('/api/swap/log', { body: { hash } });
+      open.delete(hash);
+      logged++;
+      tellReports();
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 5000));

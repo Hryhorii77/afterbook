@@ -359,19 +359,24 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
 export async function indexForWallet(record: Pick<SwapRecord, 'wallet' | 'at' | 'source' | 'paidStock'>, id: string): Promise<void> {
   if (!redis || (record.source === 'meme' && !record.paidStock)) return;
   const key = WALLET_INDEX(record.wallet);
-  await redis.pipeline().zadd(key, { score: record.at, member: id }).zremrangebyscore(key, 0, Date.now() - TTL_S * 1000).expire(key, TTL_S).exec();
+  const [, aged] = await redis.pipeline().zadd(key, { score: record.at, member: id }).zremrangebyscore(key, 0, Date.now() - TTL_S * 1000).expire(key, TTL_S).exec<[number, number, number]>();
+  // Trades too old to keep: an entry without a record stays in their place, so the list says it isn't whole.
+  if (aged > 0) await redis.zadd(key, { score: Date.now(), member: AGED_OUT });
 }
+const AGED_OUT = 'aged-out';
 
 /** One wallet's logged stock trades, newest first, at most the latest 500 (two Redis requests). A stock spent on a
- *  meme is a sale of that stock. Null without a store. */
-export async function walletTrades(address: string): Promise<WalletTrade[] | null> {
+ *  meme is a sale of that stock. `complete` is false when any of its trades is missing (cut off at 500, too old to keep, or
+ *  listed with no record): a profit worked out from the rest would be wrong. Null without a store. */
+export async function walletTrades(address: string): Promise<{ trades: WalletTrade[]; complete: boolean } | null> {
   if (!redis) return null;
   const ids = await redis.zrange<string[]>(WALLET_INDEX(walletId(address)), 0, MAX_WALLET_TRADES - 1, { rev: true });
-  if (!ids.length) return [];
+  if (!ids.length) return { trades: [], complete: true };
   const records = await redis.mget<(SwapRecord | null)[]>(...ids.map(KEY));
-  return records
+  const trades = records
     .filter((r): r is SwapRecord => !!r)
-    .map((r) => ({ hash: r.hash.split(':')[0], at: r.at, symbol: r.paidStock?.symbol ?? r.symbol, side: r.paidStock ? 'sell' : r.side, usd: r.usd, tokens: r.paidStock?.tokens ?? r.tokens ?? null }));
+    .map((r) => ({ hash: r.hash.split(':')[0], at: r.at, symbol: r.paidStock?.symbol ?? r.symbol, side: r.paidStock ? ('sell' as const) : r.side, usd: r.usd, tokens: r.paidStock?.tokens ?? r.tokens ?? null }));
+  return { trades, complete: trades.length === ids.length && ids.length < MAX_WALLET_TRADES };
 }
 
 interface SwappedLog {

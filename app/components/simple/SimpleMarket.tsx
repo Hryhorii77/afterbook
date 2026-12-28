@@ -20,7 +20,7 @@ import { EligibilityText } from '../ui/EligibilityText';
 import { useTrend } from '../markets/useMarketData';
 import { useTokenBalance } from '../swap/useSwapWallet';
 import { moveClass, PriceChart, signedPct, useChartLines } from './PriceChart';
-import { noteTrade, SimpleMoney } from './SimpleMoney';
+import { SimpleMoney } from './SimpleMoney';
 import { SimpleSwap } from './SimpleSwap';
 
 // Simple's screens (plan tasks 8 and 9). A phone shows one thing per screen: Home (SimpleMoney.tsx) on `/`, the list on
@@ -283,7 +283,6 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
                 side={side}
                 eligible={eligible}
                 onReview={() => setEligible(false)}
-                onTraded={noteTrade}
                 onBusy={(b) => {
                   setSwapBusy(b);
                   onTrading(b);

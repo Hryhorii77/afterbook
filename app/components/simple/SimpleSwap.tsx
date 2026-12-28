@@ -77,7 +77,6 @@ export function SimpleSwap({
   eligibility,
   onReview,
   onBusy,
-  onTraded,
 }: {
   stock: CbStock;
   row: TapeRow;
@@ -92,8 +91,6 @@ export function SimpleSwap({
   /** A new review is about to show: the page unticks the box, so it is ticked for every trade. */
   onReview: () => void;
   onBusy: (busy: boolean) => void;
-  /** A trade went through, also after this panel is gone: Home's numbers are read again. */
-  onTraded: (hash: string, account: string) => void;
 }) {
   const { lang, t } = useLang();
   const text = t.simple.trade;
@@ -185,7 +182,6 @@ export function SimpleSwap({
     onSwapped: (tx, hash) => {
       const said = buying ? text.bought(sharesText(tx.quote.amountOut), name) : text.sold(usdcFigure(tx.quote.amountOut), name);
       setDone({ hash, text: said });
-      if (address) onTraded(hash, address);
       setDollars('');
       setWei(null);
       setAllEthOf(null);

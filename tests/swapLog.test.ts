@@ -14,6 +14,7 @@ const r = vi.hoisted(() => {
     index,
     byWallet,
     failIndex: false,
+    aged: 0,
     redis: {
       get: async (k: string) => store.get(k) ?? null,
       set: async (k: string, v: unknown, o?: { nx?: boolean }) => {
@@ -21,7 +22,7 @@ const r = vi.hoisted(() => {
         store.set(k, v);
         return 'OK';
       },
-      zadd: async (_k: string, m: { member: string }) => void index.push(m.member),
+      zadd: async (k: string, m: { member: string }) => void (k === 'swaps' ? index.push(m.member) : byWallet.set(k, [...(byWallet.get(k) ?? []), m.member])),
       zrange: async (k: string) => (k === 'swaps' ? [...index] : [...(byWallet.get(k) ?? [])].reverse()),
       mget: async (...keys: string[]) => keys.map((k) => store.get(k) ?? null),
       lrange: async (k: string, start: number) => ((store.get(k) as string[] | undefined) ?? []).slice(start),
@@ -36,7 +37,10 @@ const r = vi.hoisted(() => {
           }), p),
           zremrangebyscore: () => p,
           expire: () => p,
-          exec: async () => ops.forEach((o) => o()),
+          exec: async () => {
+            ops.forEach((o) => o());
+            return [1, r.aged, 1];
+          },
         };
         return p;
       },
@@ -402,9 +406,9 @@ describe('one wallet\'s trades', () => {
   it('keeps the tokens a buy received, only for the wallet that made it', async () => {
     await remember(buyData('NVDAc', 40), 'NVDAc');
     await log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(29_000_000)), HASH);
-    expect(await walletTrades(ACCOUNT)).toEqual([{ hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'buy', usd: 40, tokens: '29000000' }]);
-    expect(await walletTrades(ACCOUNT.toLowerCase())).toHaveLength(1);
-    expect(await walletTrades(OTHER)).toEqual([]);
+    expect((await walletTrades(ACCOUNT))!.trades).toEqual([{ hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'buy', usd: 40, tokens: '29000000' }]);
+    expect((await walletTrades(ACCOUNT.toLowerCase()))!.trades).toHaveLength(1);
+    expect(await walletTrades(OTHER)).toEqual({ trades: [], complete: true });
   });
   it('newest first; a swap reported twice is listed once; an old record without its tokens says so', async () => {
     const second = ('0x' + 'cd'.repeat(32)) as Hex;
@@ -415,7 +419,7 @@ describe('one wallet\'s trades', () => {
     await log(buyData('AAPLc', 60), swappedEvent('USDC', 'AAPLc', BigInt(60e6), BigInt(7)), second);
     const { tokens: _, ...old } = r.store.get(`swap:${HASH}`) as Record<string, unknown>;
     r.store.set(`swap:${HASH}`, old);
-    expect((await walletTrades(ACCOUNT))!.map((t) => [t.symbol, t.tokens])).toEqual([['AAPLc', '7'], ['NVDAc', null]]);
+    expect((await walletTrades(ACCOUNT))!.trades.map((t) => [t.symbol, t.tokens])).toEqual([['AAPLc', '7'], ['NVDAc', null]]);
   });
   it('a failed write to the wallet’s list fails the report, and the next one lists the swap and counts it once', async () => {
     await remember(buyData('NVDAc', 40), 'NVDAc');
@@ -423,8 +427,24 @@ describe('one wallet\'s trades', () => {
     await expect(log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(5)), HASH)).rejects.toThrow();
     r.failIndex = false;
     expect((await logSwap(HASH)).ok).toBe(true);
-    expect(await walletTrades(ACCOUNT)).toHaveLength(1);
+    expect(await walletTrades(ACCOUNT)).toMatchObject({ trades: [{ symbol: 'NVDAc' }], complete: true });
     expect((await swapStats(7))?.swaps).toBe(1);
+  });
+  it('says the list isn’t whole when a listed swap has no record, older ones aged out, or it is cut off at 500', async () => {
+    await remember(buyData('NVDAc', 40), 'NVDAc');
+    await log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(5)), HASH);
+    const key = [...r.byWallet.keys()][0];
+    expect((await walletTrades(ACCOUNT))!.complete).toBe(true);
+    r.byWallet.set(key, ['0xgone', HASH]);
+    expect(await walletTrades(ACCOUNT)).toMatchObject({ trades: [{ hash: HASH }], complete: false });
+    r.byWallet.set(key, Array(500).fill(HASH));
+    expect((await walletTrades(ACCOUNT))!.complete).toBe(false);
+    r.byWallet.clear();
+    r.aged = 2;
+    await remember(buyData('AAPLc', 60), 'AAPLc');
+    await log(buyData('AAPLc', 60), swappedEvent('USDC', 'AAPLc', BigInt(60e6), BigInt(7)), ('0x' + 'cd'.repeat(32)) as Hex);
+    r.aged = 0;
+    expect(await walletTrades(ACCOUNT)).toMatchObject({ trades: [{ symbol: 'AAPLc' }], complete: false });
   });
   it('a stock spent on a meme leaves the position as a sale; a meme paid with USDC is not listed', async () => {
     const MEME = getAddress('0x7777777777777777777777777777777777777777');
@@ -439,8 +459,8 @@ describe('one wallet\'s trades', () => {
       expect(res.ok && res.records[0]).toMatchObject({ symbol: 'meme:X', side: 'buy', usd: 20, source: 'meme' });
     };
     await run('USDC', BigInt(20e6), ('0x' + 'cd'.repeat(32)) as Hex);
-    expect(await walletTrades(ACCOUNT)).toEqual([]);
+    expect((await walletTrades(ACCOUNT))!.trades).toEqual([]);
     await run('NVDAc', BigInt(14_000_000), HASH);
-    expect(await walletTrades(ACCOUNT)).toEqual([{ hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'sell', usd: 20, tokens: '14000000' }]);
+    expect((await walletTrades(ACCOUNT))!.trades).toEqual([{ hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'sell', usd: 20, tokens: '14000000' }]);
   });
 });

@@ -56,6 +56,7 @@ export const en = {
       stocks: 'My stocks',
       noStocks: 'You don’t own any stocks yet.',
       gainNote: 'Profit or loss counts only what you bought through Afterbook, before network fees.',
+      gainPartial: 'Some of your older trades can’t be read, so profit or loss isn’t shown.',
       gainUnread: 'Your trades can’t be read right now, so profit or loss isn’t shown.',
       unread: 'Some of your balances or prices can’t be read right now, so the total may be too low.',
       noTotal: 'Your balance can’t be read right now. Trying again every 20 seconds.',

@@ -13,8 +13,8 @@ export async function GET(request: NextRequest) {
   const address = request.nextUrl.searchParams.get('address');
   if (!address || !isAddress(address, { strict: false })) return NextResponse.json({ error: 'valid address required' }, { status: 400 });
   try {
-    const trades = await walletTrades(address);
-    if (trades) return NextResponse.json({ trades }, { headers: { 'Cache-Control': 'no-store' } });
+    const read = await walletTrades(address);
+    if (read) return NextResponse.json(read, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('[/api/simple/trades]', err instanceof Error ? err.message : err);
   }
