@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
-import { buyChoices, priceCheck, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { buyChoices, centsOf, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { acrossSplits, bucket, changeSince, chartLines } from '../lib/market/priceChart';
@@ -51,6 +51,27 @@ describe('amounts', () => {
     expect(sellPart(held, 25) <= held / BigInt(4)).toBe(true);
     expect(sellPart(BigInt(1), 25)).toBe(BigInt(0));
   });
+  it('typed dollars become tokens or ETH, never worth more than was typed', () => {
+    expect(Number(rawForUsd('5', 200, 18)) / 1e18).toBeCloseTo(0.025, 12);
+    expect(rawForUsd('5', 2_000, 18)).toBe(BigInt('2500000000000000'));
+    for (const empty of ['', '0', '0.', '.']) expect(rawForUsd(empty, 200, 18)).toBeNull();
+    expect(rawForUsd('5', 0, 18)).toBeNull();
+    for (const [d, price] of [['5', 187.31], ['19.99', 3_141.59], ['0.01', 87.79]] as const) expect((Number(rawForUsd(d, price, 18)) / 1e18) * price).toBeLessThanOrEqual(Number(d) * (1 + 1e-12));
+  });
+  it('typed dollars are worked out again only once the price has really moved', () => {
+    const wei = rawForUsd('100', 3_000, 18)!;
+    expect([3_000, 3_014, 2_986].some((p) => offTyped(wei, '100', p, 18))).toBe(false);
+    expect([3_016, 3_150, 2_850].every((p) => offTyped(wei, '100', p, 18))).toBe(true);
+  });
+  it('a sale for all the dollars shown sells all of it; more than that is more than the wallet has', () => {
+    const held = BigInt('1579912345678901234');
+    const shown = (centsOf(held, 187.31, 18) / 100).toFixed(2);
+    expect(sellForUsd(shown, 187.31, held, 18)).toBe(held);
+    expect(sellForUsd('5', 187.31, held, 18)! < held).toBe(true);
+    expect(sellForUsd(String(Number(shown) + 1), 187.31, held, 18)! > held).toBe(true);
+    expect(sellForUsd('', 187.31, held, 18)).toBeNull();
+    expect(sellForUsd('0', 187.31, BigInt(1), 18)).toBeNull(); // dust worth no cent: an empty amount never means "all"
+  });
 });
 
 describe('what it says about the price', () => {
@@ -71,11 +92,13 @@ describe('what it says about the price', () => {
     expect(['4999999', '1150000', '24109999'].map(usdcFigure)).toEqual(['$4.99', '$1.15', '$24.10']);
   });
   it('the cost is what is lost against the price on screen, plus the network fee', () => {
-    const buy = { side: 'buy' as const, amountIn: usdc(20).toString(), amountOut: tokens(0.1998), gasUsd: 0.01 };
+    const buy = { side: 'buy' as const, amountIn: usdc(20).toString(), amountOut: tokens(0.1998), gasUsd: 0.01, amountInUsd: 20 };
     expect(tradeCostUsd(buy, nvda, row())).toBeCloseTo(0.03);
     expect(tradeCostUsd({ ...buy, amountOut: tokens(0.2001) }, nvda, row())).toBeCloseTo(0.01); // a better fill is never a negative cost
-    expect(tradeCostUsd({ side: 'sell', amountIn: tokens(0.2), amountOut: usdc(19.9).toString(), gasUsd: 0.01 }, nvda, row())).toBeCloseTo(0.11);
+    expect(tradeCostUsd({ side: 'sell', amountIn: tokens(0.2), amountOut: usdc(19.9).toString(), gasUsd: 0.01, amountInUsd: 20 }, nvda, row())).toBeCloseTo(0.11);
     expect(tradeCostUsd(buy, nvda, row({ onchainMidUsd: null }))).toBeNull();
+    // Paid with ETH: amountIn is wei, so its dollars are the checked ETH price's.
+    expect(tradeCostUsd({ ...buy, amountIn: '10000000000000000', payWith: 'ETH' }, nvda, row())).toBeCloseTo(0.03);
   });
   it('fair within 0.5% either way; the difference is between the two prices shown', () => {
     expect(priceCheck(row({ onchainMidUsd: 100.04 }), 'open')).toEqual({ verdict: 'fair', refUsd: 100, kind: 'live', cents: 4 });

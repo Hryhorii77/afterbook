@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { useAccount, useBalance, usePublicClient } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { parseAbi } from 'viem';
-import { ethGasReserve, MIN_ETH_RESERVE_WEI, RESERVE_L1_BYTES } from '@/lib/swap/ethPay';
+import { ethGasReserve, readEthUsd, MIN_ETH_RESERVE_WEI, RESERVE_L1_BYTES } from '@/lib/swap/ethPay';
 import { gasLimitFor } from '@/lib/swap/dryRun';
 
 /** Base's GasPriceOracle predeploy: `getL1FeeUpperBound(size)` is the most the L1 data fee can be for that many bytes. */
@@ -18,6 +18,44 @@ export function useEthBalance(enabled: boolean) {
   const { address } = useAccount();
   const { data, refetch } = useBalance({ address, chainId: base.id, query: { enabled: enabled && !!address } });
   return { ethBalance: data?.value, refetchEth: refetch };
+}
+
+/** USD per ETH, read in the browser (readEthUsd: Chainlink cross-checked with the pool), every 30 s while `enabled`. Only
+ *  turns typed dollars into an amount of ETH: the build and the browser's own checks each read the price again. */
+export function useEthPrice(enabled: boolean): { ethUsd: number | null; failed: boolean } {
+  const client = usePublicClient({ chainId: base.id });
+  const [state, setState] = useState<{ ethUsd: number | null; failed: boolean }>({ ethUsd: null, failed: false });
+  useEffect(() => {
+    if (!enabled || !client) return;
+    let cancelled = false;
+    let readAt = 0;
+    const load = () =>
+      readEthUsd(client).then(
+        (ethUsd) => {
+          if (cancelled) return;
+          readAt = Date.now();
+          setState({ ethUsd, failed: false });
+        },
+        // One failed refresh keeps a price still under 45 s old: it must not lock the amount while someone types.
+        () => !cancelled && Date.now() - readAt > 45_000 && setState({ ethUsd: null, failed: true }),
+      );
+    void load();
+    const every = setInterval(load, 30_000);
+    // A phone pauses a tab in the background: an old price must not size an amount when the person comes back.
+    const back = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - readAt < 60_000) return;
+      setState({ ethUsd: null, failed: false });
+      void load();
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      cancelled = true;
+      clearInterval(every);
+      document.removeEventListener('visibilitychange', back);
+      setState({ ethUsd: null, failed: false }); // nor when ETH is chosen again later
+    };
+  }, [enabled, client]);
+  return state;
 }
 
 /** The ETH Max keeps back for the swap's fee (ethGasReserve): the gas limit the site would send for this route (twice

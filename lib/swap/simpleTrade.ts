@@ -26,6 +26,26 @@ export function buyChoices(spendable: bigint | undefined): number[] {
 /** The part of a holding a sell choice stands for; 100 is exactly all of it. */
 export const sellPart = (balance: bigint, percent: number): bigint => (balance * BigInt(percent)) / BigInt(100);
 
+/** Raw units worth `dollars` at `unitUsd` a unit (a token, an ETH), rounded down; null for an empty or zero amount. */
+export function rawForUsd(dollars: string, unitUsd: number, decimals: number): bigint | null {
+  const raw = Math.floor((Number(dollars) / unitUsd) * 10 ** decimals);
+  return raw > 0 && Number.isFinite(raw) ? BigInt(raw) : null;
+}
+
+/** What raw units are worth, as whole cents, rounded down. */
+export const centsOf = (raw: bigint, unitUsd: number, decimals: number): number => Math.floor((Number(raw) / 10 ** decimals) * unitUsd * 100 * (1 + 1e-12));
+
+/** The tokens to sell for a typed dollar amount. All the holding's dollars mean exactly all of it, so no dust stays behind;
+ *  more than that comes back as more than the balance. */
+export function sellForUsd(dollars: string, tokenUsd: number, balance: bigint, decimals: number): bigint | null {
+  const raw = rawForUsd(dollars, tokenUsd, decimals);
+  return raw !== null && Math.round(Number(dollars) * 100) === centsOf(balance, tokenUsd, decimals) ? balance : raw;
+}
+
+/** The price has moved enough since `raw` was worked out (0.5%) that it no longer stands for the dollars typed. */
+export const offTyped = (raw: bigint, dollars: string, unitUsd: number, decimals: number): boolean =>
+  Math.abs(((Number(raw) / 10 ** decimals) * unitUsd) / Number(dollars) - 1) > 0.005;
+
 /** Shares per token when it is known: a wallet counts tokens, people count shares (after a split one token is several). */
 export const sharesPerToken = (row: TapeRow): number | null => (row.multiplierRead === false ? null : row.multiplier);
 
@@ -55,11 +75,12 @@ export const usdcFigure = (raw: string | bigint): string => usd(Number(BigInt(ra
 
 /** What the trade costs in dollars: what is lost against the price on screen (the pool's fee and the push on its price),
  *  plus the network fee. Null without a price to compare with. */
-export function tradeCostUsd(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'gasUsd'>, stock: Pick<CbStock, 'decimals'>, row: TapeRow): number | null {
+export function tradeCostUsd(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'gasUsd' | 'payWith' | 'amountInUsd'>, stock: Pick<CbStock, 'decimals'>, row: TapeRow): number | null {
   const shares = sharesOf(quote.side === 'buy' ? quote.amountOut : quote.amountIn, stock, row);
   const price = sharePrice(row);
   if (shares == null || price == null) return null;
-  const usdc = units(quote.side === 'buy' ? quote.amountIn : quote.amountOut, USDC.decimals);
+  // Paid with ETH: its dollars at the checked ETH price.
+  const usdc = quote.payWith === 'ETH' ? quote.amountInUsd : units(quote.side === 'buy' ? quote.amountIn : quote.amountOut, USDC.decimals);
   const worth = shares * price;
   return Math.max(0, quote.side === 'buy' ? usdc - worth : worth - usdc) + quote.gasUsd;
 }

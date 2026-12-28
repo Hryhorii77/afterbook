@@ -48,6 +48,8 @@
 main .simple-amount { display: flex; align-items: baseline; justify-content: center; min-height: 76px; margin: 12px 0 0; font-size: 56px; line-height: 1.2; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 main p.simple-amount { font-size: 32px; align-items: center; }
 main .simple-swap .simple-amount input { min-width: 1ch; max-width: 80%; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; font-size: 56px; letter-spacing: inherit; }
+.simple-pay { display: flex; margin-top: 12px; }
+.simple-pay .carry-direction-tab { flex: 1; padding: 0 8px; }
 .simple-have { text-align: center; font-size: 15px; color: var(--text-dim); margin: 0 0 16px; }
 .simple-choices { display: flex; gap: 8px; margin-bottom: 12px; }
 .simple-choices .preset-btn { flex: 1; min-height: 48px; padding: 6px 4px; font-size: 15px; font-weight: 700; }
