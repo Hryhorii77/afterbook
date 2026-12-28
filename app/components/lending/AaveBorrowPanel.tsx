@@ -318,7 +318,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       const now = borrowRaw > BigInt(0) ? await checkHealthNow(borrowRaw) : await readNow(3000);
       const calls = borrowCalls(address, { stock: sel.s, addRaw, enableCollateral: !(now?.stock ?? sel).enabled, usdc, borrowRaw });
       const reverted = 'The transaction reverted onchain (the price or the limit may have moved). Nothing changed except the network fee.';
-      const needsApproval = addRaw > BigInt(0) && sel.allowance < addRaw;
+      const needsApproval = addRaw > BigInt(0) && (now?.stock ?? sel).allowance < addRaw;
       const nothing = addRaw === BigInt(0) ? 'Nothing was borrowed.' : borrowRaw === BigInt(0) ? 'No collateral was added.' : 'No collateral was added and nothing was borrowed.';
       const standing = addRaw > BigInt(0) ? sel.s.symbol : null;
       let hash: `0x${string}`;
