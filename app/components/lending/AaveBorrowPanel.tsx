@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useAccount, usePublicClient, useReadContracts, useWriteContract } from 'wagmi';
+import { useAccount, useConfig, usePublicClient, useReadContracts, useWriteContract } from 'wagmi';
+import { readContracts } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { encodeFunctionData, erc20Abi, formatUnits, getAddress, type ContractFunctionParameters } from 'viem';
 import {
@@ -117,6 +118,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const { address } = useAccount();
   const { notify } = useNotify();
   const wallet = useSwapWallet();
+  const config = useConfig();
   const publicClient = usePublicClient({ chainId: base.id });
   const { writeContractAsync } = useWriteContract();
   const { busy, setBusy, error, run, settled } = useTxRun({
@@ -143,24 +145,25 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const ids = [...stocks.map((s) => BigInt(s.reserveId)), BigInt(usdc.reserveId)];
   const acct = address ?? '0x0000000000000000000000000000000000000000';
   const spoke = { address: AAVE_MAG7_SPOKE, abi: SPOKE_ABI, chainId: base.id } as const;
+  const contracts = [
+    { ...spoke, functionName: 'ORACLE' },
+    { address: oracle, abi: AAVE_ORACLE_ABI, functionName: 'getReservesPrices', args: [ids], chainId: base.id },
+    { ...spoke, functionName: 'getReserve', args: [BigInt(usdc.reserveId)] },
+    { ...spoke, functionName: 'getUserTotalDebt', args: [BigInt(usdc.reserveId), acct] },
+    { ...spoke, functionName: 'getUserAccountData', args: [acct] },
+    { address: usdc.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
+    { address: usdc.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
+    ...stocks.flatMap((s) => [
+      { ...spoke, functionName: 'getReserve', args: [BigInt(s.reserveId)] },
+      { ...spoke, functionName: 'getUserReserveStatus', args: [BigInt(s.reserveId), acct] },
+      { ...spoke, functionName: 'getUserSuppliedAssets', args: [BigInt(s.reserveId), acct] },
+      { address: s.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
+      { address: s.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
+    ]),
+    // Mixed ABIs: results are decoded and checked by position below.
+  ] as unknown as readonly ContractFunctionParameters[];
   const { data, refetch, isLoading } = useReadContracts({
-    contracts: [
-      { ...spoke, functionName: 'ORACLE' },
-      { address: oracle, abi: AAVE_ORACLE_ABI, functionName: 'getReservesPrices', args: [ids], chainId: base.id },
-      { ...spoke, functionName: 'getReserve', args: [BigInt(usdc.reserveId)] },
-      { ...spoke, functionName: 'getUserTotalDebt', args: [BigInt(usdc.reserveId), acct] },
-      { ...spoke, functionName: 'getUserAccountData', args: [acct] },
-      { address: usdc.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
-      { address: usdc.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
-      ...stocks.flatMap((s) => [
-        { ...spoke, functionName: 'getReserve', args: [BigInt(s.reserveId)] },
-        { ...spoke, functionName: 'getUserReserveStatus', args: [BigInt(s.reserveId), acct] },
-        { ...spoke, functionName: 'getUserSuppliedAssets', args: [BigInt(s.reserveId), acct] },
-        { address: s.token, abi: erc20Abi, functionName: 'balanceOf', args: [acct], chainId: base.id },
-        { address: s.token, abi: erc20Abi, functionName: 'allowance', args: [acct, AAVE_MAG7_SPOKE], chainId: base.id },
-      ]),
-      // Mixed ABIs: results are decoded and checked by position below.
-    ] as unknown as readonly ContractFunctionParameters[],
+    contracts,
     // Read again every few seconds while something couldn't be read: the form is hidden until it can.
     query: { enabled: !!address, refetchInterval: (q) => ((q.state.data as { status: string }[] | undefined)?.some((d) => d.status !== 'success') ? 5000 : false) },
   });
@@ -289,16 +292,19 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
 
   // The page can have been open for hours: the loan and Aave's prices are read again before the wallet is asked, and the
   // call is built from what was read. (The stocks' collateral factors are still the page's.)
-  const readNow = async (nothing = 'Nothing was sent.') => {
-    const read = await refetch();
-    const now = read.error ? null : decode(read.data);
+  // Its own read, not the page's: one that fails must not take the form away in the middle of an action.
+  const readNow = async (waitMs: number, nothing = 'Nothing was sent.') => {
+    const late = new Promise<null>((r) => setTimeout(() => r(null), waitMs));
+    const read = await Promise.race([readContracts(config, { contracts }).catch(() => null), late]);
+    const now = read && decode(read as typeof data);
     if (now && now.mismatch !== null) throw new Error(`Borrowing here is paused: ${now.mismatch}. ${nothing}`);
     const stock = now?.perStock.find((x) => x.s.reserveId === sel.s.reserveId);
     return now && stock ? { position: now.position, stock } : null;
   };
   const checkHealthNow = async (raw: bigint, nothing = 'Nothing was sent.') => {
-    const now = await readNow(nothing);
+    const now = await readNow(15_000, nothing);
     if (!now) throw new Error(`Could not check your loan right now. ${nothing} Try again in a moment.`);
+    if (raw > mostAt(now.position, minHealth)) void refetch(); // so Max shows the amount now
     if (tab === 'withdraw' && raw > now.stock.supplied) throw new Error(`That is more ${sel.s.symbol} than you have posted now. ${nothing}`);
     if (raw > mostAt(now.position, minHealth)) throw new Error(`Aave’s prices or your loan changed: that amount would now leave its health under ${minHealth}. ${nothing} Tap Max for the amount now.`);
     return now;
@@ -308,8 +314,8 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     run('start', async () => {
       setDone(null);
       await wallet.ensureBase();
-      // Only adding collateral is never blocked by a failed read.
-      const now = borrowRaw > BigInt(0) ? await checkHealthNow(borrowRaw) : await readNow();
+      // Only adding collateral (it can be saving a loan) never waits long for this read, or stops when it fails.
+      const now = borrowRaw > BigInt(0) ? await checkHealthNow(borrowRaw) : await readNow(3000);
       const calls = borrowCalls(address, { stock: sel.s, addRaw, enableCollateral: !(now?.stock ?? sel).enabled, usdc, borrowRaw });
       const reverted = 'The transaction reverted onchain (the price or the limit may have moved). Nothing changed except the network fee.';
       const needsApproval = addRaw > BigInt(0) && sel.allowance < addRaw;
