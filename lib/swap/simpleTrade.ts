@@ -10,17 +10,17 @@ import type { SwapQuote } from './swap';
 // The amounts and plain words of Simple's Buy and Sell (app/components/simple/SimpleSwap.tsx). Display and form limits
 // only: nothing here builds, checks or signs a swap, and the server's and the browser's own checks don't read it. Pure.
 
-/** The smallest buy Simple offers (the plan). */
-export const SIMPLE_MIN_BUY_USD = 5;
-const BUY_CHOICES = [5, 10, 20];
+/** The smallest buy Simple offers (owner, 2026-12-28; $5 before): under it the network fee can cost too much of the buy. */
+export const SIMPLE_MIN_BUY_USD = 0.1;
+const BUY_CHOICES = [0.5, 1, 5];
 
-/** The amounts to tap, in whole dollars: $5, $10, $20, and all there is. `spendable` is what the wallet can spend now (raw
- *  USDC), undefined while it is unread. */
-export function buyChoices(spendable: bigint | undefined): number[] {
-  if (spendable === undefined) return BUY_CHOICES;
-  const all = Math.min(Number(spendable / BigInt(10 ** USDC.decimals)), MAX_SWAP_USD);
-  const fits = BUY_CHOICES.filter((usd) => usd < all);
-  return all >= SIMPLE_MIN_BUY_USD ? [...fits, all] : [];
+/** The amounts to tap: $0.50, $1 and $5 when there is enough, and all there is, to the cent. `spendableCents` is what the
+ *  wallet can spend now, undefined while it is unread. */
+export function buyChoices(spendableCents: number | undefined): { picks: number[]; all: number | null } {
+  if (spendableCents === undefined) return { picks: BUY_CHOICES, all: null };
+  const cents = Math.min(spendableCents, MAX_SWAP_USD * 100);
+  if (cents < SIMPLE_MIN_BUY_USD * 100) return { picks: [], all: null };
+  return { picks: BUY_CHOICES.filter((usd) => usd * 100 <= cents), all: cents / 100 };
 }
 
 /** The part of a holding a sell choice stands for; 100 is exactly all of it. */
@@ -74,15 +74,29 @@ export function sharesFigure(n: number): string {
 export const usdcFigure = (raw: string | bigint): string => usd(Number(BigInt(raw) / BigInt(10 ** (USDC.decimals - 2))) / 100);
 
 /** What the trade costs in dollars: what is lost against the price on screen (the pool's fee and the push on its price),
- *  plus the network fee. Null without a price to compare with. */
-export function tradeCostUsd(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'gasUsd' | 'payWith' | 'amountInUsd'>, stock: Pick<CbStock, 'decimals'>, row: TapeRow): number | null {
+ *  plus the network fee: `minFeeUsd` when the wallet's own fee is higher than the gas. Null without a price to compare with. */
+export function tradeCostUsd(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amountOut' | 'gasUsd' | 'payWith' | 'amountInUsd'>, stock: Pick<CbStock, 'decimals'>, row: TapeRow, minFeeUsd = 0): number | null {
   const shares = sharesOf(quote.side === 'buy' ? quote.amountOut : quote.amountIn, stock, row);
   const price = sharePrice(row);
   if (shares == null || price == null) return null;
-  // Paid with ETH: its dollars at the checked ETH price.
-  const usdc = quote.payWith === 'ETH' ? quote.amountInUsd : units(quote.side === 'buy' ? quote.amountIn : quote.amountOut, USDC.decimals);
+  // `paidUsd`: an ETH buy's dollars are at the checked ETH price.
+  const usdc = quote.side === 'buy' ? paidUsd(quote) : units(quote.amountOut, USDC.decimals);
   const worth = shares * price;
-  return Math.max(0, quote.side === 'buy' ? usdc - worth : worth - usdc) + quote.gasUsd;
+  return Math.max(0, quote.side === 'buy' ? usdc - worth : worth - usdc) + tradeFeeUsd(quote, minFeeUsd);
+}
+
+/** The network fee alone: all that is known of the cost without a price to compare with. */
+export const tradeFeeUsd = (quote: Pick<SwapQuote, 'gasUsd'>, minFeeUsd: number) => Math.max(quote.gasUsd, minFeeUsd);
+
+const paidUsd = (quote: Pick<SwapQuote, 'amountIn' | 'payWith' | 'amountInUsd'>) => (quote.payWith === 'ETH' ? quote.amountInUsd : units(quote.amountIn, USDC.decimals));
+
+/** What Base Account takes for a transaction, in USDC: 1-2 cents, more than the gas a quote counts (feeReserve.ts). */
+export const BASE_ACCOUNT_FEE_USD = 0.02;
+
+/** A buy's cost as a share of what is paid, when it is over 3% and has to be said in words; else null. */
+export function highCostShare(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'payWith' | 'amountInUsd'>, costUsd: number | null): string | null {
+  const share = quote.side === 'buy' && costUsd != null ? costUsd / paidUsd(quote) : 0;
+  return share > 0.03 && Number.isFinite(share) ? `${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%` : null;
 }
 
 export interface PriceCheck {
