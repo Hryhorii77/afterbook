@@ -48,6 +48,12 @@
 main .simple-amount { display: flex; align-items: baseline; justify-content: center; min-height: 76px; margin: 12px 0 0; font-size: 56px; line-height: 1.2; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 main p.simple-amount { font-size: 32px; align-items: center; }
 main .simple-swap .simple-amount input { min-width: 1ch; max-width: 80%; height: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; font-size: 56px; letter-spacing: inherit; }
+/* The caret shows where you type: the site's ring around one big number looks like a mistake (owner, 2026-12-28). */
+main .simple-swap .simple-amount input:focus-visible { outline: none; box-shadow: none; }
+/* As wide as the digits, so the amount sits in the middle; elsewhere the width counted in the component is used. */
+@supports (field-sizing: content) {
+  main .simple-swap .simple-amount input { field-sizing: content; width: auto !important; }
+}
 .simple-pay { display: flex; margin-top: 12px; }
 .simple-pay .carry-direction-tab { flex: 1; padding: 0 8px; }
 .simple-have { text-align: center; font-size: 15px; color: var(--text-dim); margin: 0 0 16px; }

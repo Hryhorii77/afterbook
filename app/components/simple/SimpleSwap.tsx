@@ -187,10 +187,15 @@ export function SimpleSwap({
       setAllEthOf(null);
       setPart(null);
       notify({ kind: 'tx', tone: 'success', title: buying ? text.boughtTitle(name) : text.soldTitle(name), body: said, stay: hasLeft() });
-      void refetchBalance();
-      if (ethAllowed) void refetchEth();
-      void refetchHeld();
-      if (!buying) void refetchUsdc();
+      const reread = () => {
+        void refetchBalance();
+        if (ethAllowed) void refetchEth();
+        void refetchHeld();
+        if (!buying) void refetchUsdc();
+      };
+      reread();
+      // Once more: a node a block or two behind still answers the balance from before the trade.
+      setTimeout(reread, 5000);
       void logSwapHash(hash);
     },
   });
