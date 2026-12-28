@@ -117,8 +117,9 @@ export function SimpleSwap({
   const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
   const { balance: usdcHeld, refetchBalance: refetchUsdc } = useTokenBalance(USDC.address);
   const feeInUsdc = isBaseAccount && usdcHeld !== undefined && usdcHeld >= USDC_FEE_RESERVE_RAW;
-  /** Only once known: a Base Account's USDC still being read says nothing about its fee. */
-  const feeInEth = !feeInUsdc && !(isBaseAccount && usdcHeld === undefined);
+  /** Said only when sure: a Base Account with under a cent of USDC can't pay a 1-2 cent fee in it. From there to 5 cents, or
+   *  with its USDC unread, either coin is possible: the 2 cents are counted, the card names no coin, and ETH is still kept back. */
+  const feeInEth = !isBaseAccount || (usdcHeld !== undefined && usdcHeld < BigInt(10_000));
   const usdcCents = !buying || balance === undefined ? undefined : centsOf(isBaseAccount ? afterFeeReserve(balance) : balance, 1, USDC.decimals);
   const usdcShort = usdcCents !== undefined && usdcCents < MIN_BUY_CENTS;
   // Also read when the USDC is too little: the ETH may be enough, and is then offered.
@@ -253,7 +254,7 @@ export function SimpleSwap({
   const ethCents = ethBalance === undefined || !ethUsd ? undefined : Math.min(centsOf(feeInUsdc ? ethBalance : ethAfterReserve(ethBalance, ethReserve), ethUsd, 18), maxEthCents);
   const spendable = payEth ? ethCents : usdcCents;
   // Notes only, as in Pro: the dry run and the wallet decide.
-  const ethShort = payEth && feeInEth && amountIn !== null && ethBalance !== undefined && amountIn <= ethBalance && amountIn + ethReserve > ethBalance;
+  const ethShort = payEth && !feeInUsdc && (feeInEth || usdcHeld !== undefined) && amountIn !== null && ethBalance !== undefined && amountIn <= ethBalance && amountIn + ethReserve > ethBalance;
   const noFeeRoom = buying && !payEth && isBaseAccount && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
   // On what can be spent, so $0.10 in a wallet that pays its fee in USDC still says to add a little.
   // ETH: on the smallest buy plus a usual fee. The larger reserve is only for "All"; into it, the note above warns.
