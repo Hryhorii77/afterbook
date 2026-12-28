@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
 import { getStock } from '../lib/stocks/tokens';
-import { hasSimple, modeCookie, parseMode, shownMode, simpleRegion, SIMPLE_STOCKS_PATH, simpleStockPath, switchTarget } from '../lib/mode';
+import { hasSimple, HISTORY_PATH, modeCookie, parseMode, shownMode, simpleRegion, SIMPLE_STOCKS_PATH, SIMPLE_TABS, simpleStockPath, simpleTabOf, switchTarget } from '../lib/mode';
 import { GET } from '../app/simple/route';
 
 // 2026-12-26: Simple is a preview until plan task 10. Nobody sees it without asking for it.
@@ -21,6 +21,13 @@ describe('Simple and Pro', () => {
     expect(shownMode(null, '/simple/NVDAc')).toBe('pro');
     expect(['/simple/NVDAc', SIMPLE_STOCKS_PATH, '/NVDAc', '/'].map(switchTarget)).toEqual(['/NVDAc', '/stocks', '/', '/']);
     expect(getStock(SIMPLE_STOCKS_PATH.split('/').pop()!)).toBeUndefined(); // no stock can take the list's address
+  });
+  it('History is a Simple page; in Pro its address opens the wallet’s own page', () => {
+    expect([shownMode('simple', HISTORY_PATH), shownMode('pro', HISTORY_PATH), shownMode(null, HISTORY_PATH)]).toEqual(['simple', 'pro', 'pro']);
+    expect(switchTarget(HISTORY_PATH)).toBe('/portfolio');
+    expect(getStock(HISTORY_PATH.slice(1))).toBeUndefined();
+    expect(SIMPLE_TABS.map((x) => simpleTabOf(x.href))).toEqual(['home', 'stocks', 'history']);
+    expect(simpleTabOf('/simple/NVDAc')).toBe('stocks');
   });
   it('trading only where the country is known not to be the US', () => {
     expect([{ nonUs: true, us: false }, { nonUs: false, us: true }, { nonUs: false, us: false }].map(simpleRegion)).toEqual(['ok', 'us', 'unknown']);

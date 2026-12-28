@@ -1,124 +1,37 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { erc20Abi } from 'viem';
 import { base } from 'wagmi/chains';
 import { useAccount, useReadContracts } from 'wagmi';
 import type { TapeRow } from '@/lib/market/tape';
-import { getStock, STOCKS, USDC } from '@/lib/stocks/tokens';
+import { STOCKS, USDC } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { centsText, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
 import { openProfit, positionOf, signedUsd, type WalletTrade } from '@/lib/swap/profit';
 import { simpleStockPath, SIMPLE_STOCKS_PATH, type SimpleRegion } from '@/lib/mode';
-import type { Lang } from '@/lib/i18n/lang';
-import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
 import { SymbolTile } from '../ui/SymbolTile';
-import { swapReports } from '../swap/swapClient';
 import { useEthBalance, useEthPrice } from '../swap/useEthPay';
 import { AddUsdc } from './SimpleSwap';
+import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
 
-// Simple's Home (plan task 9): what the wallet holds, its stocks with their profit or loss, and its last trades. Read-only:
-// balances from the chain, prices from the page's own tape, trades from the swap log (/api/simple/trades).
+// Simple's Home (plan task 9): what the wallet holds and its stocks with their profit or loss. Read-only: balances from
+// the chain, prices from the page's own tape, trades (for the profit) from the swap log. The trades themselves are listed on
+// /history (SimpleHistory.tsx).
 
-const HIDE_KEY = 'afterbook-hide-money';
-const TRADES_SHOWN = 3;
 const BALANCES = [USDC.address, ...STOCKS.map((s) => s.tokenAddress)];
 
 const gainClass = (n: number) => (Math.abs(n) < 0.005 ? undefined : n > 0 ? 'basis-pos' : 'basis-neg');
 
-function when(at: number, lang: Lang): string {
-  return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
-}
-
-/** Read again this long after the first answer, and then this long after that: a trade from another tab or device, or one
- *  still being reported when the page was reloaded, reaches the log a little later than the chain. */
-const READ_AGAIN_MS = [15_000, 30_000];
-/** A trade this recent explains a balance that just changed. */
-const RECENT_MS = 120_000;
-
-/** The wallet's trades through Afterbook. `held`: its stock balances as one text, null until all are read. `failed`: the
- *  trades couldn't be read. `complete`: false when some are missing. `pending`: a trade may not be in the list yet. */
-function useTrades(address: string | undefined, held: string | null) {
-  const [got, setGot] = useState<{ address: string; trades: WalletTrade[]; complete: boolean } | null>(null);
-  const [failed, setFailed] = useState(false);
-  const reports = useSyncExternalStore(swapReports.subscribe, swapReports.get, swapReports.get);
-  const [again, setAgain] = useState(0);
-  /** The wallet whose stock balances changed with no trade seen for it yet. */
-  const [unexplained, setUnexplained] = useState<string | null>(null);
-
-  const before = useRef<{ address: string; held: string } | null>(null);
-  useEffect(() => {
-    if (!address || held === null) return;
-    const changed = before.current?.address === address && before.current.held !== held;
-    before.current = { address, held };
-    if (!changed) return;
-    setUnexplained(address);
-    setAgain((n) => n + 1);
-  }, [address, held]);
-  useEffect(() => {
-    const seen = () => document.visibilityState === 'visible' && setAgain((n) => n + 1);
-    document.addEventListener('visibilitychange', seen);
-    return () => document.removeEventListener('visibilitychange', seen);
-  }, []);
-
-  useEffect(() => {
-    if (!address) return;
-    let off = false;
-    let fails = 0;
-    const waits = [...READ_AGAIN_MS];
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = async () => {
-      const res = await fetch(`/api/simple/trades?address=${address}`).catch(() => null);
-      const json = res?.ok ? ((await res.json().catch(() => null)) as { trades?: WalletTrade[]; complete?: boolean } | null) : null;
-      if (off) return;
-      const trades = json?.trades;
-      setFailed(!trades);
-      if (!trades) {
-        timer = setTimeout(load, Math.min(60_000, 5000 * 2 ** fails++));
-        return;
-      }
-      fails = 0;
-      setGot({ address, trades, complete: json.complete === true });
-      const wait = waits.shift();
-      if (wait === undefined || trades.some((x) => Date.now() - x.at < RECENT_MS)) setUnexplained(null);
-      if (wait !== undefined) timer = setTimeout(load, wait);
-    };
-    void load();
-    return () => {
-      off = true;
-      clearTimeout(timer);
-    };
-  }, [address, reports.logged, again]);
-  // Never another account's trades, not even while its own are on the way.
-  const mine = got && got.address === address ? got : null;
-  return { trades: mine?.trades ?? null, complete: mine?.complete ?? false, failed: failed && !mine, pending: reports.open > 0 || failed || unexplained === address, reports };
-}
-
 /** `beside`: the stock and its trade are on the page too. `delayed`: the prices are old. */
 export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: TapeRow[]; shown?: string; beside: boolean; delayed: boolean; region: SimpleRegion }) {
   const { address } = useAccount();
-  const { lang, t } = useLang();
+  const { t } = useLang();
   const text = t.simple.money;
   const [adding, setAdding] = useState(false);
-  const [all, setAll] = useState(false);
-  // Only ever drawn in the browser (SimpleHome waits for the wallet), so this can be read at once.
-  const [hidden, setHidden] = useState(() => {
-    try {
-      return localStorage.getItem(HIDE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const hide = (h: boolean) => {
-    setHidden(h);
-    try {
-      localStorage.setItem(HIDE_KEY, h ? '1' : '0');
-    } catch {
-      // private mode: for this visit only
-    }
-  };
+  const [hidden, hide] = useHiddenMoney();
   const show = (s: string) => (hidden ? '••••' : s);
 
   const { data, refetch, isError } = useReadContracts({
@@ -129,7 +42,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
   const hasEth = ethBalance !== undefined && ethBalance > BigInt(0);
   const { ethUsd, failed: ethPriceFailed } = useEthPrice(hasEth);
   const held = data?.every((d) => d.status === 'success') ? data.slice(1).map((d) => String(d.result)).join() : null;
-  const { trades, complete, failed: tradesFailed, pending, reports } = useTrades(address, held);
+  const { trades, complete, failed: tradesFailed, pending, reports } = useWalletTrades(address, held);
 
   const reread = () => {
     void refetch();
@@ -191,7 +104,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
           </svg>
         </button>
       </div>
-      <p className="simple-total">{total === null ? (unread ? '—' : '…') : show(centsText(total))}</p>
+      <p className="simple-total">{total === null ? (unread ? '—' : '…') : show(centsText(total, t.simple.lessThanCent))}</p>
       <p className="simple-change">
         {gain !== null ? (
           <>
@@ -236,7 +149,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
                   {shares != null && <span className="simple-sub">{show(t.simple.shares(sharesFigure(shares)))}</span>}
                 </span>
                 <span className="simple-list-price">
-                  <span>{value == null ? '—' : show(centsText(value))}</span>
+                  <span>{value == null ? '—' : show(centsText(value, t.simple.lessThanCent))}</span>
                   {g != null && <span className={hidden ? undefined : gainClass(g)}>{show(signedUsd(g))}</span>}
                 </span>
               </Link>
@@ -251,9 +164,8 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
         <li className="simple-coin">
           <span className="simple-list-name">
             USDC
-            <span className="simple-sub">{text.usdc}</span>
           </span>
-          <span className="simple-list-price">{usdc === undefined ? '…' : show(centsText(Number(usdc) / 1e6))}</span>
+          <span className="simple-list-price">{usdc === undefined ? '…' : show(centsText(Number(usdc) / 1e6, t.simple.lessThanCent))}</span>
         </li>
         {hasEth && (
           <li className="simple-coin">
@@ -261,43 +173,10 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
               ETH
               <span className="simple-sub">{show(`${sharesFigure(Number(ethBalance) / 1e18)} ETH`)}</span>
             </span>
-            <span className="simple-list-price">{ethValue === null ? '…' : show(centsText(ethValue))}</span>
+            <span className="simple-list-price">{ethValue === null ? '…' : show(centsText(ethValue, t.simple.lessThanCent))}</span>
           </li>
         )}
       </ul>
-
-      {trades !== null && trades.length > 0 && (
-        <div className="simple-last">
-          <h2>{text.last}</h2>
-          <ul>
-            {trades.slice(0, all ? undefined : TRADES_SHOWN).map((trade, i) => {
-              const stock = getStock(trade.symbol);
-              const name = stock ? simpleName(stock) : trade.symbol;
-              return (
-                <li key={`${trade.hash}:${i}`}>
-                  <a href={`https://basescan.org/tx/${trade.hash}`} target="_blank" rel="noopener noreferrer">
-                    <SymbolTile cashTicker={stock?.cashTicker ?? trade.symbol} />
-                    <span className="simple-list-name">
-                      {trade.side === 'buy' ? t.simple.trade.boughtTitle(name) : t.simple.trade.soldTitle(name)}
-                      <span className="simple-sub">{when(trade.at, lang)}</span>
-                    </span>
-                    <span className="simple-list-price">
-                      <span>
-                        {show(trade.side === 'buy' ? usd(trade.usd) : centsText(trade.usd))}&nbsp;<span className="ext-arrow" aria-hidden="true">↗</span>
-                      </span>
-                    </span>
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
-          {trades.length > TRADES_SHOWN && (
-            <button type="button" className="simple-switch" aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? text.fewer : text.allTrades}
-            </button>
-          )}
-        </div>
-      )}
     </section>
   );
 }

@@ -406,7 +406,7 @@ describe('one wallet\'s trades', () => {
   it('keeps the tokens a buy received, only for the wallet that made it', async () => {
     await remember(buyData('NVDAc', 40), 'NVDAc');
     await log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(29_000_000)), HASH);
-    expect((await walletTrades(ACCOUNT))!.trades).toEqual([{ hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'buy', usd: 40, tokens: '29000000' }]);
+    expect((await walletTrades(ACCOUNT))!.trades).toEqual([{ id: HASH, hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'buy', usd: 40, tokens: '29000000', feeUsd: 0 }]);
     expect((await walletTrades(ACCOUNT.toLowerCase()))!.trades).toHaveLength(1);
     expect(await walletTrades(OTHER)).toEqual({ trades: [], complete: true });
   });
@@ -420,6 +420,16 @@ describe('one wallet\'s trades', () => {
     const { tokens: _, ...old } = r.store.get(`swap:${HASH}`) as Record<string, unknown>;
     r.store.set(`swap:${HASH}`, old);
     expect((await walletTrades(ACCOUNT))!.trades.map((t) => [t.symbol, t.tokens])).toEqual([['AAPLc', '7'], ['NVDAc', null]]);
+  });
+  it('gives each swap of one transaction its own id, and says which were paid with ETH and what our fee was', async () => {
+    await remember(buyData('NVDAc', 40), 'NVDAc');
+    await log(buyData('NVDAc', 40), swappedEvent('USDC', 'NVDAc', BigInt(40e6), BigInt(5)), HASH);
+    const one = r.store.get(`swap:${HASH}`) as Record<string, unknown>;
+    r.store.set(`swap:${HASH}:0`, { ...one, hash: `${HASH}:0` });
+    r.store.set(`swap:${HASH}:1`, { ...one, hash: `${HASH}:1`, payWith: 'ETH', feeUsd: 0.08 });
+    r.byWallet.set([...r.byWallet.keys()][0], [`${HASH}:0`, `${HASH}:1`]);
+    const { trades } = (await walletTrades(ACCOUNT))!;
+    expect(trades.map((t) => [t.id, t.hash, t.payWith, t.feeUsd])).toEqual([[`${HASH}:1`, HASH, 'ETH', 0.08], [`${HASH}:0`, HASH, undefined, 0]]);
   });
   it('a failed write to the wallet’s list fails the report, and the next one lists the swap and counts it once', async () => {
     await remember(buyData('NVDAc', 40), 'NVDAc');
@@ -461,6 +471,6 @@ describe('one wallet\'s trades', () => {
     await run('USDC', BigInt(20e6), ('0x' + 'cd'.repeat(32)) as Hex);
     expect((await walletTrades(ACCOUNT))!.trades).toEqual([]);
     await run('NVDAc', BigInt(14_000_000), HASH);
-    expect((await walletTrades(ACCOUNT))!.trades).toEqual([{ hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'sell', usd: 20, tokens: '14000000' }]);
+    expect((await walletTrades(ACCOUNT))!.trades).toEqual([{ id: HASH, hash: HASH, at: 1_800_000_000_000, symbol: 'NVDAc', side: 'sell', usd: 20, tokens: '14000000', feeUsd: 0, meme: true }]);
   });
 });

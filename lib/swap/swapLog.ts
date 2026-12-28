@@ -375,7 +375,10 @@ export async function walletTrades(address: string): Promise<{ trades: WalletTra
   const records = await redis.mget<(SwapRecord | null)[]>(...ids.map(KEY));
   const trades = records
     .filter((r): r is SwapRecord => !!r)
-    .map((r) => ({ hash: r.hash.split(':')[0], at: r.at, symbol: r.paidStock?.symbol ?? r.symbol, side: r.paidStock ? ('sell' as const) : r.side, usd: r.usd, tokens: r.paidStock?.tokens ?? r.tokens ?? null }));
+    .map((r) => ({ id: r.hash, hash: r.hash.split(':')[0], at: r.at, symbol: r.paidStock?.symbol ?? r.symbol, side: r.paidStock ? ('sell' as const) : r.side, usd: r.usd, tokens: r.paidStock?.tokens ?? r.tokens ?? null,
+      // A meme buy's 0 is its real fee: one is built with no fee (feeFor in swapBuild.ts), any other is refused (checkSwapCalldata in
+      // swap.ts), and only an exact build is logged.
+      feeUsd: r.feeUsd, ...(r.payWith && { payWith: r.payWith }), ...(r.paidStock && { meme: true as const }) }));
   return { trades, complete: trades.length === ids.length && ids.length < MAX_WALLET_TRADES };
 }
 

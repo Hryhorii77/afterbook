@@ -1,0 +1,48 @@
+import type { CbStock } from '@/lib/stocks/tokens';
+import type { TapeRow } from '@/lib/market/tape';
+import type { Lang } from '@/lib/i18n/lang';
+import type { WalletTrade } from './profit';
+import { sharesOf } from './simpleTrade';
+
+// Simple's History page (plan task 29): a wallet's trades through Afterbook, by day. Display only. Pure.
+
+export type HistoryFilter = 'all' | 'buy' | 'sell';
+export const HISTORY_FILTERS: readonly HistoryFilter[] = ['all', 'buy', 'sell'];
+
+/** A moment's calendar day as "2026-12-29", in `timeZone` (the device's own when left out). */
+export function dayKey(at: number, timeZone?: string): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** The calendar day before, never "24 hours ago": a day is 23 or 25 hours long when the clocks change. */
+const dayBefore = (key: string) => new Date(Date.parse(`${key}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+
+/** "Today", "Yesterday", "26 December", or "26 December 2025" when it isn't this year. */
+export function dayName(at: number, now: number, lang: Lang, words: { today: string; yesterday: string }, timeZone?: string): string {
+  const [day, today] = [dayKey(at, timeZone), dayKey(now, timeZone)];
+  if (day === today) return words.today;
+  if (day === dayBefore(today)) return words.yesterday;
+  const year = day.slice(0, 4) === today.slice(0, 4) ? {} : ({ year: 'numeric' } as const);
+  return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { timeZone, day: 'numeric', month: 'long', ...year }).format(at);
+}
+
+export const timeOf = (at: number, lang: Lang, timeZone?: string) => new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { timeZone, hour: '2-digit', minute: '2-digit' }).format(at);
+
+/** The trades the filter keeps, newest first, one group a day. */
+export function tradesByDay(trades: readonly WalletTrade[], filter: HistoryFilter, timeZone?: string): { day: string; trades: WalletTrade[] }[] {
+  const days = new Map<string, WalletTrade[]>();
+  for (const trade of [...trades].sort((a, b) => b.at - a.at)) {
+    if (filter !== 'all' && trade.side !== filter) continue;
+    const day = dayKey(trade.at, timeZone);
+    days.set(day, [...(days.get(day) ?? []), trade]);
+  }
+  return [...days].map(([day, list]) => ({ day, trades: list }));
+}
+
+/** A trade's shares and the dollars per share, both in today's shares (after a split one token is several). Null, never a
+ *  guess, when the log has no tokens for it or shares per token isn't known. */
+export function tradeShares(trade: Pick<WalletTrade, 'tokens' | 'usd'>, stock: Pick<CbStock, 'decimals'> | undefined, row: TapeRow | undefined): { shares: number; perShare: number } | null {
+  const shares = trade.tokens && stock && row ? sharesOf(trade.tokens, stock, row) : null;
+  return shares ? { shares, perShare: trade.usd / shares } : null;
+}

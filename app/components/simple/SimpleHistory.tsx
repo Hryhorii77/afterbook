@@ -1,0 +1,191 @@
+'use client';
+
+import { useLayoutEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useAccount } from 'wagmi';
+import type { TapeRow } from '@/lib/market/tape';
+import { getStock } from '@/lib/stocks/tokens';
+import { simpleName } from '@/lib/stocks/simpleStocks';
+import { dayName, HISTORY_FILTERS, timeOf, tradesByDay, tradeShares, type HistoryFilter } from '@/lib/swap/history';
+import type { WalletTrade } from '@/lib/swap/profit';
+import { centsText, sharesFigure } from '@/lib/swap/simpleTrade';
+import { simpleStockPath, SIMPLE_STOCKS_PATH } from '@/lib/mode';
+import { usd } from '@/lib/format';
+import { useLang } from '../layout/Lang';
+import { SymbolTile } from '../ui/SymbolTile';
+import { SimpleTabs } from './SimpleTabs';
+import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
+
+// Simple's History (plan task 29): the wallet's trades through Afterbook by day, and one of them (`?trade=<id>`, so the
+// phone's Back button returns to the list). Read-only: the trades are the swap log's, the tape only gives shares per token.
+
+const rowId = (id: string) => `trade-${id}`;
+
+export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
+  const { address } = useAccount();
+  const { lang, t } = useLang();
+  const text = t.simple.trades;
+  const { trades, complete, failed, stale, pending, reports } = useWalletTrades(address, null);
+  const [hidden] = useHiddenMoney();
+  const [filter, setFilter] = useState<HistoryFilter>('all');
+  const wanted = useSearchParams().get('trade');
+  const shown = trades?.find((x) => x.id === wanted);
+  const shownId = shown?.id;
+
+  /** The row that was tapped here and how far down the list was, to come back to both. */
+  const from = useRef<{ id: string; y: number } | null>(null);
+  /** Back was tapped and the list isn't drawn yet: a second tap would leave the page. */
+  const closing = useRef(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    closing.current = false;
+    if (shownId) {
+      window.scrollTo(0, 0);
+      title.current?.focus({ preventScroll: true });
+    } else if (from.current) {
+      window.scrollTo(0, from.current.y);
+      document.getElementById(rowId(from.current.id))?.focus({ preventScroll: true });
+      from.current = null;
+    }
+  }, [shownId]);
+  // The address only, as a stock's `?do=buy` (SimpleMarket.tsx).
+  const open = (id: string) => {
+    from.current = { id, y: window.scrollY };
+    window.history.pushState(null, '', `?trade=${encodeURIComponent(id)}`);
+  };
+  const close = () => {
+    if (closing.current) return;
+    closing.current = true;
+    if (from.current) window.history.back();
+    else window.history.replaceState(null, '', window.location.pathname);
+  };
+
+  const show = (s: string) => (hidden ? '••••' : s);
+  // What was paid is to the nearest cent, as on the card that was confirmed; what came in is rounded down.
+  // A stock swapped for a meme brought in no dollars: its amount is an estimate from when it was built.
+  const money = (trade: WalletTrade) => {
+    const amount = centsText((trade.side === 'buy' && Math.round(trade.usd * 100) / 100) || trade.usd, t.simple.lessThanCent);
+    return trade.meme && amount.startsWith('$') ? `≈${amount}` : amount;
+  };
+  const about = (trade: WalletTrade) => {
+    const stock = getStock(trade.symbol);
+    return { stock, name: stock ? simpleName(stock) : trade.symbol, per: tradeShares(trade, stock, rows.find((r) => r.symbol === trade.symbol)) };
+  };
+
+  if (shown) {
+    const { stock, name, per } = about(shown);
+    const buy = shown.side === 'buy';
+    const facts: [string, string][] = [
+      ...(per ? [[buy ? text.got : text.sold, show(t.simple.shares(sharesFigure(per.shares)))] as [string, string]] : []),
+      ...(per && !shown.meme ? [[text.perShare, usd(per.perShare)] as [string, string]] : []),
+      // A stock swapped for a meme brought in no coin to name.
+      ...(shown.meme ? [] : [[buy ? text.paidWith : text.paidIn, shown.payWith ?? 'USDC'] as [string, string]]),
+      [text.fee, show(centsText(shown.feeUsd, t.simple.lessThanCent))],
+    ];
+    return (
+      <main className="simple-history simple-one" lang={lang}>
+        <button type="button" className="simple-back" onClick={close}>
+          <span aria-hidden="true">←</span> {t.simple.back}
+        </button>
+        <SymbolTile cashTicker={stock?.cashTicker ?? shown.symbol} />
+        <h1 ref={title} tabIndex={-1}>
+          {shown.meme ? text.memeTitle(name) : buy ? t.simple.trade.boughtTitle(name) : t.simple.trade.soldTitle(name)}
+        </h1>
+        <p className="simple-total">{show(money(shown))}</p>
+        <p className="simple-change">{text.at(dayName(shown.at, Date.now(), lang, text), timeOf(shown.at, lang))}</p>
+        <dl className="simple-facts">
+          {facts.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p>
+          <a href={`https://basescan.org/tx/${shown.hash}`} target="_blank" rel="noopener noreferrer" className="emph-link simple-receipt">
+            {text.basescan}&nbsp;<span className="ext-arrow">↗</span>
+          </a>
+        </p>
+        {stock && (
+          <Link href={simpleStockPath(stock.symbol)} className="btn simple-wide-btn">
+            {text.open(name)}
+          </Link>
+        )}
+      </main>
+    );
+  }
+
+  const days = tradesByDay(trades ?? [], filter);
+  // One made in this tab, still being reported or read back.
+  const late = reports.open > 0 || (reports.logged > 0 && trades?.length === 0);
+  return (
+    <main className="simple-history" lang={lang}>
+      <h1>{t.simple.history}</h1>
+      {trades === null ? (
+        <p className="geo-note" role="status">
+          {failed ? text.unread : t.simple.loading}
+        </p>
+      ) : (
+        <>
+          {stale ? <p className="geo-note">{text.stale}</p> : late && <p className="geo-note">{text.late}</p>}
+          {trades.length > 0 && (
+            <div className="simple-choices" role="group" aria-label={text.show}>
+              {HISTORY_FILTERS.map((f) => (
+                <button key={f} type="button" className={`preset-btn${f === filter ? ' preset-btn-active' : ''}`} aria-pressed={f === filter} onClick={() => setFilter(f)}>
+                  {text.filter[f]}
+                </button>
+              ))}
+            </div>
+          )}
+          {days.map(({ day, trades: list }) => (
+            <section key={day} className="simple-day">
+              <h2>{dayName(list[0].at, Date.now(), lang, text)}</h2>
+              <ul>
+                {list.map((trade) => {
+                  const { stock, name, per } = about(trade);
+                  const amount = money(trade);
+                  const sold = trade.side === 'sell' && !trade.meme;
+                  // No sign on a stock swapped for a meme, or on "Less than 1 cent".
+                  const sign = trade.meme || !amount.startsWith('$') ? '' : sold ? '+' : '−';
+                  return (
+                    <li key={trade.id}>
+                      <button type="button" id={rowId(trade.id)} onClick={() => open(trade.id)}>
+                        <SymbolTile cashTicker={stock?.cashTicker ?? trade.symbol} />
+                        <span className="simple-list-name">
+                          {name}
+                          <span className="simple-sub">
+                            {trade.meme ? text.meme : text.filter[trade.side]}, {timeOf(trade.at, lang)}
+                          </span>
+                        </span>
+                        <span className="simple-list-price">
+                          <span className={sold && !hidden ? 'basis-pos' : undefined}>{show(`${sign}${amount}`)}</span>
+                          {per && <span className="simple-sub">{show(t.simple.shares(sharesFigure(per.shares)))}</span>}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+          {trades.length > 0 && days.length === 0 && filter !== 'all' && <p className="geo-note">{text.noneOf[filter]}</p>}
+          {/* "No trades" only when that is known: the last read worked, the list is whole, and no trade is on its way to it. */}
+          {trades.length === 0 && complete && !pending && !late && (
+            <>
+              <p className="geo-note">{text.none}</p>
+              <Link href={SIMPLE_STOCKS_PATH} className="btn">
+                {text.toStocks}
+              </Link>
+            </>
+          )}
+          <p className="geo-note">
+            {text.onlyHere}
+            {!complete && ` ${text.partial}`}
+          </p>
+        </>
+      )}
+      <SimpleTabs current="history" />
+    </main>
+  );
+}
