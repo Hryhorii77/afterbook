@@ -244,13 +244,14 @@ export function SimpleSwap({
   const ethShort = payEth && !isBaseAccount && amountIn !== null && ethBalance !== undefined && amountIn <= ethBalance && amountIn + ethReserve > ethBalance;
   const noFeeRoom = buying && !payEth && isBaseAccount && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance);
   // On what can be spent, so $0.10 in a wallet that pays its fee in USDC still says to add a little.
-  const cantAfford = buying && spendable !== undefined && spendable < MIN_BUY_CENTS;
+  // ETH: on the smallest buy plus a usual fee. The larger reserve is only for "All"; into it, the note above warns.
+  const ethEnough = ethBalance !== undefined && !!ethUsd && centsOf(isBaseAccount ? ethBalance : ethAfterReserve(ethBalance, MIN_FEE_WEI), ethUsd, 18) >= MIN_BUY_CENTS;
+  const cantAfford = buying && spendable !== undefined && (payEth ? !ethEnough : usdcShort);
   /** Base Account without the USDC for its fee: paying with ETH doesn't help then, so it isn't offered. */
   const noUsdcForFee = isBaseAccount && buying && balance !== undefined && balance < USDC_FEE_RESERVE_RAW;
   /** Any other wallet without ETH for its fee: USDC doesn't help then either. Far under what "All" keeps back, which is six
    *  times a usual fee: this only catches a wallet that really can't pay one. */
   const noEthForFee = ethAllowed && !isBaseAccount && ethBalance !== undefined && ethBalance < MIN_FEE_WEI;
-  const ethEnough = ethCents !== undefined && ethCents >= MIN_BUY_CENTS;
   const other = !cantAfford ? null : payEth ? (usdcCents !== undefined && !usdcShort && !noEthForFee ? 'USDC' : null) : ethEnough && !noUsdcForFee ? 'ETH' : null;
   // Too little USDC, and the ETH isn't known: wait for it before saying "Add money", and say so if it can't be read.
   const ethUnknown = ethAllowed && !payEth && usdcShort && (ethBalance === undefined || (ethBalance > BigInt(0) && !ethUsd));
