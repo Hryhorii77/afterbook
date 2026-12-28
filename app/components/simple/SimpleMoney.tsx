@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { erc20Abi } from 'viem';
 import { base } from 'wagmi/chains';
@@ -36,42 +36,64 @@ function when(at: number, lang: Lang): string {
   return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
 }
 
-/** When a trade last ended in this tab: a phone opens Home after it, often before the trade is in the log. */
-let tradedAt = 0;
-export const noteTrade = () => {
-  tradedAt = Date.now();
+// The last trade that went through in this tab. Kept outside the page: someone can open Home while a trade is still being
+// mined, and it ends in a panel that is no longer there.
+let lastTrade: { hash: string; account: string; at: number } | null = null;
+const tradeListeners = new Set<() => void>();
+export function noteTrade(hash: string, account: string) {
+  lastTrade = { hash: hash.toLowerCase(), account, at: Date.now() };
+  tradeListeners.forEach((heard) => heard());
+}
+const onTrade = (heard: () => void) => {
+  tradeListeners.add(heard);
+  return () => void tradeListeners.delete(heard);
 };
+const useLastTrade = () => useSyncExternalStore(onTrade, () => lastTrade, () => null);
 
-/** The wallet's trades through Afterbook. `failed`: they couldn't be read, so profit or loss isn't known. */
-function useTrades(address: string | undefined, refresh: number) {
+/** How long Home looks for a trade that just went through: the log reads it back from the chain first, and the browser
+ *  reports it up to three times. */
+const LOOK_FOR_MS = 120_000;
+
+/** The wallet's trades through Afterbook. `failed`: they couldn't be read, so profit or loss isn't known. `pending`: the
+ *  trade that just went through (`last`) isn't among them yet. */
+function useTrades(address: string | undefined, last: typeof lastTrade) {
   const [got, setGot] = useState<{ address: string; trades: WalletTrade[] } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(false);
   useEffect(() => {
     if (!address) return;
+    const wanted = last?.account === address ? last : null;
     let off = false;
+    let fails = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       const res = await fetch(`/api/simple/trades?address=${address}`).catch(() => null);
       const json = res?.ok ? ((await res.json().catch(() => null)) as { trades?: WalletTrade[] } | null) : null;
       if (off) return;
-      if (json?.trades) setGot({ address, trades: json.trades });
-      setFailed(!json?.trades);
+      const trades = json?.trades;
+      if (trades) setGot({ address, trades });
+      setFailed(!trades);
+      fails = trades ? 0 : fails + 1;
+      // Missing still counts after the search ends: a profit without the newest trade would be wrong.
+      const missing = wanted !== null && !trades?.some((x) => x.hash.toLowerCase() === wanted.hash);
+      setPending(missing);
+      if (!trades) timer = setTimeout(load, Math.min(60_000, 5000 * 2 ** (fails - 1)));
+      else if (missing && Date.now() - wanted.at < LOOK_FOR_MS) timer = setTimeout(load, 5000);
     };
+    setPending(wanted !== null);
     void load();
-    // The log reads a trade back from the chain first, so a new one is there a few seconds later.
-    const again = Date.now() - tradedAt < 30_000 ? [setTimeout(load, 5000), setTimeout(load, 15_000)] : [];
     return () => {
       off = true;
-      again.forEach(clearTimeout);
+      clearTimeout(timer);
     };
-  }, [address, refresh]);
+  }, [address, last]);
   // Never another account's trades, not even while its own are on the way.
   const trades = got && got.address === address ? got.trades : null;
-  return { trades, failed: failed && !trades };
+  return { trades, failed: failed && !trades, pending };
 }
 
-/** `refresh` goes up when a trade on this page goes through. `beside`: the stock and its trade are on the page too.
- *  `delayed`: the prices are old. */
-export function SimpleMoney({ rows, shown, refresh, beside, delayed, region }: { rows: TapeRow[]; shown?: string; refresh: number; beside: boolean; delayed: boolean; region: SimpleRegion }) {
+/** `beside`: the stock and its trade are on the page too. `delayed`: the prices are old. */
+export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: TapeRow[]; shown?: string; beside: boolean; delayed: boolean; region: SimpleRegion }) {
   const { address } = useAccount();
   const { lang, t } = useLang();
   const text = t.simple.money;
@@ -102,7 +124,8 @@ export function SimpleMoney({ rows, shown, refresh, beside, delayed, region }: {
   const { ethBalance, refetchEth, ethFailed } = useEthBalance(true);
   const hasEth = ethBalance !== undefined && ethBalance > BigInt(0);
   const { ethUsd, failed: ethPriceFailed } = useEthPrice(hasEth);
-  const { trades, failed: tradesFailed } = useTrades(address, refresh);
+  const last = useLastTrade();
+  const { trades, failed: tradesFailed, pending } = useTrades(address, last);
 
   const reread = () => {
     void refetch();
@@ -116,11 +139,11 @@ export function SimpleMoney({ rows, shown, refresh, beside, delayed, region }: {
   }, []);
   // After a trade: now, and once more for a node that was a block behind.
   useEffect(() => {
-    if (!refresh) return;
+    if (!last) return;
     latest.current();
     const id = setTimeout(() => latest.current(), 5000);
     return () => clearTimeout(id);
-  }, [refresh]);
+  }, [last]);
 
   const read = (i: number) => (data?.[i]?.status === 'success' ? (data[i].result as bigint) : undefined);
   const usdc = read(0);
@@ -138,7 +161,7 @@ export function SimpleMoney({ rows, shown, refresh, beside, delayed, region }: {
     const price = row && !row.noMarket ? sharePrice(row) : null;
     const value = shares != null && price != null ? shares * price : null;
     const position = positions.get(stock.symbol);
-    const gain = position && value != null && !delayed && (trades?.length ?? 0) < MAX_WALLET_TRADES ? openProfit(position, held, value / (Number(held) / 10 ** stock.decimals), stock.decimals) : null;
+    const gain = position && value != null && !delayed && !pending && (trades?.length ?? 0) < MAX_WALLET_TRADES ? openProfit(position, held, value / (Number(held) / 10 ** stock.decimals), stock.decimals) : null;
     return [{ stock, shares, value, gain }];
   }).sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
 
@@ -148,8 +171,8 @@ export function SimpleMoney({ rows, shown, refresh, beside, delayed, region }: {
   const total = usdc === undefined || (ethValue === null && !unread) ? null : Number(usdc) / 1e6 + (ethValue ?? 0) + mine.reduce((sum, m) => sum + (m.value ?? 0), 0);
   const unpriced = mine.filter((m) => m.value == null).map((m) => simpleName(m.stock));
   // Every stock traded here, also those sold since; not until the balances are in, not at old prices, and not with one position
-  // unknown or the oldest trades cut off.
-  const gainKnown = data !== undefined && !unread && !delayed && trades !== null && trades.length < MAX_WALLET_TRADES && trades.some((x) => x.side === 'buy') && [...positions].every(([symbol, p]) => p !== null && (p.tokens === BigInt(0) || !mine.some((m) => m.stock.symbol === symbol && m.value == null)));
+  // unknown, the newest trade still missing or the oldest ones cut off.
+  const gainKnown = data !== undefined && !unread && !delayed && !pending && trades !== null && trades.length < MAX_WALLET_TRADES && trades.some((x) => x.side === 'buy') && [...positions].every(([symbol, p]) => p !== null && (p.tokens === BigInt(0) || !mine.some((m) => m.stock.symbol === symbol && m.value == null)));
   const gain = gainKnown ? [...positions.values()].reduce((sum, p) => sum + p!.realizedUsd, 0) + mine.reduce((sum, m) => sum + (m.gain ?? 0), 0) : null;
 
   return (

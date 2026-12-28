@@ -46,8 +46,6 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
   const [tape, setTape] = useState(initialTape);
   /** The stock whose trade is being prepared or is with the wallet. */
   const trading = useRef<string | null>(null);
-  /** Goes up when a trade here ends, so Home reads the balances and trades again. */
-  const [traded, setTraded] = useState(0);
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
   const asked = useSearchParams().get('do');
   const wantedSide: SwapSide | null = asked === 'buy' || asked === 'sell' ? asked : null;
@@ -104,7 +102,7 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
   return (
     <main className="simple-market" lang={lang} data-screen={screen}>
       <div className="simple-side">
-        {(wide || screen === 'home') && <SimpleMoney rows={tape.rows} shown={shown} refresh={traded} beside={wide} delayed={delayed} region={region} />}
+        {(wide || screen === 'home') && <SimpleMoney rows={tape.rows} shown={shown} beside={wide} delayed={delayed} region={region} />}
         <section className="simple-list" aria-labelledby="simple-stocks">
           <Link href="/" className="simple-back simple-to-home">
             <span aria-hidden="true">←</span> {text.home}
@@ -153,10 +151,6 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
           onTrading={(b) => {
             trading.current = b ? stock.symbol : null;
           }}
-          onTraded={() => {
-            noteTrade();
-            setTraded((n) => n + 1);
-          }}
         />
       ) : (
         shown && <p className="geo-note simple-stock">{text.noPrices}</p>
@@ -181,7 +175,7 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
   );
 }
 
-function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, onTrading, onTraded }: { stock: CbStock; row: TapeRow; tape: TapeResult; delayed: boolean; region: SimpleRegion; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void; onTraded: () => void }) {
+function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, onTrading }: { stock: CbStock; row: TapeRow; tape: TapeResult; delayed: boolean; region: SimpleRegion; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void }) {
   const { lang, t } = useLang();
   const text = t.simple;
   const name = simpleName(stock);
@@ -289,7 +283,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
                 side={side}
                 eligible={eligible}
                 onReview={() => setEligible(false)}
-                onTraded={onTraded}
+                onTraded={noteTrade}
                 onBusy={(b) => {
                   setSwapBusy(b);
                   onTrading(b);

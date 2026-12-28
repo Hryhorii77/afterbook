@@ -1,19 +1,19 @@
 // One-off (2026-12-28, plan task 9): fills in `tokens` on swaps logged before it was kept, read from each transaction's own
-// receipt, and lists every stock swap under its wallet. Safe to run twice,
-// and it repairs a wallet list a failed write missed. Run it right after the deploy that keeps `tokens`: until then an older
+// receipt, and `paidStock` on memes bought with a stock, and lists every stock swap under its wallet. Safe to run twice.
+// Run it right after the deploy that keeps `tokens`: until then an older
 // buy is missing from its wallet's list, and a profit can be wrong. It only reads unless given --write.
 //   npx tsx --conditions=react-server scripts/backfill-swap-tokens.mts [--write]     (with the site's environment loaded)
 import { decodeEventLog, getAddress, parseAbi, type Hex } from 'viem';
 import { getClient } from '../lib/market/quote';
 import { redis } from '../lib/server/redis';
-import { getStock, USDC } from '../lib/stocks/tokens';
+import { getStock, STOCKS, USDC } from '../lib/stocks/tokens';
 import { KYBER_ROUTER } from '../lib/swap/swap';
 import { indexForWallet, type SwapRecord } from '../lib/swap/swapLog';
 import { walletId } from '../lib/swap/testWallets';
 
 const write = process.argv.includes('--write');
 const SWAPPED = parseAbi(['event Swapped(address sender, address srcToken, address dstToken, address dstReceiver, uint256 spentAmount, uint256 returnAmount)']);
-const count = { swaps: 0, memes: 0, had: 0, filled: 0, unclear: 0 };
+const count = { swaps: 0, memes: 0, memesPaidWithStock: 0, had: 0, filled: 0, unclear: 0 };
 
 if (!redis) throw new Error('no store configured');
 const ids = await redis.zrange<string[]>('swaps', 0, -1);
@@ -25,6 +25,32 @@ for (const id of ids) {
   count.swaps++;
   if (record.source === 'meme') {
     count.memes++;
+    let paidStock = record.paidStock;
+    if (!paidStock) {
+      const receipt = await getClient().getTransactionReceipt({ hash: id.split(':')[0] as Hex });
+      const mine = receipt.logs.flatMap((l) => {
+        if (getAddress(l.address) !== KYBER_ROUTER) return [];
+        try {
+          const { args: a } = decodeEventLog({ abi: SWAPPED, data: l.data, topics: l.topics });
+          return walletId(a.sender) === record.wallet ? [a] : [];
+        } catch {
+          return [];
+        }
+      });
+      const stock = mine.length === 1 && STOCKS.find((s) => getAddress(s.tokenAddress) === getAddress(mine[0].srcToken));
+      if (mine.length !== 1) {
+        count.unclear++;
+        console.log('left alone:', id.slice(0, 12), record.symbol, `${mine.length} matching events`);
+      }
+      if (stock) {
+        paidStock = { symbol: stock.symbol, tokens: mine[0].spentAmount.toString() };
+        if (write) await redis.set(`swap:${id}`, { ...record, paidStock }, { keepTtl: true, xx: true });
+      }
+    }
+    if (paidStock) {
+      count.memesPaidWithStock++;
+      if (write) await indexForWallet({ ...record, paidStock }, id);
+    }
     continue;
   }
   if (record.tokens) count.had++;

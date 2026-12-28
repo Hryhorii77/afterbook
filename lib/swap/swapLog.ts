@@ -17,7 +17,7 @@ import { testWalletIds, walletId } from './testWallets';
 import { getClient } from '../market/quote';
 import { redis } from '../server/redis';
 import { decodeSwapCall, decodeSwapDesc, KYBER_ROUTER, paysEthExactly, MAX_MEME_SWAP_USD, MAX_SWAP_USD, type SwapTx } from './swap';
-import { USDC } from '../stocks/tokens';
+import { STOCKS, USDC } from '../stocks/tokens';
 import { MAX_WALLET_TRADES, type WalletTrade } from './profit';
 
 const KEY = (id: string) => `swap:${id.toLowerCase()}`;
@@ -128,6 +128,8 @@ export interface SwapRecord {
   /** Stocks only (2026-12-28; older swaps were filled in once by scripts/backfill-swap-tokens.mts): the stock tokens bought
    *  or sold, raw units, for the wallet's profit or loss. */
   tokens?: string;
+  /** A meme bought with a stock (2026-12-28): the stock and the raw tokens spent. They leave the wallet's position. */
+  paidStock?: { symbol: string; tokens: string };
   amountOut?: string;
   quotedOut?: string;
   minOut?: string;
@@ -326,11 +328,13 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
       reason = 'that build was already counted';
       continue;
     }
+    // Listed under its wallet first: a failure here fails the report, and the browser's retry puts it right. The other way
+    // round, the retry would find the record and stop, and Home would miss this swap for good.
+    await indexForWallet(checked.record, id);
     const created = await redis.set(KEY(id), checked.record, { nx: true, ex: TTL_S });
     if (created) {
       await redis.zadd(INDEX, { score: checked.record.at, member: id });
       duplicate = false;
-      await indexForWallet(checked.record, id).catch((err) => console.error('[swapLog] wallet index', err instanceof Error ? err.message : err));
       // A plan link's buy: listed under that plan for its receipts, only when the plan exists, listed this stock and
       // the buy is within its amount (review of #234: off-plan buys can't push real receipts out of the 50 kept).
       // Bookkeeping: a failure here only loses the receipt.
@@ -350,15 +354,16 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
   return records.length ? { ok: true, records, duplicate } : { ok: false, reason };
 }
 
-/** Lists a stock swap under its wallet, for as long as the swap's own record is kept. Memes are left out: Simple doesn't
- *  show them, and they would use up the list. */
-export async function indexForWallet(record: Pick<SwapRecord, 'wallet' | 'at' | 'source'>, id: string): Promise<void> {
-  if (!redis || record.source === 'meme') return;
+/** Lists a stock swap under its wallet, for as long as the swap's own record is kept. A meme
+ *  counts only when a stock paid for it: Simple doesn't show memes, and they would use up the list. */
+export async function indexForWallet(record: Pick<SwapRecord, 'wallet' | 'at' | 'source' | 'paidStock'>, id: string): Promise<void> {
+  if (!redis || (record.source === 'meme' && !record.paidStock)) return;
   const key = WALLET_INDEX(record.wallet);
   await redis.pipeline().zadd(key, { score: record.at, member: id }).zremrangebyscore(key, 0, Date.now() - TTL_S * 1000).expire(key, TTL_S).exec();
 }
 
-/** One wallet's logged stock trades, newest first, at most the latest 500 (two Redis requests). Null without a store. */
+/** One wallet's logged stock trades, newest first, at most the latest 500 (two Redis requests). A stock spent on a
+ *  meme is a sale of that stock. Null without a store. */
 export async function walletTrades(address: string): Promise<WalletTrade[] | null> {
   if (!redis) return null;
   const ids = await redis.zrange<string[]>(WALLET_INDEX(walletId(address)), 0, MAX_WALLET_TRADES - 1, { rev: true });
@@ -366,7 +371,7 @@ export async function walletTrades(address: string): Promise<WalletTrade[] | nul
   const records = await redis.mget<(SwapRecord | null)[]>(...ids.map(KEY));
   return records
     .filter((r): r is SwapRecord => !!r)
-    .map((r) => ({ hash: r.hash.split(':')[0], at: r.at, symbol: r.symbol, side: r.side, usd: r.usd, tokens: r.tokens ?? null }));
+    .map((r) => ({ hash: r.hash.split(':')[0], at: r.at, symbol: r.paidStock?.symbol ?? r.symbol, side: r.paidStock ? 'sell' : r.side, usd: r.usd, tokens: r.paidStock?.tokens ?? r.tokens ?? null }));
 }
 
 interface SwappedLog {
@@ -429,7 +434,8 @@ async function checkRouterCall(
       return { ok: false, reason: 'not the meme buy Afterbook built' };
     }
     const usd = Math.min(built.amountInUsd, MAX_MEME_SWAP_USD);
-    return { ok: true, built: builtData, record: { hash: id, at, symbol: `meme:${built.symbol}`, side: 'buy', usd, feeBps: 0, feeUsd: 0, wallet: walletId(call.account), source: 'meme' } };
+    const paid = STOCKS.find((s) => getAddress(s.tokenAddress) === desc.srcToken);
+    return { ok: true, built: builtData, record: { hash: id, at, symbol: `meme:${built.symbol}`, side: 'buy', usd, feeBps: 0, feeUsd: 0, wallet: walletId(call.account), source: 'meme', ...(paid ? { paidStock: { symbol: paid.symbol, tokens: ran.spentAmount.toString() } } : {}) } };
   }
   const swap = decodeSwapCall(call.input);
   if (!swap || swap.recipient !== getAddress(built.account)) return { ok: false, reason: 'not a tracked stock swap' };
