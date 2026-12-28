@@ -3,7 +3,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useAccount } from 'wagmi';
 import { isRestoringWallet, onWalletStatus } from '@/lib/wallet/wagmiConfig';
-import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { SimpleRegion } from '@/lib/mode';
 import type { TapeResult } from '@/lib/market/tape';
 import { useLang } from '../layout/Lang';
@@ -25,7 +24,7 @@ function useWalletKnown(): boolean {
 
 // Every Simple page (lib/mode.ts). With no wallet: the start screen. With one: the stocks, `symbol` open. The total and
 // "My stocks" come with plan task 9.
-export function SimpleHome({ passkey, region, initialTape, symbol }: { passkey: PasskeyName; region: SimpleRegion; initialTape: TapeResult; symbol?: string }) {
+export function SimpleHome({ region, initialTape, symbol }: { region: SimpleRegion; initialTape: TapeResult; symbol?: string }) {
   const { address } = useAccount();
   const known = useWalletKnown();
   const { lang, t } = useLang();
@@ -37,6 +36,6 @@ export function SimpleHome({ passkey, region, initialTape, symbol }: { passkey: 
         </p>
       </main>
     );
-  if (!address) return <StartScreen passkey={passkey} region={region} />;
-  return <SimpleMarket initialTape={initialTape} symbol={symbol} region={region} passkey={passkey} />;
+  if (!address) return <StartScreen region={region} />;
+  return <SimpleMarket initialTape={initialTape} symbol={symbol} region={region} />;
 }

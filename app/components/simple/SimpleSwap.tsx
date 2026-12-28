@@ -7,7 +7,6 @@ import { USDC, type CbStock } from '@/lib/stocks/tokens';
 import type { TapeRow } from '@/lib/market/tape';
 import { MAX_SWAP_USD } from '@/lib/swap/swapConstants';
 import { SLIPPAGE_BPS, type SwapQuote, type SwapSide } from '@/lib/swap/swap';
-import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { Strings } from '@/lib/i18n/en';
 import { usd, usdExact } from '@/lib/format';
 import { simpleName } from '@/lib/stocks/simpleStocks';
@@ -74,7 +73,6 @@ export function SimpleSwap({
   check,
   delayed,
   side,
-  passkey,
   eligible,
   eligibility,
   onReview,
@@ -87,7 +85,6 @@ export function SimpleSwap({
   /** The prices on the page are old, so no cost can be worked out from them. */
   delayed: boolean;
   side: SwapSide;
-  passkey: PasskeyName;
   /** The legal tick box, kept by the page (it locks it while `onBusy` is true), shown at the last step. */
   eligible: boolean;
   eligibility: React.ReactNode;
@@ -279,7 +276,6 @@ export function SimpleSwap({
     if (p === 'ETH') void refetchEth();
     if (said === text.ethPriceFailed) reset();
   };
-  const confirmLabel = isBaseAccount && passkey === 'faceId' ? text.confirmFaceId[side] : isBaseAccount && passkey === 'fingerprint' ? text.confirmFingerprint[side] : buying ? text.buyName(name) : text.sellName(name);
   const said = error && words(error);
   const costOf = (q: SwapQuote) => (beside.delayed ? null : tradeCostUsd(q, stock, beside.row, beside.minFeeUsd));
   const costText = (q: SwapQuote) => {
@@ -354,7 +350,7 @@ export function SimpleSwap({
               sent.current = false;
               void confirm();
             }} disabled={busy !== null || !eligible}>
-            {busy ? text.busy[busy as keyof typeof text.busy] : confirmLabel}
+            {busy ? text.busy[busy as keyof typeof text.busy] : text[side]}
           </button>
           <button type="button" className="btn btn-secondary simple-wide-btn" onClick={() => setReview(null)} disabled={busy !== null}>
             {text.change}

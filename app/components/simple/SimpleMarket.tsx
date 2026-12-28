@@ -11,7 +11,6 @@ import { getStock, type CbStock } from '@/lib/stocks/tokens';
 import { simpleName, simpleStocks } from '@/lib/stocks/simpleStocks';
 import { priceCheck, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
 import { simpleStockPath, type SimpleRegion } from '@/lib/mode';
-import type { PasskeyName } from '@/lib/wallet/passkeyName';
 import type { SwapSide } from '@/lib/swap/swap';
 import type { Lang } from '@/lib/i18n/lang';
 import { usd } from '@/lib/format';
@@ -40,7 +39,7 @@ function localTime(at: Date, lang: Lang, day: boolean): string {
   return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { ...(day ? { weekday: 'short' as const } : {}), hour: '2-digit', minute: '2-digit' }).format(at);
 }
 
-export function SimpleMarket({ initialTape, symbol, region, passkey }: { initialTape: TapeResult; symbol?: string; region: SimpleRegion; passkey: PasskeyName }) {
+export function SimpleMarket({ initialTape, symbol, region }: { initialTape: TapeResult; symbol?: string; region: SimpleRegion }) {
   const { lang, t } = useLang();
   const text = t.simple;
   const [tape, setTape] = useState(initialTape);
@@ -140,7 +139,6 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
           tape={tape}
           delayed={delayed}
           region={region}
-          passkey={passkey}
           wantedSide={wantedSide}
           wide={wide}
           onTrading={(b) => {
@@ -154,7 +152,7 @@ export function SimpleMarket({ initialTape, symbol, region, passkey }: { initial
   );
 }
 
-function StockAndTrade({ stock, row, tape, delayed, region, passkey, wantedSide, wide, onTrading }: { stock: CbStock; row: TapeRow; tape: TapeResult; delayed: boolean; region: SimpleRegion; passkey: PasskeyName; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void }) {
+function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, onTrading }: { stock: CbStock; row: TapeRow; tape: TapeResult; delayed: boolean; region: SimpleRegion; wantedSide: SwapSide | null; wide: boolean; onTrading: (busy: boolean) => void }) {
   const { lang, t } = useLang();
   const text = t.simple;
   const name = simpleName(stock);
@@ -260,7 +258,6 @@ function StockAndTrade({ stock, row, tape, delayed, region, passkey, wantedSide,
                 check={check}
                 delayed={delayed}
                 side={side}
-                passkey={passkey}
                 eligible={eligible}
                 onReview={() => setEligible(false)}
                 onBusy={(b) => {

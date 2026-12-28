@@ -1,4 +1,4 @@
-import { cookies, headers } from 'next/headers';
+import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getTape } from '@/lib/market/tape';
@@ -6,7 +6,6 @@ import { getGeoInfo } from '@/lib/server/geo';
 import { findStock } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { MODE_COOKIE, parseMode, simpleRegion, simpleStockPath } from '@/lib/mode';
-import { passkeyName } from '@/lib/wallet/passkeyName';
 import { ModeSync } from '@/app/components/layout/Mode';
 import { SimpleHome } from '@/app/components/simple/SimpleHome';
 
@@ -32,7 +31,7 @@ export default async function SimpleStockPage({ params }: PageProps) {
   return (
     <>
       <ModeSync mode={mode} />
-      <SimpleHome passkey={passkeyName((await headers()).get('user-agent'))} region={simpleRegion(geo)} initialTape={tape} symbol={stock.symbol} />
+      <SimpleHome region={simpleRegion(geo)} initialTape={tape} symbol={stock.symbol} />
     </>
   );
 }
