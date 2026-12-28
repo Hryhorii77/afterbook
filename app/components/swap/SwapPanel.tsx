@@ -14,7 +14,7 @@ import { useShareRatio } from './useShareRatio';
 import { quoteTokenUsd, shareNoteText, sharesText } from '@/lib/stocks/shareRatio';
 import { SlippageControl, useSlippage } from './slippage';
 import { ethAfterReserve, ethBuysEnabled, NATIVE_ETH } from '@/lib/swap/ethPay';
-import { NETWORK_FEE_NOTE, USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
+import { LITTLE_USDC_NOTE, NETWORK_FEE_NOTE, USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { useEthBalance, useEthReserve } from './useEthPay';
 
@@ -295,6 +295,7 @@ export function SwapPanel({
       {ethTooLittle && !feeInUsdc && !ethShort && (
         <p className="geo-note">There isn&apos;t enough ETH here to buy with and still pay the network fee (about {fmt(ethReserve, 18, 6)} ETH).</p>
       )}
+      {payEth && paysFeeInUsdc && !feeInUsdc && amountIn !== null && tokenBalance !== undefined && tokenBalance > BigInt(0) && <p className="geo-note">{LITTLE_USDC_NOTE}</p>}
       {side === 'buy' && !payEth && paysFeeInUsdc && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance) && (
         <p className="geo-note">{FEE_RESERVE_NOTE}</p>
       )}

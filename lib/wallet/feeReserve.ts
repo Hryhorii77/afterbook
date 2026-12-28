@@ -16,5 +16,8 @@ export const leavesNoFeeRoom = (spend: bigint, balance: bigint) => spend > BigIn
 
 export const FEE_RESERVE_NOTE = 'Base Account usually takes its network fee in USDC from this wallet: leave about $0.05 of USDC so this can go through.';
 
+/** Paying with ETH while holding a few cents of USDC: which of the two pays the fee isn't known. */
+export const LITTLE_USDC_NOTE = 'This wallet holds less than $0.05 of USDC. If Base Account takes its network fee from that and it isn’t enough, the buy won’t go through: add a little USDC and try again.';
+
 /** Which coin the network fee is paid in, the same sentence on every panel. */
 export const NETWORK_FEE_NOTE = 'Network fees are paid in ETH on Base. Base Account usually takes them in USDC, or in ETH if you have no USDC.';
