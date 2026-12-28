@@ -116,8 +116,8 @@ export function SimpleSwap({
   // Also read when the USDC is too little: the ETH may be enough, and is then offered.
   const { ethUsd, failed: ethPriceFailed } = useEthPrice(payEth || (ethAllowed && usdcShort && !!ethBalance));
   const [wei, setWei] = useState<bigint | null>(null);
-  /** The account whose "All" in ETH was tapped: the ETH then stays as it is and its dollars follow the price. */
-  const [allEthOf, setAllEthOf] = useState<string | null>(null);
+  /** The account and balance whose "All" in ETH was tapped: the ETH then stays as it is and its dollars follow the price. */
+  const [allEthOf, setAllEthOf] = useState<{ account?: string; balance?: bigint } | null>(null);
   // The amount in dollars, typed or tapped. A sale's `part` is the tokens it stands for (`percent` only when
   // a part was tapped: typed dollars stay as typed, even when they are all of it).
   const [dollars, setDollars] = useState('');
@@ -202,12 +202,13 @@ export function SimpleSwap({
     setPart(null);
     setDollars('');
   }, [busy, partGone]);
+  const allEthGone = allEthOf !== null && (allEthOf.account !== address || allEthOf.balance !== ethBalance);
   useEffect(() => {
-    if (busy !== null || !allEthOf || allEthOf === address) return;
+    if (busy !== null || !allEthGone) return;
     setAllEthOf(null);
     setWei(null);
     setDollars('');
-  }, [busy, allEthOf, address]);
+  }, [busy, allEthGone]);
   // The box and the amount behind it stay the same money as the price moves or comes back after a gap: typed dollars get a
   // new amount, a tapped part gets new dollars. Never under a card or a trade, nor for a part just
   // cleared above.
@@ -215,7 +216,7 @@ export function SimpleSwap({
     if (review || busy !== null) return;
     if (payEth && ethUsd && wei && allEthOf) {
       const next = (centsOf(wei, ethUsd, 18) / 100).toFixed(2);
-      if (allEthOf === address && next !== dollars) setDollars(next);
+      if (!allEthGone && next !== dollars) setDollars(next);
     } else if (payEth && ethUsd && dollars) {
       const next = rawForUsd(dollars, ethUsd, 18);
       if (next !== wei && (wei === null || offTyped(wei, dollars, ethUsd, 18))) setWei(next);
@@ -228,7 +229,7 @@ export function SimpleSwap({
       const next = sellForUsd(dollars, tokenUsd, part.of, stock.decimals);
       if (next !== null && next !== part.raw) setPart({ ...part, raw: next });
     }
-  }, [review, busy, payEth, ethUsd, dollars, wei, allEthOf, address, part, partGone, tokenUsd, stock.decimals]);
+  }, [review, busy, payEth, ethUsd, dollars, wei, allEthOf, allEthGone, part, partGone, tokenUsd, stock.decimals]);
   // The prices the card was built beside: its quote stands still, so its cost must not move with the live price.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cardRow = useMemo(() => ({ row, delayed }), [review]);
@@ -403,7 +404,7 @@ export function SimpleSwap({
                       onClick={() => {
                         typeDollars(Number.isInteger(amount) ? String(amount) : amount.toFixed(2));
                         // At the cap the dollars are the limit, so they stay and the ETH follows, as when typed.
-                        if (n === 'all' && payEth && ethCents !== maxEthCents) setAllEthOf(address ?? null);
+                        if (n === 'all' && payEth && ethCents !== maxEthCents) setAllEthOf({ account: address, balance: ethBalance });
                       }}
                       disabled={busy !== null || (payEth && !ethUsd)}
                     >
