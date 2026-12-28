@@ -14,7 +14,7 @@ import { useShareRatio } from './useShareRatio';
 import { quoteTokenUsd, shareNoteText, sharesText } from '@/lib/stocks/shareRatio';
 import { SlippageControl, useSlippage } from './slippage';
 import { ethAfterReserve, ethBuysEnabled, NATIVE_ETH } from '@/lib/swap/ethPay';
-import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
+import { NETWORK_FEE_NOTE, USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { useEthBalance, useEthReserve } from './useEthPay';
 
@@ -109,8 +109,8 @@ export function SwapPanel({
   const { quote, quoteError, clearQuote } = useLiveQuote(amountKey && !(noMarket && side === 'buy') ? `/api/swap/quote?symbol=${stock.symbol}&side=${side}&amountIn=${amountKey}${payEth ? '&payWith=ETH' : ''}` : null);
   // What Max keeps back for the fee when paying with ETH, from this route's gas and today's fees.
   const ethReserve = useEthReserve(payEth, routeGasOf(quote?.routeGas));
-  // Notes only, never a block: the dry run and the wallet decide. A Base Account wallet (`paysFeeInUsdc`, below) pays its
-  // fee in USDC, so for it the ETH reserve note is replaced by the USDC one.
+  // Notes only, never a block: the dry run and the wallet decide. A Base Account wallet (`paysFeeInUsdc`, below) usually pays
+  // its fee in USDC, so it sees the ETH notes only when it holds too little USDC for that (`feeInUsdc`): then it may pay in ETH.
   const ethShort = payEth && amountIn !== null && balance !== undefined && amountIn <= balance && amountIn + ethReserve > balance;
   const ethTooLittle = payEth && balance !== undefined && balance > BigInt(0) && ethAfterReserve(balance, ethReserve) === BigInt(0);
 
@@ -156,6 +156,7 @@ export function SwapPanel({
     },
   });
 
+  const feeInUsdc = paysFeeInUsdc && !(payEth && tokenBalance !== undefined && tokenBalance < USDC_FEE_RESERVE_RAW);
   useBusySignal(busy !== null, onBusy);
 
   // Reset when the stock or direction changes; a review is only valid for what it was built for.
@@ -268,7 +269,7 @@ export function SwapPanel({
         <button
           type="button"
           className="btn btn-secondary"
-          // Base Account (one signature or two steps, /rules included) takes its network fee in USDC: a USDC buy leaves a few cents.
+          // Base Account (one signature or two steps, /rules included) usually takes its network fee in USDC: a USDC buy leaves a few cents.
           onClick={() =>
             balance !== undefined &&
             setAmount(
@@ -286,16 +287,13 @@ export function SwapPanel({
         )}
       </div>
       {overBalance && <p className="geo-note">That is more {inToken.symbol} than your wallet holds on Base.</p>}
-      {ethShort && !paysFeeInUsdc && (
+      {ethShort && !feeInUsdc && (
         <p className="geo-note">
           That leaves less than {fmt(ethReserve, 18, 6)} ETH for the network fee, so your wallet may not be able to send it. Max keeps that much back.
         </p>
       )}
-      {ethTooLittle && !paysFeeInUsdc && !ethShort && (
+      {ethTooLittle && !feeInUsdc && !ethShort && (
         <p className="geo-note">There isn&apos;t enough ETH here to buy with and still pay the network fee (about {fmt(ethReserve, 18, 6)} ETH).</p>
-      )}
-      {payEth && paysFeeInUsdc && tokenBalance !== undefined && tokenBalance < USDC_FEE_RESERVE_RAW && (
-        <p className="geo-note">Base Account takes its network fee in USDC, even when you pay with ETH: keep about $0.05 of USDC in this wallet so the buy can go through.</p>
       )}
       {side === 'buy' && !payEth && paysFeeInUsdc && amountIn !== null && balance !== undefined && leavesNoFeeRoom(amountIn, balance) && (
         <p className="geo-note">{FEE_RESERVE_NOTE}</p>
@@ -343,8 +341,7 @@ export function SwapPanel({
               <>
                 No approval: the ETH goes with the swap itself, in one signature. The transaction is set to expire about five minutes after it is
                 built. Before your wallet opens, a card over 30 seconds old gets a fresh price with its limits checked again, and the swap is tried on
-                Base without sending it (when the network allows); one that would fail isn&apos;t sent. Network fees are paid in ETH on Base, or in USDC
-                with Base Account.
+                Base without sending it (when the network allows); one that would fail isn&apos;t sent. {NETWORK_FEE_NOTE}
               </>
             ) : batched ? (
               <>
@@ -360,8 +357,7 @@ export function SwapPanel({
             {review.quote.payWith !== 'ETH' && (
               <>
                 {' '}
-                Before your wallet opens, the swap is tried on Base without sending it (when the network allows), and one that would fail isn&apos;t sent.
-                Network fees are paid in ETH on Base, or in USDC with Base Account.
+                Before your wallet opens, the swap is tried on Base without sending it (when the network allows), and one that would fail isn&apos;t sent. {NETWORK_FEE_NOTE}
               </>
             )}
           </p>

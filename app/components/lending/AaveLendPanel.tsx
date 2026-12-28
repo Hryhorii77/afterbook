@@ -21,6 +21,7 @@ import { useNotify } from '../notifications/notify';
 import { afterFeeReserve, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
+import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
 
 // Lend USDC into Aave V4's Equities pool through the MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Two actions:
@@ -134,7 +135,7 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
   const withdrawRaw = tab === 'withdraw' ? parseAmount(withdrawText, 6) ?? ZERO : ZERO;
   const maxDeposit = (() => {
     const cap = BigInt(MAX_LEND_USD) * BigInt(1e6);
-    // One signature (Base Account) takes its network fee in USDC from this wallet: leave a few cents.
+    // One signature (Base Account) usually takes its network fee in USDC from this wallet: leave a few cents.
     const spendable = wallet.canBatch ? afterFeeReserve(balance) : balance;
     return spendable < cap ? spendable : cap;
   })();
@@ -318,7 +319,7 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
           : 'One transaction. '}
         The rate changes with how much is borrowed. Withdrawals can wait if borrowers have drawn most of the pool, and if a loan&apos;s
         stock can&apos;t be sold in time when its price falls (prices can stop updating while the stock market is closed), lenders can
-        lose part of what they lent. Network fees are paid in ETH on Base, or in USDC with Base Account.
+        lose part of what they lent. {NETWORK_FEE_NOTE}
       </p>
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
       {done && (

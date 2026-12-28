@@ -15,6 +15,7 @@ import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
 import { ACCOUNT_CHANGED, afterFeeReserve, BATCH_FAILED, FEE_RESERVE_NOTE, leavesNoFeeRoom, SWAP_CANCELLED, buildSwap, parseAmount, useBusySignal, useSwapWallet, useTokenBalance, useTxRun } from '../swap/useSwapWallet';
 import { GetUsdcGuide } from '../swap/GetUsdcGuide';
 import { SlippageControl, useSlippage } from '../swap/slippage';
+import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
 
 // Buy a /build basket in one go: one USDC amount, split by the basket's weights, one KyberSwap swap
 // per stock. Every leg is built and checked by the server exactly like a single swap (lib/swap/swap.ts);
@@ -438,7 +439,7 @@ export function BasketBuyPanel({
           }}
           disabled={busy !== null}
         />
-        {/* Base Account takes its network fee in USDC from this wallet: Max leaves a few cents (lib/wallet/feeReserve.ts). */}
+        {/* Base Account usually takes its network fee in USDC from this wallet: Max leaves a few cents (lib/wallet/feeReserve.ts). */}
         <button type="button" className="btn btn-secondary" onClick={() => balance !== undefined && setAmount(formatUnits(wallet.canBatch ? afterFeeReserve(balance) : balance, USDC.decimals))} disabled={busy !== null || !balance}>
           Max
         </button>
@@ -494,13 +495,13 @@ export function BasketBuyPanel({
             <p className="geo-note">
               You sign once. Your wallet gets one batch: approve exactly {fmt(reviewTotal, USDC.decimals, 2)} USDC for this router (left out if it already can), then{' '}
               {legCount} {legCount === 1 ? 'swap' : 'swaps'}, one per stock. After a minute the prices are fetched again before you sign, and the batch is only sent if
-              every stock still gets at least the amount above. It goes through together or not at all. Network fees are paid in USDC with Base Account (in ETH with other wallets).
+              every stock still gets at least the amount above. It goes through together or not at all. {NETWORK_FEE_NOTE}
             </p>
           ) : (
             <p className="geo-note">
               Your wallet asks to approve exactly {fmt(reviewTotal, USDC.decimals, 2)} USDC for this router (skipped if it already can), then for {legCount} {legCount === 1 ? 'swap' : 'swaps'},
               one per stock. Each is rebuilt just before you sign it and is only sent if you still get at least the amount above. If one stops, you keep what
-              was already bought and can buy the rest. Network fees are paid in ETH on Base, or in USDC with Base Account.
+              was already bought and can buy the rest. {NETWORK_FEE_NOTE}
             </p>
           )}
           <div className="basket-row">

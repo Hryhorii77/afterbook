@@ -1,6 +1,7 @@
-// The USDC a Base Account wallet should keep for its network fee (2026-11-25): Base Account takes the fee in USDC
-// from the same wallet after the calls run, on one-signature and two-step sends alike, so spending the whole
+// The USDC a Base Account wallet should keep for its network fee (2026-11-25): Base Account usually takes the fee in
+// USDC from the same wallet after the calls run, on one-signature and two-step sends alike, so spending the whole
 // balance can pass the dry run and still fail. About 1–2 cents a transaction on 2026-11-24; 5 cents leaves room.
+// With no USDC it paid the fee in ETH (owner's trades, 2026-12-28); how it picks isn't documented.
 // Pure, for the panels and the tests.
 
 /** 0.05 USDC (raw, 6 decimals). */
@@ -13,4 +14,7 @@ export const afterFeeReserve = (balance: bigint) => (balance > USDC_FEE_RESERVE_
  *  has its own message). */
 export const leavesNoFeeRoom = (spend: bigint, balance: bigint) => spend > BigInt(0) && spend <= balance && spend + USDC_FEE_RESERVE_RAW > balance;
 
-export const FEE_RESERVE_NOTE = 'Base Account takes its network fee in USDC from this wallet: leave about $0.05 of USDC so this can go through.';
+export const FEE_RESERVE_NOTE = 'Base Account usually takes its network fee in USDC from this wallet: leave about $0.05 of USDC so this can go through.';
+
+/** Which coin the network fee is paid in, the same sentence on every panel. */
+export const NETWORK_FEE_NOTE = 'Network fees are paid in ETH on Base. Base Account usually takes them in USDC, or in ETH if you have no USDC.';

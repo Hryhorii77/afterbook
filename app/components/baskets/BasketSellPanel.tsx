@@ -15,6 +15,7 @@ import { basketSellBatchCalls } from '@/lib/swap/basketBatch';
 import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
 import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { SlippageControl, useSlippage } from '../swap/slippage';
+import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
 
 // Sell a /build basket: a share of whatever the wallet holds of each of its stocks, one KyberSwap
 // swap per stock back to USDC. The mirror of BasketBuyPanel with one difference: each stock is a
@@ -381,14 +382,13 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
             <p className="geo-note">
               You sign once. Your wallet gets one batch: for each stock, approve exactly the amount above for this router (left out if it already can),
               then its swap to USDC: {n} stock{n === 1 ? '' : 's'}. After a minute the prices are fetched again before you sign, and the batch is only sent if
-              every stock still returns at least the USDC above. It goes through together or not at all. Network fees are paid in USDC with Base
-              Account (in ETH with other wallets).
+              every stock still returns at least the USDC above. It goes through together or not at all. {NETWORK_FEE_NOTE}
             </p>
           ) : (
             <p className="geo-note">
               For each stock your wallet asks to approve exactly the amount above for this router (skipped if it already can), then for the swap: up to{' '}
               {n * 2} requests. Each swap is rebuilt just before you sign it and is only sent if you still get at least the USDC above. If one stops, you keep
-              the USDC from what was already sold and can sell the rest. Network fees are paid in ETH on Base, or in USDC with Base Account.
+              the USDC from what was already sold and can sell the rest. {NETWORK_FEE_NOTE}
             </p>
           )}
           <div className="basket-row">
