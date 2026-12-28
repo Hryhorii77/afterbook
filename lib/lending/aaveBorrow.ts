@@ -22,9 +22,12 @@ export const AAVE_MAG7_SPOKE = '0x17905Db0e4A3514467539956c084180616AE7B8D' as c
 
 /** Largest USDC borrow per action (owner, 2026-11-03: same as a swap). */
 export const MAX_BORROW_USD = 25_000;
-/** "Max" stops this far short of the protocol limit (owner: borrow up to the protocol limit), only so
- *  the transaction does not revert on a price tick or a few minutes of interest before it is mined. */
-export const LIMIT_MARGIN = 0.005;
+/** The lowest health a borrow or withdrawal here may leave (owner's plan, 2026-12-28; Aave liquidates below 1.0): 1.5, a
+ *  fall of about a third in the collateral, or 1.25 (about a fifth) for someone who ticks "Higher risk". Never lower. */
+export const SAFE_HEALTH = 1.5;
+export const RISKY_HEALTH = 1.25;
+/** "Max" aims this far above that health, so a price tick or interest before signing doesn't put it under. */
+export const LIMIT_MARGIN = 0.002;
 /** A full repay approves the debt plus this share (about a day of interest at today's ~3.6%) plus one
  *  unit, because interest accrues between the read and the block; repay pulls only what is owed. */
 export const REPAY_ALL_BUFFER_BPS = 1;
@@ -116,26 +119,26 @@ export function withChange(pos: AavePosition, change: { reserveId?: number; addR
   return { collateral, debtRaw: debt > BigInt(0) ? debt : BigInt(0), usdcPriceUsd: pos.usdcPriceUsd };
 }
 
-/** Most USDC (raw) this position can borrow now: the protocol limit less LIMIT_MARGIN, at most
- *  MAX_BORROW_USD and what the pool has left. */
-export function maxBorrowRaw(pos: AavePosition, poolLiquidityUsd: number): bigint {
+/** Most USDC (raw) this position can borrow with its health still at least `minHealth`, at most MAX_BORROW_USD and
+ *  what the pool has left. */
+export function maxBorrowRaw(pos: AavePosition, poolLiquidityUsd: number, minHealth: number): bigint {
   // Room in USD value, turned into USDC at the oracle's USDC price (Aave values new debt at it too).
-  const room = (borrowPowerUsd(pos) * (1 - LIMIT_MARGIN) - debtUsd(pos)) / (pos.usdcPriceUsd ?? 1);
+  const room = (borrowPowerUsd(pos) / minHealth - debtUsd(pos)) / (pos.usdcPriceUsd ?? 1);
   const usdc = Math.min(room, MAX_BORROW_USD, poolLiquidityUsd);
   return usdc > 0 ? BigInt(Math.floor(usdc * 1e6)) : BigInt(0);
 }
 
-/** Most of one stock (raw) that can be withdrawn while the position stays within the limit. */
-export function maxWithdrawRaw(pos: AavePosition, reserveId: number): bigint {
+/** Most of one stock (raw) that can be withdrawn with the position's health still at least `minHealth`. */
+export function maxWithdrawRaw(pos: AavePosition, reserveId: number, minHealth: number): bigint {
   const c = pos.collateral.find((x) => x.reserve.reserveId === reserveId);
   if (!c || c.suppliedRaw === BigInt(0)) return BigInt(0);
   const debt = debtUsd(pos);
   if (debt === 0 || !c.enabled) return c.suppliedRaw;
   const perToken = c.priceUsd * c.reserve.collateralFactor;
   if (perToken <= 0) return BigInt(0);
-  const spareUsd = borrowPowerUsd(pos) * (1 - LIMIT_MARGIN) - debt;
+  const spareUsd = borrowPowerUsd(pos) - debt * minHealth;
   if (spareUsd <= 0) return BigInt(0);
-  const tokens = spareUsd / (1 - LIMIT_MARGIN) / perToken;
+  const tokens = spareUsd / perToken;
   const raw = BigInt(Math.floor(tokens * 10 ** c.reserve.decimals));
   return raw < c.suppliedRaw ? raw : c.suppliedRaw;
 }

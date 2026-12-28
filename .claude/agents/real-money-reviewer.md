@@ -323,9 +323,11 @@ check passes, say so in one short line; do not pad.
   from the page's, or when the wallet has debt in another asset on the spoke
   (only USDC debt is modelled); debt is valued at the spoke oracle's USDC
   price, as Aave does; borrow is capped at `MAX_BORROW_USD` and the pool's free
-  USDC, and "Max" stays `LIMIT_MARGIN` under the protocol limit (owner chose
-  the protocol limit; widening past it or removing the region/eligibility
-  gate is a finding). A new spoke function or ABI change needs the deployed
+  USDC, and a borrow or withdrawal, typed or "Max", leaves the health at
+  `SAFE_HEALTH` (1.5) or more, `RISKY_HEALTH` (1.25) only with "Higher risk"
+  ticked, checked again on a fresh read before the wallet is asked
+  (`checkHealthNow`, 2026-12-28); lowering either, or removing the
+  region/eligibility gate, is a finding. A new spoke function or ABI change needs the deployed
   source re-checked (the `verify-deployed-contract-version` skill).
 - In-app Aave lending (`AaveLendPanel.tsx`, the lending part of
   `lib/lending/aaveBorrow.ts`): only the USDC reserve of the same spoke; the

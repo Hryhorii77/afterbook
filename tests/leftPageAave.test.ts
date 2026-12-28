@@ -31,8 +31,9 @@ const wallet = {
     if (switched) throw new Error('account changed');
   },
 };
-const send = (approval = true, standing: string | null = null) =>
+const send = (approval = true, standing: string | null = null, recheck?: () => Promise<void>) =>
   sendAaveTwoSteps({
+    recheck,
     wallet,
     client: { waitForTransactionReceipt: async () => (onReceipt(++receipts), { transactionHash: MINED }) } as never,
     address: ACCOUNT,
@@ -72,6 +73,25 @@ describe('Aave in two steps', () => {
       ['multicall', AAVE_MAG7_SPOKE, BUILDER_CODE_SUFFIX, 8453],
     ]);
     expect(asked[0].args).toEqual([AAVE_MAG7_SPOKE, BigInt(5)]);
+  });
+  it('checks again after the approval, and asks for nothing more when that check stops it', async () => {
+    const stop = async () => {
+      throw new Error('health too low');
+    };
+    expect((await failure(send(true, null, stop)))?.message).toBe('health too low');
+    expect(asked.map((c) => c.functionName)).toEqual(['approve']);
+    asked = [];
+    await send(true, null, async () => {});
+    expect(asked.map((c) => c.functionName)).toEqual(['approve', 'multicall']);
+  });
+  it('a check that fails after the person left says what a person who left is told', async () => {
+    const e = await failure(send(true, null, async () => {
+      left = true;
+      throw new Error('health too low');
+    }));
+    expect(e).toBeInstanceOf(LeftPageError);
+    expect(e?.message).toContain('Nothing was borrowed.');
+    expect(asked).toHaveLength(1);
   });
 
   it('asks for no approval when none is needed', async () => {

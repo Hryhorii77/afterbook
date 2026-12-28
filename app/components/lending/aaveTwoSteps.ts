@@ -26,6 +26,8 @@ export async function sendAaveTwoSteps(opts: {
   /** The token an earlier approval already covers, when the call takes it and so needs no new one. */
   standing?: string | null;
   call: { functionName: 'multicall' | 'repay' | 'supply' | 'withdraw'; args: readonly unknown[] };
+  /** Run again between the approval and the call, which can be minutes apart; it throws to stop there. */
+  recheck?: () => Promise<void>;
   /** What the panel says when the spoke call is known to have failed. */
   reverted: string;
   /** What didn't happen, for a person who left ("Nothing was borrowed."). */
@@ -50,6 +52,14 @@ export async function sendAaveTwoSteps(opts: {
       opts.setBusy('confirming');
       await waitOk(client, opts.address, hash, approvalReverted);
       approved = 'mined';
+      if (opts.recheck) {
+        opts.setBusy('check');
+        await opts.recheck().catch((e) => {
+          wallet.mustBeOnScreen();
+          wallet.mustBeSameAccount();
+          throw e;
+        });
+      }
     }
     opts.setBusy('sign');
     wallet.mustBeOnScreen();
