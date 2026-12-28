@@ -48,6 +48,8 @@ import { BASE_ACCOUNT_ID } from './StartScreen';
 
 const SELL_PARTS = [25, 50, 100];
 const MIN_BUY_CENTS = SIMPLE_MIN_BUY_USD * 100;
+/** About 1.5 cents (2026-12-28), when an approval and a swap took under half a cent. */
+const MIN_FEE_WEI = BigInt(10_000_000_000_000);
 const inUsdc = (raw: string | bigint) => `${usdcFigure(raw).slice(1)} USDC`;
 
 /** The swap steps' own English messages, in the person's language and Simple's words; null for any other. */
@@ -244,8 +246,11 @@ export function SimpleSwap({
   const cantAfford = buying && spendable !== undefined && spendable < MIN_BUY_CENTS;
   /** Base Account without the USDC for its fee: paying with ETH doesn't help then, so it isn't offered. */
   const noUsdcForFee = isBaseAccount && buying && balance !== undefined && balance < USDC_FEE_RESERVE_RAW;
+  /** Any other wallet without ETH for its fee: USDC doesn't help then either. Far under what "All" keeps back, which is six
+   *  times a usual fee: this only catches a wallet that really can't pay one. */
+  const noEthForFee = ethAllowed && !isBaseAccount && ethBalance !== undefined && ethBalance < MIN_FEE_WEI;
   const ethEnough = ethCents !== undefined && ethCents >= MIN_BUY_CENTS;
-  const other = !cantAfford ? null : payEth ? (usdcCents !== undefined && !usdcShort ? 'USDC' : null) : ethEnough && !noUsdcForFee ? 'ETH' : null;
+  const other = !cantAfford ? null : payEth ? (usdcCents !== undefined && !usdcShort && !noEthForFee ? 'USDC' : null) : ethEnough && !noUsdcForFee ? 'ETH' : null;
   const otherUnread = !payEth && !!ethBalance && !ethUsd && !ethPriceFailed;
   const choices = buyChoices(spendable);
   const pickPayWith = (p: 'USDC' | 'ETH') => {
@@ -426,10 +431,11 @@ export function SimpleSwap({
               </button>
             </>
           )}
+          {noEthForFee && !usdcShort && <p className="geo-note">{text.ethFee}</p>}
           {noUsdcForFee && (payEth || ethEnough) && <p className="geo-note">{text.ethFeeInUsdc}</p>}
           {quote && !overBalance && facts(quote)}
           {quoteError && amountKey && !belowMin && !overBalance && <p className="geo-note">{/limited to/.test(quoteError) ? text.tooBig(name) : text.priceFailed}</p>}
-          {cantAfford && !other && !otherUnread && balance !== undefined && address && busy === null && <AddUsdc address={address} refetch={() => (refetchBalance(), ethAllowed && refetchEth())} feeShort={centsOf(balance, 1, USDC.decimals) >= MIN_BUY_CENTS} />}
+          {cantAfford && !other && !otherUnread && !(payEth && !usdcShort) && balance !== undefined && address && busy === null && <AddUsdc address={address} refetch={() => (refetchBalance(), ethAllowed && refetchEth())} feeShort={centsOf(balance, 1, USDC.decimals) >= MIN_BUY_CENTS} />}
           {/* Also while a trade is with the wallet: buying with everything leaves a balance under the minimum. */}
           {(busy !== null || (!cantAfford && !nothing)) && (
             <button
