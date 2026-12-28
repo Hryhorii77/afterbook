@@ -99,6 +99,7 @@ export const en = {
       ethTooLittle: (min: string) => `Paying with ETH needs at least ${min} of ETH, plus a little for the network fee.`,
       otherCoin: (amount: string, coin: string) => `You have ${amount} in ${coin}.`,
       payWithCoin: (coin: string) => `Pay with ${coin}`,
+      ethUnread: 'We can’t read your ETH right now, and keep trying. If you have some, you can pay with it once we can.',
       ethFeeInUsdc: 'Your wallet takes the network fee in USDC, even when you pay with ETH: keep about 5 cents of USDC in it.',
       ethPriceFailed: 'The ETH price can’t be checked right now, so paying with ETH is paused. Try again in a moment, or pay with USDC.',
       youPay: 'You pay',

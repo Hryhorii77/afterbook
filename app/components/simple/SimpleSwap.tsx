@@ -107,7 +107,7 @@ export function SimpleSwap({
   const ethAllowed = ethBuysEnabled() && buying;
   const [payWith, setPayWith] = useState<'USDC' | 'ETH'>('USDC');
   const payEth = ethAllowed && payWith === 'ETH';
-  const { ethBalance, refetchEth } = useEthBalance(ethAllowed);
+  const { ethBalance, refetchEth, ethFailed } = useEthBalance(ethAllowed);
   // Base Account takes its network fee in USDC. Asked of the wallet itself, not of `canBatch`: other wallets batch too and
   // pay in ETH, and `canBatch` is false for Base Account as well until its capabilities are read, or if that fails.
   const isBaseAccount = connector?.id === BASE_ACCOUNT_ID;
@@ -251,7 +251,10 @@ export function SimpleSwap({
   const noEthForFee = ethAllowed && !isBaseAccount && ethBalance !== undefined && ethBalance < MIN_FEE_WEI;
   const ethEnough = ethCents !== undefined && ethCents >= MIN_BUY_CENTS;
   const other = !cantAfford ? null : payEth ? (usdcCents !== undefined && !usdcShort && !noEthForFee ? 'USDC' : null) : ethEnough && !noUsdcForFee ? 'ETH' : null;
-  const otherUnread = !payEth && !!ethBalance && !ethUsd && !ethPriceFailed;
+  // Too little USDC, and the ETH isn't known: wait for it before saying "Add money", and say so if it can't be read.
+  const ethUnknown = ethAllowed && !payEth && usdcShort && (ethBalance === undefined || (ethBalance > BigInt(0) && !ethUsd));
+  const ethUnreadable = ethUnknown && (ethBalance === undefined ? ethFailed : ethPriceFailed);
+  const otherUnread = ethUnknown && !ethUnreadable;
   const choices = buyChoices(spendable);
   const pickPayWith = (p: 'USDC' | 'ETH') => {
     if (p === payWith) return;
@@ -435,6 +438,8 @@ export function SimpleSwap({
           {noUsdcForFee && (payEth || ethEnough) && <p className="geo-note">{text.ethFeeInUsdc}</p>}
           {quote && !overBalance && facts(quote)}
           {quoteError && amountKey && !belowMin && !overBalance && <p className="geo-note">{/limited to/.test(quoteError) ? text.tooBig(name) : text.priceFailed}</p>}
+          {otherUnread && busy === null && <p className="geo-note">{text.reading}</p>}
+          {ethUnreadable && busy === null && <p className="geo-note">{text.ethUnread}</p>}
           {cantAfford && !other && !otherUnread && !(payEth && !usdcShort) && balance !== undefined && address && busy === null && <AddUsdc address={address} refetch={() => (refetchBalance(), ethAllowed && refetchEth())} feeShort={centsOf(balance, 1, USDC.decimals) >= MIN_BUY_CENTS} />}
           {/* Also while a trade is with the wallet: buying with everything leaves a balance under the minimum. */}
           {(busy !== null || (!cantAfford && !nothing)) && (
