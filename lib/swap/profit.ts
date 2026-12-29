@@ -31,11 +31,30 @@ export interface Position {
   realizedUsd: number;
 }
 
+/** What one sale made or lost against the average price paid. */
+export interface SaleResult {
+  /** What the sold tokens had cost. */
+  costUsd: number;
+  gainUsd: number;
+  gainPct: number;
+}
+
 const part = (a: bigint, b: bigint) => Number(a) / Number(b);
 
 /** Where one stock's trades (in any order) leave it. A sale of more than was bought here counts only the part that was:
  *  the rest came from elsewhere, at a price nobody told us. Null when a trade's tokens are unknown. */
 export function positionOf(trades: readonly WalletTrade[]): Position | null {
+  return walk(trades)?.position ?? null;
+}
+
+/** Each sale's own result by trade id, for one stock's trades: together they are `realizedUsd`. A sale is left out when its result can't
+ *  be known: a trade's tokens are unknown, part of what was sold came from elsewhere, or it was swapped for a meme. */
+export function saleResults(trades: readonly WalletTrade[]): ReadonlyMap<string, SaleResult> {
+  return walk(trades)?.sales ?? new Map();
+}
+
+function walk(trades: readonly WalletTrade[]): { position: Position; sales: Map<string, SaleResult> } | null {
+  const sales = new Map<string, SaleResult>();
   let tokens = BigInt(0);
   let costUsd = 0;
   let realizedUsd = 0;
@@ -50,11 +69,13 @@ export function positionOf(trades: readonly WalletTrade[]): Position | null {
     if (tokens === BigInt(0)) continue;
     const sold = n < tokens ? n : tokens;
     const cost = costUsd * part(sold, tokens);
-    realizedUsd += t.usd * part(sold, n) - cost;
+    const gainUsd = t.usd * part(sold, n) - cost;
+    realizedUsd += gainUsd;
+    if (sold === n && !t.meme && cost > 0) sales.set(t.id, { costUsd: cost, gainUsd, gainPct: (gainUsd / cost) * 100 });
     tokens -= sold;
     costUsd = tokens === BigInt(0) ? 0 : costUsd - cost;
   }
-  return { tokens, costUsd, realizedUsd };
+  return { position: { tokens, costUsd, realizedUsd }, sales };
 }
 
 /** What the wallet lacks of the stocks its trades leave it with ("NVDAc:702495"), or '' when nothing: a sale may not be in the
@@ -83,3 +104,12 @@ export const signedUsd = (n: number): string => {
   const abs = Math.abs(n).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   return Math.abs(n) < 0.005 ? '$0.00' : `${n > 0 ? '+' : '−'}${abs}`;
 };
+
+/** "+3.1%", "−1.2%", and "0.0%" with no sign when it rounds to nothing. */
+export const signedPct = (n: number): string => (Math.abs(n) < 0.05 ? '0.0%' : `${n > 0 ? '+' : '−'}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`);
+
+/** A sale's result in words: "+$0.12 (+3.1%)". Only the percent under half a cent, or when dollars are hidden. */
+export const resultText = (r: SaleResult, hidden = false): string => (hidden || Math.abs(r.gainUsd) < 0.005 ? signedPct(r.gainPct) : `${signedUsd(r.gainUsd)} (${signedPct(r.gainPct)})`);
+
+/** Green for a profit, red for a loss, neither when the percent rounds to 0.0%. */
+export const resultClass = (r: SaleResult): 'basis-pos' | 'basis-neg' | undefined => (Math.abs(r.gainPct) < 0.05 ? undefined : r.gainPct > 0 ? 'basis-pos' : 'basis-neg');

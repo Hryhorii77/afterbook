@@ -73,11 +73,13 @@ describe('the night check in the plan', () => {
     expect(plan([row('NVDAc', null, { overnight: undefined, chainlink: undefined })])).toEqual(today);
   });
   it('4 am: the hold lasts until Yahoo has a pre-market trade', () => {
+    vi.useFakeTimers({ now: new Date(CLOSE_MS + 60_000) }); // the trade below is a minute old, whatever day the test runs
     const at = (r: TapeRow) => screen(input(['NVDAc']), { ...tape([r]), session: { ...tape([]).session, state: 'pre-market' } })[0];
     const old = row('NVDAc', fresh(96), {}, new Date('2026-12-30T09:01:00Z'));
     expect(at(old)).toMatchObject({ verdict: 'wait', decidedBy: NIGHT_HOLD });
     expect(at({ ...old, cashPriceType: 'pre-market', cashAsOfMs: CLOSE_MS + 1, basisBp: 10 }).heldAtNight).toBeUndefined();
     expect(at(row('NVDAc')).verdict).toBe('buy');
+    vi.useRealTimers();
   });
   const inState = (state: TapeResult['session']['state'], r: TapeRow) => screen(input(['NVDAc']), { ...tape([r]), session: { ...tape([]).session, state } })[0];
   it('news on Friday after the close: the buy waits all weekend, and on a holiday', () => {
