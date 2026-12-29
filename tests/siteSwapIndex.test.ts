@@ -131,6 +131,15 @@ describe('indexSiteSwaps', () => {
     await indexSiteSwaps(NOW, { read: chain(...all), log, clock });
     expect(new Set(log.mock.calls.map(([h]) => h)).size).toBe(21); // ten others, none twice
   });
+  it('trades already logged don’t keep a wallet’s newest one waiting', async () => {
+    build('unsigned', addr(1), 15);
+    build('sale', addr(1), 2);
+    const all = [...Array.from({ length: 10 }, (_, i) => paid(tx(100 + i), addr(1), 100, 10 - i / 2)), paid(tx(1), addr(1), 100)];
+    const log = vi.fn(async (h: string) => (h === tx(1) ? { ok: true as const, records: [{}] as never[], duplicate: false } : { ok: true as const, records: [], duplicate: true }));
+    expect(await indexSiteSwaps(NOW, { read: chain(...all), log, clock })).toMatchObject({ counted: 0 });
+    expect(await indexSiteSwaps(NOW, { read: chain(...all), log, clock })).toMatchObject({ counted: 1 });
+    expect(log).toHaveBeenCalledTimes(11);
+  });
   it('a wallet found too busy to read is asked about last and alone from then on', async () => {
     for (let i = 1; i <= 8; i++) build(`b${i}`, addr(i), 5);
     const read = vi.fn(async (q: ReceivedQuery) => (q.accounts.some((a) => a.toLowerCase() === addr(1)) ? Promise.reject(new Error('too many results')) : []));

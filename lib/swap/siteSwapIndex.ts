@@ -29,14 +29,14 @@ const TOKENS_PER_QUERY = 10;
 const BLOCKS_PER_QUERY = BigInt(9_000);
 const MAX_QUERIES = 20;
 /** Transactions checked for one wallet in a run. Anyone can ask for a build in a busy contract's name: its many transfers must not
- *  use up the time for other people's swaps, so wallets take turns too, and what logSwap refused isn't checked again. */
+ *  use up the time for other people's swaps, so wallets take turns too, and what was checked once isn't checked again. */
 const MAX_TXS_PER_WALLET = 10;
-/** What earlier runs learned, for as long as a build is remembered: transactions that weren't a swap of ours, and wallets with
+/** What earlier runs learned, for as long as a build is remembered: transactions logSwap has answered for, and wallets with
  *  too many transfers to read, asked about last and alone. Written only when it changes. */
 const LEARNED = 'swapbuild:learned';
 const MAX_LEARNED = 500;
 interface Learned {
-  refused: string[];
+  checked: string[];
   busy: string[];
 }
 const RUN_BUDGET_MS = 20_000;
@@ -105,7 +105,7 @@ export async function indexSiteSwaps(
     const at = all.length > MAX_BUILDS ? Math.floor((deps.random ?? Math.random)() * all.length) : 0;
     const ids = [...all.slice(at), ...all.slice(0, at)].slice(0, MAX_BUILDS);
     const [learned, ...found] = await redis.mget<[Learned | null, ...(BuiltSwap | null)[]]>(LEARNED, ...ids.map(BUILT_KEY));
-    const refused = new Set(learned?.refused ?? []);
+    const checked = new Set(learned?.checked ?? []);
     const busy = new Set(learned?.busy ?? []);
     let changed = false;
     /** Wallets that failed on their own this run. */
@@ -183,7 +183,7 @@ export async function indexSiteSwaps(
       const byWallet = new Map<string, Set<Hex>>();
       for (const b of open) {
         const since = blockAt(b.builtAtMs - MARGIN_MS);
-        const txs = [...sums.values()].filter((r) => r.token === b.out.toLowerCase() && r.account === b.account.toLowerCase() && r.value >= b.min && r.blockNumber >= since && !refused.has(r.hash));
+        const txs = [...sums.values()].filter((r) => r.token === b.out.toLowerCase() && r.account === b.account.toLowerCase() && r.value >= b.min && r.blockNumber >= since && !checked.has(r.hash));
         const mine = byWallet.get(b.account) ?? new Set<Hex>();
         byWallet.set(b.account, mine);
         for (const { hash } of txs.sort((x, y) => Number(x.blockNumber - y.blockNumber))) {
@@ -204,8 +204,9 @@ export async function indexSiteSwaps(
           if (elapsed() > RUN_BUDGET_MS) throw new Error('out of time');
           const r = await log(hash);
           if (r.ok && !r.duplicate) out.counted += r.records.length;
-          if (!r.ok && r.reason !== 'store unavailable') {
-            refused.add(hash);
+          // Also one that was logged already: it must not take a wallet's turn again.
+          if (r.ok || r.reason !== 'store unavailable') {
+            checked.add(hash);
             changed = true;
           }
         } catch (err) {
@@ -215,7 +216,7 @@ export async function indexSiteSwaps(
         }
       }
       for (const b of open) if (late(b) && !again.has(b.id)) over.add(b.id);
-      if (changed) await redis.set(LEARNED, { refused: [...refused].slice(-MAX_LEARNED), busy: [...busy].slice(-MAX_LEARNED) } satisfies Learned, { ex: BUILT_TTL_S });
+      if (changed) await redis.set(LEARNED, { checked: [...checked].slice(-MAX_LEARNED), busy: [...busy].slice(-MAX_LEARNED) } satisfies Learned, { ex: BUILT_TTL_S });
       out.failed += again.size ? 1 : 0;
     }
     if (over.size) await redis.zrem(BUILDS_PENDING, ...over);

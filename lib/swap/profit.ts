@@ -57,13 +57,16 @@ export function positionOf(trades: readonly WalletTrade[]): Position | null {
   return { tokens, costUsd, realizedUsd };
 }
 
-/** Whether the wallet holds less of a stock than its trades leave it with: a sale may not be in the log yet (or the tokens were
- *  sent away). `held`: raw tokens by symbol; one that isn't read says nothing. */
-export function holdsLess(trades: readonly WalletTrade[], held: ReadonlyMap<string, bigint>): boolean {
-  return [...held].some(([symbol, tokens]) => {
-    const position = positionOf(trades.filter((t) => t.symbol === symbol));
-    return position !== null && tokens < position.tokens;
-  });
+/** What the wallet lacks of the stocks its trades leave it with ("NVDAc:702495"), or '' when nothing: a sale may not be in the
+ *  log yet, or the tokens were sent away. `held`: raw tokens by symbol; one that isn't read says nothing. */
+export function shortfall(trades: readonly WalletTrade[], held: ReadonlyMap<string, bigint>): string {
+  return [...held]
+    .flatMap(([symbol, tokens]) => {
+      const position = positionOf(trades.filter((t) => t.symbol === symbol));
+      return position !== null && tokens < position.tokens ? [`${symbol}:${position.tokens - tokens}`] : [];
+    })
+    .sort()
+    .join();
 }
 
 /** The profit or loss still open on what the wallet holds now, in dollars. Tokens it no longer has (sent away, or sold

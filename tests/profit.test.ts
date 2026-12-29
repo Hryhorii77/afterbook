@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdsLess, openProfit, positionOf, signedUsd, type WalletTrade } from '../lib/swap/profit';
+import { shortfall, openProfit, positionOf, signedUsd, type WalletTrade } from '../lib/swap/profit';
 
 // 2026-12-28: Simple's Home. One token is 10^8 raw units here.
 const ONE = 100_000_000;
@@ -44,15 +44,15 @@ describe('profit or loss on what was bought here', () => {
   });
 });
 
-describe('holdsLess: a sale the log may not have yet', () => {
+describe('shortfall: a sale the log may not have yet', () => {
   const held = (tokens: number) => new Map([['NVDAc', BigInt(Math.round(tokens * ONE))]]);
   const symbol = t('buy', 1, 1).symbol;
   const has = (tokens: number) => new Map([[symbol, held(tokens).get('NVDAc')!]]);
   it('only when the wallet has less than its trades leave it', () => {
-    expect(holdsLess([t('buy', 1, 1)], has(0))).toBe(true);
-    expect(holdsLess([t('buy', 1, 1)], has(1))).toBe(false);
-    expect(holdsLess([t('buy', 1, 1)], has(3))).toBe(false); // more, bought elsewhere
-    expect(holdsLess([t('buy', 1, 1), t('sell', 1, 1)], has(0))).toBe(false);
+    expect(shortfall([t('buy', 1, 1)], has(0))).toBe('NVDAc:100000000');
+    expect(shortfall([t('buy', 1, 1)], has(1))).toBe('');
+    expect(shortfall([t('buy', 1, 1)], has(3))).toBe(''); // more, bought elsewhere
+    expect(shortfall([t('buy', 1, 1), t('sell', 1, 1)], has(0))).toBe('');
   });
-  it('a balance that isn’t read says nothing', () => expect(holdsLess([t('buy', 1, 1)], new Map())).toBe(false));
+  it('a balance that isn’t read says nothing', () => expect(shortfall([t('buy', 1, 1)], new Map())).toBe(''));
 });
