@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STOCKS, getStock } from '../lib/stocks/tokens';
 import type { TapeRow } from '../lib/market/tape';
 import { simpleName, simpleStocks, SIMPLE_STOCKS } from '../lib/stocks/simpleStocks';
-import { centsText, BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCostUsd, tradeFeeUsd, usdcFigure } from '../lib/swap/simpleTrade';
+import { centsText, BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, offTyped, priceCheck, rawForUsd, sellForUsd, sellPart, sharePrice, sharesFigure, sharesOf, SIMPLE_MIN_BUY_USD, tradeCents, tradeCostUsd, tradeFeeUsd, usdcFigure } from '../lib/swap/simpleTrade';
 import { afterFeeReserve } from '../lib/wallet/feeReserve';
 import { MAX_SWAP_USD } from '../lib/swap/swapConstants';
 import { acrossSplits, bucket, changeSince, chartLines } from '../lib/market/priceChart';
@@ -201,5 +201,7 @@ describe('money on Home and the Done screen', () => {
   it('under two cents keeps two digits that count, still rounded down', () => {
     expect([0.02, 0.0199, 0.0157, 0.01, 0.009999, 0.0043, 0.00029, 0.000021, 0.000001].map((n) => centsText(n))).toEqual(['$0.02', '$0.019', '$0.015', '$0.01', '$0.0099', '$0.0043', '$0.00029', '$0.000021', '$0.000001']);
     expect(centsText(1e-9)).toBe('<$0.000001');
+    // A finished trade: the nearest cent, but never a tiny one made bigger.
+    expect([0.3994, 2.119, 0.29, 1250.505, 0.02, 0.0149, 0.0051, 0.0043].map((n) => tradeCents(n))).toEqual(['$0.40', '$2.12', '$0.29', '$1,250.51', '$0.02', '$0.014', '$0.0051', '$0.0043']);
   });
 });

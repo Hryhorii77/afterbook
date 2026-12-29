@@ -12,7 +12,7 @@ import { getStock } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { dayName, HISTORY_FILTERS, timeOf, tradesByDay, tradeShares, type HistoryFilter } from '@/lib/swap/history';
 import { resultClass, resultText, saleResults, shortfall, type WalletTrade } from '@/lib/swap/profit';
-import { centsText, sharesFigure, sharesPerToken } from '@/lib/swap/simpleTrade';
+import { centsText, sharesFigure, sharesPerToken, tradeCents } from '@/lib/swap/simpleTrade';
 import { simpleStockPath, SIMPLE_STOCKS_PATH } from '@/lib/mode';
 import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
@@ -27,7 +27,8 @@ const LATELY_MS = 60 * 60_000;
  *  (lib/swap/siteSwapIndex.ts), so after that they were sent away or sold elsewhere. */
 function useLately(short: string): boolean {
   const [lately, setLately] = useState(false);
-  useEffect(() => {
+  // Before the screen is drawn: a result must not show for a moment first.
+  useLayoutEffect(() => {
     if (!short) return setLately(false);
     try {
       // Each one with its own time: another wallet's, or one seen while a new buy's balance is still on its way, must not restart it.
@@ -91,9 +92,10 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   const short = trades ? shortfall(trades, held) : '';
   const lately = useLately(short);
   const results = useMemo(() => new Map([...new Set(trades?.map((x) => x.symbol) ?? [])].flatMap((symbol) => [...saleResults(trades!.filter((x) => x.symbol === symbol))])), [trades]);
-  /** A sale's profit or loss. Null while any trade may be missing: one not in the list could change the average price paid. */
+  /** A sale's profit or loss. Null while any trade may be missing: one not in the list could change the average price paid. A balance
+   *  that isn't read may be hiding one. */
   const resultOf = (trade: WalletTrade) => {
-    const missing = !complete || sending || unreported.length > 0 || (lately && short.split(',').some((s) => s.startsWith(`${trade.symbol}:`)));
+    const missing = !complete || sending || unreported.length > 0 || !held.has(trade.symbol) || (lately && short.split(',').some((s) => s.startsWith(`${trade.symbol}:`)));
     return missing ? null : (results.get(trade.id) ?? null);
   };
   // Shares per token are read again with the trades (a stock can split while the page is open), and every 20 s while one a trade
@@ -176,7 +178,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   // To the nearest cent both ways: a sale rounded down looked like a loss beside its buy.
   // A stock swapped for a meme brought in no dollars: its amount is an estimate from when it was built.
   const money = (trade: WalletTrade) => {
-    const amount = centsText(Math.round(trade.usd * 100) / 100 || trade.usd);
+    const amount = tradeCents(trade.usd);
     return trade.meme && amount.startsWith('$') ? `≈${amount}` : amount;
   };
   const about = (trade: WalletTrade) => {
