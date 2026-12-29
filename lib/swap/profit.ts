@@ -3,12 +3,20 @@
 
 /** One logged trade as /api/simple/trades gives it. `tokens`: raw units of the stock's token, null when the log has none. */
 export interface WalletTrade {
+  /** Its own, unlike `hash`: one transaction can hold several trades. */
+  id: string;
   hash: string;
   at: number;
   symbol: string;
   side: 'buy' | 'sell';
   usd: number;
   tokens: string | null;
+  /** 'ETH' on a buy paid with ETH; left out when paid with USDC, and on a sale. */
+  payWith?: 'ETH';
+  /** Afterbook's own fee only: not the pool's fee, the effect on the price or the network fee. */
+  feeUsd: number;
+  /** The stock was spent on a memecoin: a sale here, though no dollars came in. */
+  meme?: true;
 }
 
 /** The most trades kept in a wallet's list as it is read. At this many the oldest may be missing, so no profit is shown. */

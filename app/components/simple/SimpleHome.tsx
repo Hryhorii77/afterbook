@@ -5,7 +5,9 @@ import { useAccount } from 'wagmi';
 import { isRestoringWallet, onWalletStatus } from '@/lib/wallet/wagmiConfig';
 import type { SimpleRegion } from '@/lib/mode';
 import type { TapeResult } from '@/lib/market/tape';
+import type { CorporateAction } from '@/lib/stocks/multiplierActions';
 import { useLang } from '../layout/Lang';
+import { SimpleHistory } from './SimpleHistory';
 import { SimpleMarket } from './SimpleMarket';
 import { StartScreen } from './StartScreen';
 
@@ -23,19 +25,21 @@ function useWalletKnown(): boolean {
 }
 
 // Every Simple page (lib/mode.ts). With no wallet: the start screen. With one: Home (the total and "My
-// stocks"), the list of stocks (`list`), or one stock (`symbol`).
-export function SimpleHome({ region, initialTape, symbol, list = false }: { region: SimpleRegion; initialTape: TapeResult; symbol?: string; list?: boolean }) {
+// stocks"), the list of stocks (`list`), one stock (`symbol`), or the wallet's trades (`history`:
+// the dividends and splits they need, null when those couldn't be read).
+export function SimpleHome({ region, initialTape, symbol, list = false, history }: { region: SimpleRegion; initialTape: TapeResult; symbol?: string; list?: boolean; history?: readonly CorporateAction[] | null }) {
   const { address } = useAccount();
   const known = useWalletKnown();
   const { lang, t } = useLang();
   if (!address && !known)
     return (
-      <main className="simple-start" lang={lang}>
+      <main className="simple-start simple-wait" lang={lang}>
         <p className="simple-start-body" role="status">
           {t.simple.loading}
         </p>
       </main>
     );
   if (!address) return <StartScreen region={region} />;
+  if (history !== undefined) return <SimpleHistory rows={initialTape.rows} actions={history} />;
   return <SimpleMarket initialTape={initialTape} symbol={symbol} list={list} region={region} />;
 }

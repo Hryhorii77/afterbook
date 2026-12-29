@@ -207,7 +207,7 @@ export function SimpleSwap({
       reread();
       // Once more: a node a block or two behind still answers the balance from before the trade.
       setTimeout(reread, 5000);
-      void logSwapHash(hash);
+      void logSwapHash(hash, address);
     },
   });
   useBusySignal(busy !== null, onBusy);

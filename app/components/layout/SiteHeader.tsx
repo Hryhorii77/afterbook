@@ -9,6 +9,7 @@ import { LangToggle, PageLangNote, useLang } from './Lang';
 import { ModeSwitch, useMode } from './Mode';
 import type { Strings } from '@/lib/i18n/en';
 import { NotificationBell } from '../notifications/NotificationBell';
+import { SIMPLE_TABS, simpleTabOf } from '@/lib/mode';
 import { isActiveTab, NAV_TAB_HREFS, type NavTabHref } from './navTabs';
 
 // Five tabs (owner, 2026-11-03, from an external review): Trade is the home page; Markets holds the
@@ -42,7 +43,7 @@ export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; pref
   const pathname = usePathname() ?? '/';
   const { lang, t: strings } = useLang();
   const text = strings.header;
-  // Simple has no tabs until its own screens exist (plan tasks 8 to 10); the five below are Pro's.
+  // The five tabs are Pro's. Simple has its own three: here on a wide screen, and in its pages' own bar on a phone (SimpleTabs.tsx).
   const { mode, shown, setMode } = useMode();
   const tabs = shown === 'pro' ? TABS : [];
   // Pro's Trade tab opens Pro's home page, also for someone who chose Simple and came here by a link.
@@ -74,6 +75,12 @@ export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; pref
             <span className="site-brand-text">Afterbook</span>
           </Link>
           <nav className="site-nav" aria-label={text.main}>
+            {shown === 'simple' &&
+              SIMPLE_TABS.map(({ href, key }) => (
+                <Link key={key} href={href} prefetch={prefetch} aria-current={simpleTabOf(pathname) === key ? 'page' : undefined}>
+                  {strings.simple[key]}
+                </Link>
+              ))}
             {tabs.map((t) => (
               <Link key={t.href} href={t.href} prefetch={prefetch} onClick={toPro(t.href)} aria-current={isActiveTab(t.href, pathname) ? 'page' : undefined}>
                 {text[t.label]}

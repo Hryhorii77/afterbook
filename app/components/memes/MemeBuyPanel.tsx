@@ -62,7 +62,7 @@ export function MemeBuyPanel({ meme, stock, onBusy }: { meme: { address: `0x${st
       setAmount('');
       notify({ kind: 'tx', tone: 'success', title: `Bought ${meme.symbol}`, body: text, stay: hasLeft() });
       void refetchBalance();
-      void logSwapHash(hash);
+      void logSwapHash(hash, payWith === 'USDC' ? null : address);
     },
   });
 

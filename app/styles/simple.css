@@ -28,17 +28,14 @@
 .simple-sub { display: block; font-size: 13px; font-weight: 500; color: var(--text-dim); }
 .simple-coin { display: flex; align-items: center; gap: 12px; min-height: 60px; }
 .simple-coin + .simple-coin { border-top: 1px solid var(--panel-border); }
-:is(.simple-list, .simple-money) ul { list-style: none; margin: 0; padding: 0; }
-:is(.simple-list, .simple-money) li a { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 0 10px; margin: 0 -10px; border-radius: 12px; color: var(--text); text-decoration: none; }
-:is(.simple-list, .simple-money) li a:hover { background: var(--surface-hover); }
+:is(.simple-list, .simple-money, .simple-day) ul { list-style: none; margin: 0; padding: 0; }
+:is(.simple-list, .simple-money) li a, .simple-day li button { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 0 10px; margin: 0 -10px; border-radius: 12px; color: var(--text); text-decoration: none; }
+:is(.simple-list, .simple-money) li a:hover, .simple-day li button:hover { background: var(--surface-hover); }
 .simple-list-name { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
 .simple-list-price { display: grid; justify-items: end; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .simple-list-price span + span { font-size: 13px; font-weight: 500; }
 .simple-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; margin-bottom: 8px; border: 0; background: none; font: inherit; font-size: 15px; font-weight: 700; color: var(--text-dim); text-decoration: none; cursor: pointer; }
 .simple-back:hover { color: var(--text); }
-/* Between the phone's tab bar and the wide page, which both show the way Home. */
-.simple-to-home { display: none; }
-@media (min-width: 901px) and (max-width: 1099px) { .simple-to-home { display: inline-flex; } }
 .simple-price { font-size: 44px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin: 12px 0 4px; }
 .simple-change { font-size: 15px; font-weight: 500; color: var(--text-dim); margin: 0; }
 .simple-chart { margin: 16px 0; }
@@ -96,13 +93,26 @@ main .simple-swap .simple-amount input:focus-visible { outline: none; box-shadow
 @media (min-width: 1100px) {
   .simple-market { max-width: 1240px; display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(290px, 340px); gap: 32px; align-items: start; padding-top: 32px; }
   .simple-market[data-screen] :is(.simple-list, .simple-stock, .simple-trade) { display: block; }
-  /* The last trades go under the list of stocks, so the list isn't a screen away. */
-  .simple-market[data-screen] .simple-side { display: flex; flex-direction: column; }
-  .simple-market .simple-money { display: contents; }
-  .simple-money + .simple-list { order: 1; margin-top: 28px; }
-  .simple-last { order: 2; }
+  .simple-market[data-screen] .simple-side { display: block; }
+  .simple-money + .simple-list { margin-top: 28px; }
   /* Home is already beside the trade. */
   .simple-market .simple-back, .simple-stock-actions, .simple-done-actions a { display: none; }
   :is(.simple-list, .simple-money) li a[aria-current='page'] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
   .simple-trade { position: sticky; top: calc(var(--site-header-h) + 16px); padding: 20px; border: 1px solid var(--panel-border); border-radius: 16px; background: var(--panel); }
 }
+
+/* Signed out, the header's links would only lead back to the sign-up screen. */
+body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
+/* History (SimpleHistory.tsx): one column at every width. */
+.simple-history { max-width: 600px; padding-top: 20px; padding-bottom: 40px; }
+.simple-history h1 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 16px; }
+.simple-day { margin-bottom: 14px; padding: 6px 18px; border: 1px solid var(--panel-border); border-radius: 16px; background: var(--panel); }
+.simple-day h2 { margin: 0; padding: 8px 0 4px; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text-dim); }
+.simple-day li button { width: calc(100% + 20px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.simple-day .simple-list-price .simple-sub { white-space: nowrap; }
+.simple-one { text-align: center; }
+.simple-one .simple-back { display: flex; }
+.simple-one h1 { margin: 12px 0 8px; font-size: 20px; letter-spacing: 0; overflow-wrap: anywhere; }
+.simple-one h1:focus { outline: none; }
+.simple-one .simple-facts { margin: 24px 0 8px; padding: 4px 16px; border-radius: 16px; background: var(--inset); border: 1px solid var(--panel-border); }
+.simple-one .simple-wide-btn { margin-top: 8px; white-space: nowrap; }

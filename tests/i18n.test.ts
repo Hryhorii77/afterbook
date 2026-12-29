@@ -66,5 +66,5 @@ describe('the choice', () => {
     expect(html('en')).toContain('Connect wallet');
     expect(renderToStaticMarkup(pill)).toContain('Connect wallet');
   });
-  it('only the home page and Simple count as translated', () => expect(['/', '/simple/NVDAc', '/markets', '/NVDAc'].map(isTranslated)).toEqual([true, true, false, false]));
+  it('only the home page and Simple count as translated', () => expect(['/', '/simple/NVDAc', '/history', '/markets', '/NVDAc'].map(isTranslated)).toEqual([true, true, true, false, false]));
 });

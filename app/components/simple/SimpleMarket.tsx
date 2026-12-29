@@ -22,6 +22,7 @@ import { useTokenBalance } from '../swap/useSwapWallet';
 import { moveClass, PriceChart, signedPct, useChartLines } from './PriceChart';
 import { SimpleMoney } from './SimpleMoney';
 import { SimpleSwap } from './SimpleSwap';
+import { SimpleTabs } from './SimpleTabs';
 
 // Simple's screens (plan tasks 8 and 9). A phone shows one thing per screen: Home (SimpleMoney.tsx) on `/`, the list on
 // /simple/stocks, a stock on /simple/<SYMBOL>, and buying or selling it on the same address with `?do=buy` or `?do=sell`, so
@@ -104,9 +105,6 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
       <div className="simple-side">
         {(wide || screen === 'home') && <SimpleMoney rows={tape.rows} shown={shown} beside={wide} delayed={delayed} region={region} />}
         <section className="simple-list" aria-labelledby="simple-stocks">
-          <Link href="/" className="simple-back simple-to-home">
-            <span aria-hidden="true">←</span> {text.home}
-          </Link>
           {wide ? <h2 id="simple-stocks">{text.stocks}</h2> : <h1 id="simple-stocks">{text.stocks}</h1>}
           {list.length === 0 && <p className="geo-note">{text.noPrices}</p>}
           <ul>
@@ -155,22 +153,7 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
       ) : (
         shown && <p className="geo-note simple-stock">{text.noPrices}</p>
       )}
-      {(screen === 'home' || screen === 'list') && (
-        <nav className="tab-bar" aria-label={t.header.main}>
-          <Link href="/" aria-current={screen === 'home' ? 'page' : undefined}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 11l8-7 8 7v9H4z" />
-            </svg>
-            <span>{text.home}</span>
-          </Link>
-          <Link href={SIMPLE_STOCKS_PATH} aria-current={screen === 'list' ? 'page' : undefined}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 17l5-6 4 3 7-8" />
-            </svg>
-            <span>{text.stocks}</span>
-          </Link>
-        </nav>
-      )}
+      {(screen === 'home' || screen === 'list') && <SimpleTabs current={screen === 'home' ? 'home' : 'stocks'} />}
     </main>
   );
 }

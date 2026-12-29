@@ -4,7 +4,7 @@ import { openProfit, positionOf, signedUsd, type WalletTrade } from '../lib/swap
 // 2026-12-28: Simple's Home. One token is 10^8 raw units here.
 const ONE = 100_000_000;
 let at = 0;
-const t = (side: 'buy' | 'sell', usd: number, tokens: number | null, when = ++at): WalletTrade => ({ hash: '0x', at: when, symbol: 'NVDAc', side, usd, tokens: tokens === null ? null : String(Math.round(tokens * ONE)) });
+const t = (side: 'buy' | 'sell', usd: number, tokens: number | null, when = ++at): WalletTrade => ({ id: '0x', feeUsd: 0, hash: '0x', at: when, symbol: 'NVDAc', side, usd, tokens: tokens === null ? null : String(Math.round(tokens * ONE)) });
 const open = (trades: WalletTrade[], held: number, price: number) => openProfit(positionOf(trades)!, BigInt(Math.round(held * ONE)), price, 8);
 
 describe('profit or loss on what was bought here', () => {
