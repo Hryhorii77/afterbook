@@ -100,7 +100,7 @@ export function ShareSale({ address, trade, symbol, name, inDollars }: { address
               {text.dollars}
             </label>
           )}
-          {failed ? (
+          {failed && !now ? (
             <button type="button" className="btn btn-secondary" onClick={() => void make()}>
               {text.again}
             </button>
