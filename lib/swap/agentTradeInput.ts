@@ -5,7 +5,7 @@
 import { parseUnits } from 'viem';
 import { getStock, USDC } from '../stocks/tokens';
 import { checkPlan } from '../agent/runPlan';
-import { parsePlanInput } from '../agent/plan';
+import { parsePlanInput, type PlanNight } from '../agent/plan';
 import { PLAN_DEFAULTS, PLAN_LIMITS } from '../agent/limits';
 import { parseSlippageBps, type SwapRequest } from './swap';
 
@@ -14,6 +14,10 @@ export interface AgentTradePlan {
   usd: number | null;
   costBp: number | null;
   gapBp: number | null;
+  /** What gapBp is measured from: close, price, pre-market price or after-hours price (Yahoo's). */
+  gapAgainst: string | null;
+  /** At night, the approximate gap from Chainlink's newer price; it can only turn a buy into a wait (plan.ts nightHeld). */
+  night: PlanNight | null;
   decidedBy: string | null;
   reasons: string[];
 }
@@ -45,7 +49,7 @@ export async function readAgentTrade(get: (key: string) => string | null | undef
     maxCostBp = input.maxCostBp;
     const { legs } = await checkPlan(input);
     const leg = legs[0];
-    plan = { verdict: leg?.verdict ?? 'skip', usd: leg?.usd ?? null, costBp: leg?.costBp ?? null, gapBp: leg?.gapBp ?? null, decidedBy: leg?.decidedBy ?? null, reasons: leg?.reasons ?? [] };
+    plan = { verdict: leg?.verdict ?? 'skip', usd: leg?.usd ?? null, costBp: leg?.costBp ?? null, gapBp: leg?.gapBp ?? null, gapAgainst: leg?.gapAgainst ?? null, night: leg?.night ?? null, decidedBy: leg?.decidedBy ?? null, reasons: leg?.reasons ?? [] };
     if (!leg || leg.verdict !== 'buy' || !((leg.usd ?? 0) > 0)) {
       return { ok: false, error: `the plan's checks say ${leg?.verdict ?? 'skip'}: ${leg?.decidedBy ?? 'this stock could not be checked'}`, status: 422, plan };
     }

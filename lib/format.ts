@@ -22,6 +22,9 @@ export const isFlatBp = (n: number) => Math.abs(n) < 0.05;
 /** The colour class for a gap or edge in bp: green above, red below, none when it shows as zero. */
 export const bpClass = (n: number | null) => (n == null || isFlatBp(n) ? '' : n > 0 ? 'basis-pos' : 'basis-neg');
 
+/** A gap against an approximate price (Chainlink's at night, lib/market/realPrice.ts): "≈ +0.12%". */
+export const aboutPct = (n: number | null) => (n == null ? '—' : `≈ ${bpPct(n)}`);
+
 // Fee-APR window durations range from a fraction of an hour (the getLogs
 // cold-start estimate, lib/lp/feeApr.ts) up to several days (the real
 // feeGrowthGlobal snapshot delta) — "0.0d" for the former reads as broken,
@@ -84,4 +87,10 @@ export function gapSizeText(bpValue: number): string {
 export function gapVsText(bpValue: number): string {
   if (isFlatBp(bpValue)) return 'level with';
   return `${gapSizeText(bpValue)} ${bpValue > 0 ? 'above' : 'below'}`;
+}
+
+/** gapVsText for an approximate price: "about 0.12% above", with no bp (that would claim an exactness it hasn't). */
+export function gapVsAboutText(bpValue: number): string {
+  const pct = pctOfBp(bpValue);
+  return pct === '0.00%' ? 'about level with' : `about ${pct} ${bpValue > 0 ? 'above' : 'below'}`;
 }

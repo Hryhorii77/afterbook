@@ -6,6 +6,7 @@
 // trade check (lib/swap/agentTradeCheck.ts).
 import { USDC, type CbStock } from '../stocks/tokens';
 import { getTape } from '../market/tape';
+import { publicOvernight, type PublicOvernight } from '../market/publicTape';
 import { midPriceUsd, MULTIPLIER_ONE, type PoolState } from '../market/quote';
 import type { SwapRequest, SwapSide } from './swap';
 
@@ -20,6 +21,11 @@ export interface TradePrices {
   referenceType: 'regular' | 'pre-market' | 'after-hours' | null;
   /** True when the reference couldn't be refreshed (the premium then means little). */
   referenceStale: boolean;
+  /** Where the reference is from and when (epoch ms); null without one. */
+  referenceSource: 'yahoo' | null;
+  referenceAsOf: number | null;
+  /** At night, Chainlink's newer price for the share: approximate, and no check or premiumBp here uses it. Else null. */
+  overnight: PublicOvernight | null;
   /** The stock's own pool's mid price right now. */
   poolMidPriceUsd: number;
   /** The price this trade fills at if it gets the expected amount out: USDC paid or received per share. */
@@ -48,7 +54,7 @@ export interface TradePricesInput {
   poolMidPriceUsd: number;
   /** Shares per token (pool state's multiplier / MULTIPLIER_ONE). */
   sharesPerToken: number;
-  reference: { priceUsd: number | null; type: TradePrices['referenceType']; stale: boolean } | null;
+  reference: { priceUsd: number | null; type: TradePrices['referenceType']; stale: boolean; asOfMs?: number | null; overnight?: PublicOvernight | null } | null;
 }
 
 const bp = (x: number) => Math.round(x * 100_000) / 10;
@@ -72,6 +78,9 @@ export function tradePrices(t: TradePricesInput): TradePrices | null {
     referencePriceUsd: ref,
     referenceType: ref != null ? (t.reference?.type ?? null) : null,
     referenceStale: Boolean(t.reference?.stale),
+    referenceSource: ref != null ? 'yahoo' : null,
+    referenceAsOf: ref != null ? (t.reference?.asOfMs ?? null) : null,
+    overnight: t.reference?.overnight ?? null,
     poolMidPriceUsd: t.poolMidPriceUsd,
     executionPriceUsd: exec,
     worstPriceUsd: t.minAmountOut != null && BigInt(t.minAmountOut) > BigInt(0) ? priceOf(t.minAmountOut) : null,
@@ -86,7 +95,10 @@ export function tradePrices(t: TradePricesInput): TradePrices | null {
  *  a plan's buy (which read it) pays nothing more; a sell after a cold start waits at most waitMs. */
 export async function pricesFor(req: SwapRequest, state: PoolState, amountOut: bigint | string, minAmountOut?: bigint | string | null, waitMs = TAPE_WAIT_MS): Promise<TradePrices | null> {
   // At most waitMs: a cold tape read (a sell has no plan to warm it) must not eat into a built swap's 2 minutes.
-  const tape = getTape().then((t) => t.rows.find((r) => r.symbol === req.stock.symbol) ?? null);
+  const tape = getTape().then((t) => {
+    const r = t.rows.find((x) => x.symbol === req.stock.symbol);
+    return r ? { ...r, night: publicOvernight(r, t.session.state) } : null;
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const row = await Promise.race([tape, new Promise<null>((ok) => (timer = setTimeout(() => ok(null), waitMs)))])
     .catch(() => null)
@@ -99,6 +111,6 @@ export async function pricesFor(req: SwapRequest, state: PoolState, amountOut: b
     minAmountOut,
     poolMidPriceUsd: midPriceUsd(state, req.stock),
     sharesPerToken: Number(state.multiplier) / MULTIPLIER_ONE,
-    reference: row ? { priceUsd: row.cashLastUsd, type: row.cashPriceType, stale: row.cashStale } : null,
+    reference: row ? { priceUsd: row.cashLastUsd, type: row.cashPriceType, stale: row.cashStale, asOfMs: row.cashAsOfMs, overnight: row.night } : null,
   });
 }

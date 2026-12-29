@@ -144,7 +144,7 @@ async function evaluateRules(tape: NonNullable<Awaited<ReturnType<typeof getTape
         const absBp = row?.basisBp != null && !isDustPool(row) ? Math.abs(row.basisBp) : null;
         nowActive = nextBasisState(rule.active, absBp, rule.thresholdBp);
         if (nowActive && !rule.active) {
-          message = `${rule.symbol} |basis| crossed ${rule.thresholdBp}bp — now ${bp(row!.basisBp)}.`;
+          message = `${rule.symbol} |basis| crossed ${rule.thresholdBp}bp — now ${bp(row!.basisBp)}${tape.session.state.startsWith('closed') ? ' against the last close' : ''}.`;
         }
       } else if (rule.type === 'loan' && rule.wallet && rule.thresholdHf != null) {
         const loans = await loansOf(rule.wallet);

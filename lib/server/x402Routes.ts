@@ -90,7 +90,7 @@ export const X402_DISCOVERY = {
       session: { state: 'closed-weekend', nextOpen: '2026-12-21T14:30:00.000Z' },
       note: 'Past behaviour over the last 30 days …',
       symbol: 'NVDAc',
-      now: { gapBp: 142.3, against: 'after-hours', stale: false, thinPool: false },
+      now: { gapBp: 142.3, against: 'after-hours', stale: false, thinPool: false, source: 'yahoo', asOf: 1764030600000, overnight: null },
       noPriceReason: null,
       summary: {
         all: { opens: 21, calls: 20, sameDirectionPct: 75, medianFollowedPct30: 170.4, medianAbsCallBp: 162.4, medianAbsGapAt30Bp: 5.7 },
@@ -152,7 +152,7 @@ export const X402_DISCOVERY = {
     },
     required: ['budgetUsd'],
     output: {
-      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -80 }], budgetUsd: 100, plannedUsd: 50 },
+      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -80, gapAgainst: 'close', night: { source: 'chainlink' as const, priceUsd: 152.9, asOf: 1797670000000, gapBp: -21.4, overnight: true } }], budgetUsd: 100, plannedUsd: 50 },
       estCostUsd: 0.02,
       explanation: '…',
       pastGaps: {
@@ -212,7 +212,7 @@ export const X402_DISCOVERY = {
     input: {},
     properties: {},
     required: [],
-    output: { session: { state: 'open', label: 'Cash market open', nyTime: '14:25' }, asOf: 1764012300000, rows: [{ symbol: 'NVDAc', cashUsd: 153.4, midUsd: 153.37, basisBp: -2.2, depthUsd: 1790160, thinPool: false, noPriceReason: null }] },
+    output: { session: { state: 'open', label: 'Cash market open', nyTime: '14:25' }, asOf: 1764012300000, rows: [{ symbol: 'NVDAc', cashUsd: 153.4, midUsd: 153.37, basisBp: -2.2, depthUsd: 1790160, thinPool: false, noPriceReason: null, cashSource: 'yahoo' as const, cashPriceType: 'regular' as const, cashAsOf: 1764012290000, cashCheck: { source: 'chainlink' as const, usd: 153.21, asOf: 1764011400000, differs: false }, overnight: null }] },
   },
   quote: {
     tags: ['market-data', 'quote'],
@@ -250,9 +250,9 @@ export const X402_DISCOVERY = {
       symbol: 'NVDAc',
       side: 'buy',
       account: '0x00000000000000000000000000000000000000a1',
-      plan: { verdict: 'buy', usd: 100, costBp: 5.2, gapBp: 3.1 },
+      plan: { verdict: 'buy', usd: 100, costBp: 5.2, gapBp: 3.1, gapAgainst: 'price', night: null },
       quote: { amountIn: '100000000', amountOut: '650000000000000000', amountInUsd: 100, amountOutUsd: 99.9, gasUsd: 0.01, feeBps: 0, venues: ['aerodrome-cl'] },
-      prices: { unit: 'USD per share of the real stock', referencePriceUsd: 153.35, referenceType: 'regular', referenceStale: false, poolMidPriceUsd: 153.42, executionPriceUsd: 153.5, worstPriceUsd: 154.27, premiumBp: 9.8, priceImpactBp: 5.2, sharesPerToken: 1.0005 },
+      prices: { unit: 'USD per share of the real stock', referencePriceUsd: 153.35, referenceType: 'regular', referenceStale: false, referenceSource: 'yahoo', referenceAsOf: 1764012290000, overnight: null, poolMidPriceUsd: 153.42, executionPriceUsd: 153.5, worstPriceUsd: 154.27, premiumBp: 9.8, priceImpactBp: 5.2, sharesPerToken: 1.0005 },
       minAmountOut: '646750000000000000',
       transactions: [
         { step: 'approve', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', data: '0x095ea7b3…', dataLength: 196, byteLength: 97, dataHash: '0x5f0c…', value: '0', chainId: 8453, gas: '114000' },

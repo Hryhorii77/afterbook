@@ -7,8 +7,8 @@ import type { SessionState } from '../market/marketClock';
 // Not here yet: Pro's swap form, the legal tick box, most toasts and every page but the home page and Simple's stock pages
 // (isTranslated in lang.ts).
 
-/** What the real stock's price is, from the row's data (cashPriceType), never from the clock alone. */
-export type StockPriceKind = 'live' | 'close' | 'pre-market' | 'after-hours';
+/** What the real stock's price is, from the row's data (cashPriceType, overnight), never from the clock alone. */
+export type StockPriceKind = 'live' | 'close' | 'pre-market' | 'after-hours' | 'overnight';
 
 const session: Record<Exclude<SessionState, 'open'>, string> = {
   'closed-weekend': 'weekend — cash market closed',
@@ -22,6 +22,7 @@ const priceKind: Record<StockPriceKind, string> = {
   close: 'Real stock, last close',
   'pre-market': 'Real stock, pre-market',
   'after-hours': 'Real stock, after-hours',
+  overnight: 'Real stock, at night (about)',
 };
 
 export const en = {
@@ -105,19 +106,22 @@ export const en = {
     noChart: 'No price history yet.',
     noMarket: (name: string) => `There is no real market for ${name} here yet, so it has no price and can’t be bought.`,
     check: {
-      title: { fair: 'Fair price now', more: 'Costs more here now', less: 'Costs less here now', none: 'Nothing to compare with now' },
-      short: { fair: 'Fair', more: 'Costs more here', less: 'Costs less here', none: 'Can’t compare now' },
+      title: { fair: 'Fair price now', about: 'About the same price now', more: 'Costs more here now', less: 'Costs less here now', none: 'Nothing to compare with now' },
+      short: { fair: 'Fair', about: 'About the same', more: 'Costs more here', less: 'Costs less here', none: 'Can’t compare now' },
       ref: {
         live: (price: string) => `The same share costs ${price} on the US market.`,
         close: (price: string) => `The same share cost ${price} when the US market last closed.`,
         'pre-market': (price: string) => `The same share costs ${price} before the US market opens.`,
         'after-hours': (price: string) => `The same share costs ${price} after the US market’s close.`,
+        overnight: (price: string) => `The same share costs about ${price} in US night trading.`,
       } satisfies Record<StockPriceKind, (price: string) => string>,
-      same: 'The price here is the same.',
-      more: (amount: string) => `Here it is ${amount} more.`,
-      less: (amount: string) => `Here it is ${amount} less.`,
+      same: (about: boolean) => `The price here is ${about ? 'about ' : ''}the same.`,
+      more: (amount: string, about: boolean) => `Here it is ${about ? 'about ' : ''}${amount} more.`,
+      less: (amount: string, about: boolean) => `Here it is ${about ? 'about ' : ''}${amount} less.`,
       cents: (n: number) => `${n} ${n === 1 ? 'cent' : 'cents'}`,
       none: 'The US market’s price can’t be read right now.',
+      differ: 'Our two sources for the US market’s price don’t agree right now.',
+      moved: 'The real stock has moved since the close. Wait for the US market to open.',
       noPrice: 'The price on Base can’t be read right now.',
     },
     own: 'You own',
@@ -239,6 +243,17 @@ export const en = {
     disconnect: 'Disconnect',
     thisSiteOnly: 'This site only',
   },
+  /** "Where is this price from?" (PriceSource.tsx). */
+  priceSource: {
+    title: 'Where is this price from?',
+    checked: 'The real stock price is from Yahoo Finance, checked against Chainlink. It’s a reference, not an official exchange price. The token price is read from its pool on Base.',
+    yahoo: 'The real stock price is from Yahoo Finance. It’s a reference, not an official exchange price. The token price is read from its pool on Base.',
+    night: 'Yahoo Finance has no newer price right now, so the real stock price is from Chainlink. It’s approximate and can be 0.5% or more behind, so the gap is “about”. It’s a reference, not an official exchange price. The token price is read from its pool on Base.',
+    nightSome: 'Where the gap is marked ≈, Yahoo Finance has no newer price right now, so the real stock price is from Chainlink. It’s approximate and can be 0.5% or more behind.',
+    differ: (names: string) => `Yahoo Finance and Chainlink are more than 1% apart right now for ${names}, so don’t rely on that gap.`,
+    time: (time: string) => `Time of the real stock price: ${time}.`,
+    each: 'Each real stock price, its source and time:',
+  },
   bell: {
     title: 'Notifications',
     button: (on: boolean) => `Notifications, live alerts ${on ? 'on' : 'off'}`,
@@ -270,6 +285,7 @@ export const en = {
     buyStock: (ticker: string) => `Buy ${ticker}`,
     settling: 'Settling',
     gapNote: 'Gap: how far the price on Base is from the real stock\'s. Green: the token costs more; red: less.',
+    nightNote: '≈: this is against Chainlink’s night price, so it’s approximate.',
     settlingNote: '“Settling”: the amount in its pool still changes a lot, so check the cost before you buy.',
     seeAll: (n: number) => `See all ${n}`,
     planTitle: 'Plan before you buy',

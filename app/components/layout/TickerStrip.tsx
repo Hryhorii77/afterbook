@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { TapeRow } from '@/lib/market/tape';
-import { bp, usd } from '@/lib/format';
+import { shownRow, type ShownRow } from '@/lib/market/realPrice';
+import { bp, pctOfBp, usd } from '@/lib/format';
 import { SymbolTile } from '../ui/SymbolTile';
 import { useMode } from './Mode';
 
@@ -22,7 +23,7 @@ export function TickerStrip() {
 }
 
 function Ticker() {
-  const [rows, setRows] = useState<TapeRow[] | null>(null);
+  const [rows, setRows] = useState<ShownRow[] | null>(null);
   // After a click the strip must run again even if the pointer is still over it
   // (until the pointer leaves), so a tap never leaves it frozen.
   const [resumed, setResumed] = useState(false);
@@ -56,8 +57,8 @@ function Ticker() {
       try {
         const res = await fetch('/api/tape', { cache: 'no-store' });
         if (!res.ok) return;
-        const tape = (await res.json()) as { rows?: TapeRow[] };
-        if (!off && Array.isArray(tape.rows)) setRows(tape.rows);
+        const tape = (await res.json()) as { rows?: TapeRow[]; session?: { state: string } };
+        if (!off && Array.isArray(tape.rows)) setRows(tape.rows.map((r) => shownRow(r, tape.session?.state ?? '')));
       } catch {
         // Keep showing the last good reading.
       }
@@ -99,7 +100,7 @@ function Ticker() {
           <span className="ticker-price">{usd(r.onchainMidUsd)}</span>
           {r.basisBp != null && (
             <span className={`ticker-change ${up ? 'basis-pos' : 'basis-neg'}`}>
-              {up ? '▲' : '▼'} {bp(Math.abs(r.basisBp)).replace('+', '')}
+              {up ? '▲' : '▼'} {r.night ? `≈ ${pctOfBp(r.basisBp)}` : bp(Math.abs(r.basisBp)).replace('+', '')}
             </span>
           )}
         </Link>

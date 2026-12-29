@@ -2,6 +2,7 @@ import { USDC, type CbStock } from '../stocks/tokens';
 import type { TapeRow } from '../market/tape';
 import { usd } from '../format';
 import { stockReference } from '../market/stockReference';
+import { sourcesDiffer, stockMoved } from '../market/realPrice';
 import { PLAN_DEFAULTS } from '../agent/limits';
 import type { StockPriceKind } from '../i18n/en';
 import { MAX_SWAP_USD } from './swapConstants';
@@ -121,8 +122,9 @@ export function highCostShare(quote: Pick<SwapQuote, 'side' | 'amountIn' | 'amou
 }
 
 export interface PriceCheck {
-  /** Within the plan's own premium limit (0.5%) either way is fair. */
-  verdict: 'fair' | 'more' | 'less';
+  /** Within the plan's own premium limit (0.5%) either way is fair. Against the night price, which is only approximate, it
+   *  is 'about': the same, but never called fair. */
+  verdict: 'fair' | 'about' | 'more' | 'less';
   /** The same share's price on the US market, and what that price is. */
   refUsd: number;
   kind: StockPriceKind;
@@ -130,12 +132,15 @@ export interface PriceCheck {
   cents: number;
 }
 
-/** The price here against the same share on the US market, in place of Pro's gap. Null when there is nothing to compare. */
+/** The price here against the same share on the US market, in place of Pro's gap. Null when there is nothing
+ *  to compare, when the two sources of the real price disagree (sourcesDiffer), or when it would say fair or cheaper against an
+ *  old price while the plan makes the same buy wait (stockMoved). */
 export function priceCheck(row: TapeRow, state: string): PriceCheck | null {
   const { usd: refUsd, kind } = stockReference(row, state);
   const price = sharePrice(row);
-  if (price == null || refUsd == null || !(refUsd > 0) || row.cashStale) return null;
+  if (price == null || refUsd == null || !(refUsd > 0) || row.cashStale || sourcesDiffer(row, state)) return null;
   const bp = (price / refUsd - 1) * 10_000;
-  const verdict = Math.abs(bp) <= PLAN_DEFAULTS.maxPremiumBp ? 'fair' : bp > 0 ? 'more' : 'less';
+  const verdict = Math.abs(bp) <= PLAN_DEFAULTS.maxPremiumBp ? (kind === 'overnight' ? 'about' : 'fair') : bp > 0 ? 'more' : 'less';
+  if (verdict !== 'more' && stockMoved(row, state)) return null;
   return { verdict, refUsd, kind, cents: Math.round(price * 100) - Math.round(refUsd * 100) };
 }

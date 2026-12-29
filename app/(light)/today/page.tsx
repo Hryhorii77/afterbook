@@ -7,8 +7,8 @@ import { ShareButton } from '@/app/components/ui/ShareButton';
 import { unstable_cache } from 'next/cache';
 import { getTape } from '@/lib/market/tape';
 import { LIQUID_DEPTH_THRESHOLD_USD } from '@/lib/market/liquidity';
-import { buildTodaySnapshot, todayReference } from '@/lib/market/todaySnapshot';
-import { bp, bpPct, usd, usdCompact, formatDuration, formatNextOpen, gapVsText, bpClass } from '@/lib/format';
+import { buildTodaySnapshot, shownReference } from '@/lib/market/todaySnapshot';
+import { aboutPct, bp, bpPct, usd, usdCompact, formatDuration, formatNextOpen, bpClass } from '@/lib/format';
 import { getStock } from '@/lib/stocks/tokens';
 import { getBuyQuoter } from '@/lib/market/lotQuote';
 import { STATS_LOOKBACK_MS } from '@/lib/market/history';
@@ -126,8 +126,8 @@ export default async function TodayPage() {
   const snapshot = tape ? buildTodaySnapshot(tape) : null;
   const headline = snapshot?.headline ?? null;
   const marketOpen = tape?.session.state === 'open';
-  // One rule with the home page's hero (todayReference): live cash, a live extended-hours trade, or the close.
-  const ref = headline && tape ? todayReference(headline, tape.session) : null;
+  // One rule with the home page's hero (shownReference): live cash, a live extended-hours trade, Chainlink's night price, or the close.
+  const ref = headline && tape ? shownReference(headline, tape.session) : null;
   const headlineBp = ref?.bp ?? null;
 
   const sizing = headline ? await getSizingInfo(headline.symbol) : null;
@@ -167,12 +167,12 @@ export default async function TodayPage() {
                   <div className="stat-card stat-card-hero">
                     <div className="stat-label" style={{ marginTop: 0 }}>Onchain price vs cash price</div>
                     <div className={`today-stat-value ${bpClass(headlineBp)}`}>
-                      {bpPct(headlineBp)}
-                      {headlineBp != null && <span className="today-stat-bp">{bp(headlineBp)}</span>}
+                      {ref?.about ? aboutPct(headlineBp) : bpPct(headlineBp)}
+                      {headlineBp != null && !ref?.about && <span className="today-stat-bp">{bp(headlineBp)}</span>}
                     </div>
                     {headlineBp != null && (
                       <div className="hero-sentence">
-                        {`On Base, ${headline.symbol} is trading ${gapVsText(headlineBp)} the cash ${ref?.word ?? 'close'}.`}
+                        {todayShareText(headline.symbol, headlineBp, ref?.word ?? 'close', ref?.about)}
                       </div>
                     )}
                   </div>
@@ -196,7 +196,7 @@ export default async function TodayPage() {
                       path="/today"
                       card={{ page: 'today', sym: headline.symbol }}
                       fileName={`afterbook-biggest-gap-${headline.symbol}.png`}
-                      text={todayShareText(headline.symbol, headlineBp, ref?.word ?? 'close')}
+                      text={todayShareText(headline.symbol, headlineBp, ref?.word ?? 'close', ref?.about)}
                     />
                   </div>
                 )}

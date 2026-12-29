@@ -14,7 +14,8 @@ import { PROFILES, SECTORS, THEMES, type Sector } from '@/lib/stocks/sectors';
 import { getStock } from '@/lib/stocks/tokens';
 import { buildPath } from '@/lib/build/customBasket';
 import { cleanAmountInput, cleanPercentInput, readNumberFields } from '@/lib/agent/formFields';
-import { costFigure, formatNextOpen, gapFigure, usd } from '@/lib/format';
+import { GapFigure } from './PlanLegCard';
+import { costFigure, formatNextOpen, usd } from '@/lib/format';
 import { BasketBuyPanel } from '../baskets/BasketBuyPanel';
 import { SymbolTile } from '../ui/SymbolTile';
 import { EligibilityText } from '../ui/EligibilityText';
@@ -267,10 +268,7 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                         <dt>Buy</dt>
                         <dd>{usd(p.usd, 2)}</dd>
                       </div>
-                      <div>
-                        <dt>Gap vs cash {p.gapAgainst}</dt>
-                        <dd>{gapFigure(p.gapBp)}</dd>
-                      </div>
+                      <GapFigure leg={p} />
                       <div>
                         <dt>Cost to trade</dt>
                         <dd>{costFigure(p.costBp)}</dd>

@@ -113,11 +113,11 @@ describe('a failed read is never recorded as fact', () => {
 });
 
 describe('what people and agents get', () => {
-  const row = withoutPrice({ symbol: 'WRDc', cashTicker: 'WRD', name: 'WeRide Inc.', cashLastUsd: 3, closeUsd: 3, onchainMidUsd: 7.62, basisBp: 15_407, depthUsd: 0 } as unknown as TapeRow);
+  const row = withoutPrice({ symbol: 'WRDc', cashTicker: 'WRD', name: 'WeRide Inc.', cashLastUsd: 3, cashPriceType: 'regular', cashAsOfMs: 5, closeUsd: 3, onchainMidUsd: 7.62, basisBp: 15_407, depthUsd: 0 } as unknown as TapeRow);
   const tape = { rows: [row], fetchedAt: 1, session: { state: 'closed-overnight', label: 'x', nyTime: '1' } } as unknown as TapeResult;
 
   it('the public tape keeps the fields, null, with the reason', () => {
-    expect(toPublicTape(tape).rows[0]).toEqual({ symbol: 'WRDc', cashUsd: 3, midUsd: null, basisBp: null, depthUsd: 0, thinPool: true, noPriceReason: noMarketText('WRDc') });
+    expect(toPublicTape(tape).rows[0]).toEqual({ symbol: 'WRDc', cashUsd: 3, midUsd: null, basisBp: null, depthUsd: 0, thinPool: true, noPriceReason: noMarketText('WRDc'), cashSource: 'yahoo', cashPriceType: 'regular', cashAsOf: 5, cashCheck: null, overnight: null });
   });
 
   it('the shared sentence gives no gap', () => {

@@ -7,6 +7,7 @@ import { getStock } from '@/lib/stocks/tokens';
 import { getSessionInfo } from '@/lib/market/marketClock';
 import { getOpenGaps, liveRows } from '@/lib/market/openGapsStore';
 import { OPEN_GAPS_NOTE } from '@/lib/market/openGaps';
+import { publicOvernight } from '@/lib/market/publicTape';
 import { noMarketText } from '@/lib/market/liquidity';
 import { x402Configured, getX402Server, X402_PAYOUT_ADDRESS, X402_NETWORK, X402_PRICE_PREMIUM } from '@/lib/server/x402';
 import { bazaarListing, x402Route } from '@/lib/server/x402Discovery';
@@ -36,7 +37,7 @@ async function handler(request: NextRequest) {
   const live = (symbol: string) => {
     const r = rows?.find((x) => x.symbol === symbol);
     if (!r || r.basisBp == null) return null;
-    return { gapBp: Math.round(r.basisBp * 10) / 10, against: r.cashPriceType, stale: r.cashStale, thinPool: r.thinPool ?? null };
+    return { gapBp: Math.round(r.basisBp * 10) / 10, against: r.cashPriceType, stale: r.cashStale, thinPool: r.thinPool ?? null, source: 'yahoo', asOf: r.cashAsOfMs ?? null, overnight: publicOvernight(r, session.state) };
   };
   const why = (symbol: string) => (rows?.find((x) => x.symbol === symbol)?.noMarket ? noMarketText(symbol) : null);
   const base = { since: saved.since, computedAt: saved.at, session: { state: session.state, nextOpen: session.nextOpenIso }, note: OPEN_GAPS_NOTE };

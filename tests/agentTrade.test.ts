@@ -103,7 +103,7 @@ vi.mock('../lib/server/redis', () => {
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
 // The real stock's price for the answer's prices (2026-12-17): $99.90 a share, against the mock pool's $100. Offline.
 vi.mock('../lib/market/tape', () => ({
-  getTape: async () => (fx.tapeFails ? Promise.reject(new Error('yahoo down')) : { rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'regular', cashStale: false }] }),
+  getTape: async () => (fx.tapeFails ? Promise.reject(new Error('yahoo down')) : { rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'regular', cashStale: false }], session: { state: 'open' } }),
 }));
 vi.mock('../lib/swap/swapFloor', () => ({ poolFillProblem: () => fx.fill }));
 // The pool's own fill at the mock's $100 a token, less fx.poolCostBp (the cost check before KyberSwap is asked).

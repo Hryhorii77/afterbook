@@ -46,6 +46,7 @@
 .simple-check { padding: 16px; border-radius: 16px; background: var(--inset); border: 1px solid var(--panel-border); }
 .simple-check h3 { font-size: 17px; margin: 0 0 4px; color: var(--text); text-transform: none; letter-spacing: 0; }
 .simple-check p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-dim); }
+.simple-check .price-source { margin: 4px 0 -8px; }
 .simple-check[data-verdict='fair'] { background: color-mix(in srgb, var(--green) 12%, var(--bg)); border-color: transparent; }
 .simple-check[data-verdict='fair'] h3 { color: var(--green); }
 .simple-check[data-verdict='more'] h3 { color: var(--amber); }

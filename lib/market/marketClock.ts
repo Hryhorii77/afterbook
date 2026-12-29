@@ -93,6 +93,7 @@ const PRE_MARKET_START = 4 * 60; // 4:00am
 const OPEN_START = 9 * 60 + 30; // 9:30am
 const OPEN_END = 16 * 60; // 4:00pm
 const EARLY_CLOSE_END = 13 * 60; // 1:00pm
+const NIGHT_START = 20 * 60; // 8:00pm
 
 const LABELS: Record<Exclude<SessionState, 'open'>, string> = {
   'closed-weekend': 'Weekend — cash market closed',
@@ -124,6 +125,15 @@ function stateOf(clock: NyClock): SessionState {
   // After-hours runs four hours past the close: to 8 pm, or 5 pm after a 1 pm early close (owner review, 2026-11-22).
   if (m < openEnd + AFTER_HOURS_SPAN) return 'after-hours';
   return 'closed-overnight';
+}
+
+/** The US overnight session: 8 pm to 4 am in New York before a trading day (Sunday to Thursday evenings; a holiday's evening
+ *  too, when the market opens the next day). Chainlink's feeds moved on Thanksgiving evening 2026 and not on Christmas Eve's. */
+export function isNightSession(now: Date): boolean {
+  const { dateKey, minutesSinceMidnight: m } = nyNow(now);
+  if (m >= PRE_MARKET_START && m < NIGHT_START) return false;
+  const day = m >= NIGHT_START ? addDaysToDateKey(dateKey, 1) : dateKey;
+  return isTradingDay(day, new Date(`${day}T12:00:00.000Z`).getUTCDay());
 }
 
 /** When the session open at `now` closes (4 pm in New York, 1 pm on an early-close day). */

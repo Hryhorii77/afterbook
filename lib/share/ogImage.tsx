@@ -6,16 +6,17 @@ import { getTokenIcons } from '../stocks/coinbaseIcons';
 import { tileHue } from '../stocks/symbolStyle';
 import { getTape } from '../market/tape';
 import { NO_MARKET_LABEL, splitByLiquidity } from '../market/liquidity';
-import { buildTodaySnapshot, closeBasisBp, todayReference } from '../market/todaySnapshot';
+import { buildTodaySnapshot, closeBasisBp, shownReference } from '../market/todaySnapshot';
 import { getStock, poolVenue } from '../stocks/tokens';
 import { parseSpec, basketGapBp, basketReferenceLabel } from '../build/customBasket';
 import { getBasketCost } from '../build/basketCost';
 import type { CardTheme } from './cardUrl';
 import type { TapeResult } from '../market/tape';
 import { heroGapBp } from './shareText';
+import { nightReference, shownRow, type ShownRow } from '../market/realPrice';
 import { getBorrowSummary } from '../lending/liquidationRisk';
 import { aeroExit, venueName, type BorrowSummary } from '../lending/borrowSummary';
-import { bp as bpSpaced, bpPct, isFlatBp, usdCompact } from '../format';
+import { aboutPct, bp as bpSpaced, bpPct, isFlatBp, usdCompact } from '../format';
 import { getMemeRow, venueLabel, type MemeRow } from '../memes/memestocks';
 import { AUTO_PICK_HOLD } from '../agent/limits';
 import { memePrice, pctMove } from '../memes/memeFormat';
@@ -110,11 +111,12 @@ const bp = (n: number | null) => (n == null ? '—' : isFlatBp(n) ? '0.0bp' : `$
  */
 export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', frozen?: FrozenCard) {
   const c = PALETTES[theme];
-  let rows: Awaited<ReturnType<typeof getTape>>['rows'] = [];
+  let rows: ShownRow[] = [];
   let sessionLabel = '';
   let focusRow: Awaited<ReturnType<typeof getTape>>['rows'][number] | null = null;
   let focusBp: number | null = null;
   let focusCashUsd: number | null = null;
+  let focusAbout = false;
   try {
     const tape = frozen?.tape ?? (await getTape());
     sessionLabel = stampLabel(tape.session.label, frozen?.takenAt ?? Date.now());
@@ -123,7 +125,9 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
       focusRow = tape.rows.find((r) => r.symbol.toLowerCase() === symbol.toLowerCase()) ?? null;
       // The page's own headline number and the cash price it is measured against (lib/share/shareText.ts).
       focusBp = heroGapBp(focusRow, tape.session);
-      focusCashUsd = tape.session.state.startsWith('closed') ? focusRow?.closeUsd ?? null : focusRow?.cashLastUsd ?? null;
+      const night = nightReference(focusRow, tape.session.state);
+      focusAbout = night != null;
+      focusCashUsd = night ? night.usd : tape.session.state.startsWith('closed') ? focusRow?.closeUsd ?? null : focusRow?.cashLastUsd ?? null;
     } else {
       // Cards render in a single row — fine for 4 stocks, illegible for 10.
       // A thin pool's basis swings hundreds of bp on noise alone, so sorting
@@ -134,7 +138,7 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
       const byAbsBasis = (a: (typeof tape.rows)[number], b: (typeof tape.rows)[number]) =>
         Math.abs(b.basisBp ?? 0) - Math.abs(a.basisBp ?? 0);
       // New listings held out of automatic picks (AUTO_PICK_HOLD) stay off the card.
-      const { liquid, thin } = splitByLiquidity(tape.rows.filter((r) => !AUTO_PICK_HOLD[r.symbol] && !r.noMarket));
+      const { liquid, thin } = splitByLiquidity(tape.rows.filter((r) => !AUTO_PICK_HOLD[r.symbol] && !r.noMarket).map((r) => shownRow(r, tape.session.state)));
       rows = [...liquid.sort(byAbsBasis), ...thin.sort(byAbsBasis)].slice(0, 6);
     }
   } catch {
@@ -168,11 +172,11 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
           {focusRow.noMarket ? (
             <span style={{ fontSize: 72, fontWeight: 700, color: c.dim, marginTop: 20 }}>{NO_MARKET_LABEL}</span>
           ) : (
-            <GapFigure c={c} gapBp={focusBp} marginTop={8} />
+            <GapFigure c={c} gapBp={focusBp} about={focusAbout} marginTop={8} />
           )}
 
           <div style={{ display: 'flex', gap: 32, marginTop: 12, fontSize: 28, color: c.dim }}>
-            <span>Cash {usd(focusCashUsd)}</span>
+            <span>{focusAbout ? 'Overnight, about' : 'Cash'} {usd(focusCashUsd)}</span>
             <span>{focusRow.noMarket ? 'Its pool on Base is almost empty' : `${poolVenue(getStock(focusRow.symbol))} ${usd(focusRow.onchainMidUsd)}`}</span>
           </div>
 
@@ -226,15 +230,15 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
                 <span style={{ fontSize: 22, fontWeight: 700, color: c.text }}>{row.symbol}</span>
                 <span
                   style={{
-                    fontSize: 27,
+                    fontSize: row.night ? 23 : 27,
                     fontWeight: 700,
                     marginTop: 12,
                     color: gapColor(c, row.basisBp),
                   }}
                 >
-                  {bpPct(row.basisBp)}
+                  {row.night ? aboutPct(row.basisBp) : bpPct(row.basisBp)}
                 </span>
-                <span style={{ fontSize: 14, color: c.dim, marginTop: 8 }}>Cash {usd(row.cashLastUsd)}</span>
+                <span style={{ fontSize: 14, color: c.dim, marginTop: 8 }}>{row.night ? 'Night ≈' : 'Cash'} {usd(row.cashLastUsd)}</span>
                 <span style={{ fontSize: 14, color: c.dim }}>{poolVenue(getStock(row.symbol))} {usd(row.onchainMidUsd)}</span>
               </div>
             ))}
@@ -298,11 +302,11 @@ function tileColors(cashTicker: string): { background: string; color: string } {
 /** The line at the bottom of every card. It sits at the bottom RIGHT on purpose: X draws the image's
  *  alt text as a label in the bottom-left corner of a card, which used to cover this line. */
 /** The big gap figure: the percent, with bp beside it smaller (same as the home page hero). */
-function GapFigure({ c, gapBp, marginTop }: { c: Palette; gapBp: number | null; marginTop: number }) {
+function GapFigure({ c, gapBp, about = false, marginTop }: { c: Palette; gapBp: number | null; about?: boolean; marginTop: number }) {
   return (
     <div style={{ display: 'flex', alignItems: 'flex-end', marginTop, color: gapColor(c, gapBp) }}>
-      <span style={{ fontSize: 88, fontWeight: 700 }}>{bpPct(gapBp)}</span>
-      {gapBp != null && <span style={{ fontSize: 32, fontWeight: 500, color: c.dim, marginLeft: 18, marginBottom: 20 }}>{bpSpaced(gapBp)}</span>}
+      <span style={{ fontSize: 88, fontWeight: 700 }}>{about ? aboutPct(gapBp) : bpPct(gapBp)}</span>
+      {gapBp != null && !about && <span style={{ fontSize: 32, fontWeight: 500, color: c.dim, marginLeft: 18, marginBottom: 20 }}>{bpSpaced(gapBp)}</span>}
     </div>
   );
 }
@@ -354,6 +358,7 @@ export async function buildTodayOgImage(symbol?: string, theme: CardTheme = 'dar
   let headline: Awaited<ReturnType<typeof getTape>>['rows'][number] | null = null;
   let headlineBp: number | null = null;
   let headlineCashUsd: number | null = null;
+  let headlineAbout = false;
   let fade: string | null = null;
   let icon: string | null = null;
   try {
@@ -363,9 +368,10 @@ export async function buildTodayOgImage(symbol?: string, theme: CardTheme = 'dar
     const pinned = symbol ? tape.rows.find((r) => r.symbol.toLowerCase() === symbol.toLowerCase()) : undefined;
     headline = pinned ?? snapshot.headline;
     if (headline) {
-      const ref = todayReference(headline, tape.session);
+      const ref = shownReference(headline, tape.session);
       headlineBp = ref.bp;
       headlineCashUsd = ref.cashUsd;
+      headlineAbout = !!ref.about;
     }
     if (headline) [fade, icon] = await Promise.all([openFadeLine(headline.symbol), iconDataUri(headline.cashTicker)]);
   } catch {
@@ -398,10 +404,10 @@ export async function buildTodayOgImage(symbol?: string, theme: CardTheme = 'dar
               <span style={{ fontSize: 64, fontWeight: 700, color: c.text, letterSpacing: '-0.02em' }}>{headline.symbol}</span>
             </div>
 
-            <GapFigure c={c} gapBp={headlineBp} marginTop={8} />
+            <GapFigure c={c} gapBp={headlineBp} about={headlineAbout} marginTop={8} />
 
             <div style={{ display: 'flex', gap: 32, marginTop: 12, fontSize: 28, color: c.dim }}>
-              <span>Cash {usd(headlineCashUsd)}</span>
+              <span>{headlineAbout ? 'Overnight, about' : 'Cash'} {usd(headlineCashUsd)}</span>
               <span>{poolVenue(getStock(headline.symbol))} {usd(headline.onchainMidUsd)}</span>
             </div>
 

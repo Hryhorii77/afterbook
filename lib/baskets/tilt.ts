@@ -17,6 +17,7 @@ export function assetIdFor(symbol: string): string {
 // Same close-anchored basis /today and the homepage gap-hero use while the
 // cash market is shut, live basisBp once it reopens — so the tilt never
 // disagrees with the number shown next to it.
+// (Since 2026-12-29 those pages can show Chainlink's approximate night price instead; the tilt stays on the close.)
 function tiltBasisBp(row: TapeRow, marketOpen: boolean): number | null {
   if (marketOpen) return row.basisBp;
   return row.closeUsd != null && row.onchainMidUsd != null

@@ -8,6 +8,8 @@ import { nextEarnings } from '../stocks/earningsDates';
 import { sendTelegramMessage } from '../alerts/telegram';
 import { isThinPool, withoutPrice } from './liquidity';
 import { poolSides, readMarkets } from './noMarket';
+import { readFeedPrices, type FeedPrice } from './chainlink';
+import { realPriceFields } from './realPrice';
 
 const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 const CACHE_TTL_MS = 20_000;
@@ -38,6 +40,10 @@ export interface TapeRow {
    *  market isn't live), which is what makes the "closed since" gap math
    *  exact. */
   closeAsOfMs: number | null;
+  /** The second source for the real price (lib/market/realPrice.ts). None of the three ever changes the fields above or basisBp. */
+  chainlink?: FeedPrice | null;
+  sourcesDiffer?: boolean;
+  overnight?: FeedPrice | null;
   onchainMidUsd: number | null;
   /** Current pool tick, straight off slot0() — carried through so LP-position
    *  helpers (lib/lp/lots.ts) can tell whether a position is in range without a
@@ -175,18 +181,32 @@ export async function fetchCashPrice(ticker: string, extended = false): Promise<
   return null;
 }
 
+const DIFFER_LOG_MS = 10 * 60_000;
+const differLogged = new Map<string, number>();
+/** At most once per stock every 10 minutes per instance: the tape is rebuilt every 20 seconds. */
+function logSourcesDiffer(symbol: string, yahoo: { usd: number; asOfMs: number | null }, feed: FeedPrice): void {
+  const now = Date.now();
+  if (now - (differLogged.get(symbol) ?? 0) < DIFFER_LOG_MS) return;
+  differLogged.set(symbol, now);
+  const at = (ms: number | null) => (ms == null ? 'no time' : new Date(ms).toISOString());
+  console.warn(`[price check] ${symbol}: Yahoo $${yahoo.usd.toFixed(2)} (${at(yahoo.asOfMs)}), Chainlink $${feed.usd.toFixed(2)} (${at(feed.asOfMs)}), ${((feed.usd / yahoo.usd - 1) * 100).toFixed(2)}% apart`);
+}
+
 async function buildTape(): Promise<TapeRow[]> {
   // One session read for the whole build — every row uses the same
   // pre-market/after-hours determination, so the tape can't show some
   // rows on the live extended-hours print and others still on yesterday's
   // close depending on per-ticker Yahoo feed lag.
-  const sessionState = getSessionInfo().state;
+  const now = new Date();
+  const sessionState = getSessionInfo(now).state;
+  const feedsRead = readFeedPrices();
 
   const rows = await Promise.all(
     STOCKS.map(async (stock): Promise<TapeRow> => {
-      const [cash, poolState] = await Promise.all([
+      const [cash, poolState, feeds] = await Promise.all([
         fetchCashPrice(stock.cashTicker, sessionState === 'pre-market' || sessionState === 'after-hours'),
         readPoolState(stock).catch(() => null),
+        feedsRead,
       ]);
 
       let cashRefUsd = cash?.price ?? null;
@@ -201,6 +221,9 @@ async function buildTape(): Promise<TapeRow[]> {
         cashRefAsOfMs = cash.postMarketAsOfMs;
         cashPriceType = 'after-hours';
       }
+
+      const real = realPriceFields(feeds.get(stock.symbol) ?? null, { usd: cashRefUsd, asOfMs: cashRefAsOfMs, type: cashPriceType }, sessionState, now);
+      if (real.sourcesDiffer) logSourcesDiffer(stock.symbol, { usd: cashRefUsd!, asOfMs: cashRefAsOfMs }, real.chainlink!);
 
       const onchainMid = poolState ? midPriceUsd(poolState, stock) : null;
       const basisBp =
@@ -238,6 +261,7 @@ async function buildTape(): Promise<TapeRow[]> {
         cashStale: false,
         closeUsd: cash?.price ?? null,
         closeAsOfMs: cash?.asOfMs ?? null,
+        ...real,
         onchainMidUsd: onchainMid,
         tick: poolState?.tick ?? null,
         basisBp,
