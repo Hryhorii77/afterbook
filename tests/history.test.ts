@@ -87,5 +87,7 @@ describe('shares and the price of one', () => {
     expect(of(50, [dividend], 4.08)).toBeUndefined();
     expect(of(50, all, 1.02)).toBeUndefined();
     expect(of(50, [dividend], 1.03)).toBeCloseTo(0.5, 10); // only a dividend not stored yet
+    expect(of(350, all, 1.02)).toBeUndefined(); // bought after the split, prices from before it
+    expect(tradeShares({ tokens: '50000000', usd: 100, at: 50 }, getStock('NVDAc'), row('NVDAc'), null)).toBeNull(); // dividends not read
   });
 });

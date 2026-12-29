@@ -47,13 +47,14 @@ function savePlace(place: Place | null) {
   }
 }
 
-export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; actions: readonly CorporateAction[] }) {
+export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; actions: readonly CorporateAction[] | null }) {
   const { address } = useAccount();
   const { lang, t } = useLang();
   const text = t.simple.trades;
-  const { trades, complete, failed, stale, rereading, pending, reports } = useWalletTrades(address, null);
+  const { trades, complete, failed, stale, sending, missed: unreported, rereading, pending } = useWalletTrades(address, null);
   const [hidden] = useHiddenMoney();
-  // The page came without a stock's shares per token: ask again until it is there, or its trades would miss their shares all visit.
+  // Shares per token are read again with the trades (a stock can split while the page is open), and every 20 s while one a trade
+  // needs is missing.
   const [readLater, setReadLater] = useState<Record<string, TapeRow>>({});
   const rowOf = (symbol: string) => readLater[symbol] ?? firstRows.find((r) => r.symbol === symbol);
   const unknown = (trades ?? []).some((x) => {
@@ -61,7 +62,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
     return x.tokens && getStock(x.symbol) && (!row || sharesPerToken(row) === null);
   });
   useEffect(() => {
-    if (!unknown) return;
+    if (!trades?.length) return;
     let off = false;
     const load = async () => {
       const res = await fetch('/api/tape').catch(() => null);
@@ -71,12 +72,12 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
       setReadLater((before) => ({ ...before, ...Object.fromEntries(known.map((r) => [r.symbol, r])) }));
     };
     void load();
-    const id = setInterval(load, 20_000);
+    const id = unknown ? setInterval(load, 20_000) : undefined;
     return () => {
       off = true;
       clearInterval(id);
     };
-  }, [unknown]);
+  }, [trades, unknown]);
   const wanted = useSearchParams().get('trade');
   const shown = trades?.find((x) => x.id === wanted);
   const shownId = shown?.id;
@@ -185,9 +186,11 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
 
   const days = tradesByDay(trades ?? [], filter);
   // One made in this tab, still being reported or read back.
-  const late = reports.open > reports.missed.length || (rereading && trades?.length === 0);
+  const late = sending || (rereading && trades?.length === 0);
   /** One made in this tab whose report failed for good, and still isn't in the list. */
-  const missed = reports.missed.some((hash) => !trades?.some((x) => x.hash === hash));
+  const missed = unreported.some((hash) => !trades?.some((x) => x.hash === hash));
+  /** "None" is said only when it is known: the last read worked, the list is whole, and no trade is on its way to it. */
+  const whole = complete && !pending && !late;
   return (
     <main className="simple-history" lang={lang}>
       <h1>{t.simple.history}</h1>
@@ -238,9 +241,8 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
               </ul>
             </section>
           ))}
-          {trades.length > 0 && days.length === 0 && filter !== 'all' && <p className="geo-note">{text.noneOf[filter]}</p>}
-          {/* "No trades" only when that is known: the last read worked, the list is whole, and no trade is on its way to it. */}
-          {trades.length === 0 && complete && !pending && !late && <p className="geo-note">{text.none}</p>}
+          {trades.length > 0 && days.length === 0 && filter !== 'all' && whole && <p className="geo-note">{text.noneOf[filter]}</p>}
+          {trades.length === 0 && whole && <p className="geo-note">{text.none}</p>}
           {trades.length === 0 && (
             <Link href={SIMPLE_STOCKS_PATH} className="btn">
               {text.toStocks}

@@ -150,7 +150,7 @@ export function SwapPanel({
       setAmount('');
       notify({ kind: 'tx', tone: 'success', title: side === 'buy' ? `Bought ${stock.symbol}` : `Sold ${stock.symbol}`, body: text, stay: hasLeft() });
       void refetchBalance();
-      void logSwapHash(hash);
+      void logSwapHash(hash, address);
       // The exact USDC reviewed and paid, not KyberSwap's USD estimate.
       if (tx.quote.side === 'buy') onBought?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), hash);
     },

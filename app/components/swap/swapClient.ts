@@ -13,15 +13,19 @@ export async function api<T>(path: string, init?: { body: unknown }): Promise<T>
   return json as T;
 }
 
-// This tab's reports, from every panel, for Simple's Home. `open`: swaps not known to be in the log, still being reported or
-// given up on. `missed`: the ones given up on. `logged`: how many got there. Kept outside the pages: someone can open Home before a report is through.
-const open = new Set<string>();
-const missed = new Set<string>();
-let logged = 0;
-let reports: { open: number; missed: readonly string[]; logged: number } = { open: 0, missed: [], logged: 0 };
+// This tab's reports, from every panel, for Simple's Home and History. Kept outside the pages: someone can open Home before a
+// report is through.
+export interface SwapReport {
+  hash: string;
+  /** The wallet whose trades it will be listed in; null for one that never is (a meme bought with USDC). */
+  wallet: string | null;
+  /** `sending`: still being reported. `missed`: given up on, so it may never be in the log. */
+  state: 'sending' | 'missed' | 'logged';
+}
+let reports: readonly SwapReport[] = [];
 const listeners = new Set<() => void>();
-function tellReports() {
-  reports = { open: open.size, missed: [...missed], logged };
+function tellReport(report: SwapReport) {
+  reports = [...reports.filter((r) => r.hash !== report.hash), report];
   listeners.forEach((heard) => heard());
 }
 export const swapReports = {
@@ -32,23 +36,28 @@ export const swapReports = {
   get: () => reports,
 };
 
-// Reports a confirmed swap for the metrics; retried because the server's RPC can lag the wallet's.
-export async function logSwapHash(hash: string) {
-  open.add(hash);
-  tellReports();
+/** One wallet's reports. */
+export function reportsOf(all: readonly SwapReport[], address: string | undefined) {
+  const own = address ? all.filter((r) => r.wallet === address.toLowerCase()) : [];
+  const of = (state: SwapReport['state']) => own.filter((r) => r.state === state).map((r) => r.hash);
+  return { sending: of('sending').length, missed: of('missed'), logged: of('logged').length };
+}
+
+// Reports a confirmed swap for the metrics; retried because the server's RPC can lag the wallet's. `account`: the wallet that
+// made it, or null when its trades won't list it (a meme bought with USDC).
+export async function logSwapHash(hash: string, account: string | null | undefined) {
+  const report = { hash, wallet: account?.toLowerCase() ?? null };
+  tellReport({ ...report, state: 'sending' });
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await api('/api/swap/log', { body: { hash } });
-      open.delete(hash);
-      logged++;
-      tellReports();
+      tellReport({ ...report, state: 'logged' });
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
-  missed.add(hash);
-  tellReports();
+  tellReport({ ...report, state: 'missed' });
 }
 
 // KyberSwap's venue ids ("aerodrome-cl-3", "sectorone-v20") as names a trader recognises.

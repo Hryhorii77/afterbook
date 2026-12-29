@@ -15,11 +15,11 @@ export const metadata: Metadata = { title: 'History — Afterbook', robots: { in
 export default async function HistoryPage() {
   const mode = parseMode((await cookies()).get(MODE_COOKIE)?.value);
   if (mode !== 'simple') redirect(switchTarget(HISTORY_PATH));
-  const [tape, geo, { actions }] = await Promise.all([getTape(), getGeoInfo(), getMultiplierHistory()]);
+  const [tape, geo, { actions, scanned }] = await Promise.all([getTape(), getGeoInfo(), getMultiplierHistory()]);
   return (
     <>
       <ModeSync mode={mode} />
-      <SimpleHome region={simpleRegion(geo)} initialTape={tape} history={actions} />
+      <SimpleHome region={simpleRegion(geo)} initialTape={tape} history={scanned ? actions : null} />
     </>
   );
 }

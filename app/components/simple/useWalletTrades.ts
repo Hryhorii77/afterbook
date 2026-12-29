@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { WalletTrade } from '@/lib/swap/profit';
-import { swapReports } from '../swap/swapClient';
+import { reportsOf, swapReports } from '../swap/swapClient';
 
 // What Simple's Home and History share: the wallet's trades from the swap log (/api/simple/trades), and whether amounts are
 // hidden.
@@ -39,13 +39,15 @@ const RECENT_MS = 120_000;
 /** The wallet's trades through Afterbook. `held`: its stock balances as one text, null until all are read (or where they aren't, as on
  *  /history). `failed`: the
  *  trades couldn't be read. `stale`: they could before, but not the last time.
- *  `rereading`: a trade was logged from this tab (for whichever wallet) and the list is still being read again for it. `complete`: false when some are missing. `pending`: a trade may not be in the list yet. */
+ *  `sending`, `missed`: this wallet's trades from this tab still being reported, or given up on. `rereading`: one was logged and the
+ *  list is still being read again for it. `complete`: false when some are missing. `pending`: a trade may not be in the list yet. */
 export function useWalletTrades(address: string | undefined, held: string | null) {
-  const [got, setGot] = useState<{ address: string; trades: WalletTrade[]; complete: boolean } | null>(null);
+  const [got, setGot] = useState<{ address: string; trades: WalletTrade[]; complete: boolean; logged: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const reports = useSyncExternalStore(swapReports.subscribe, swapReports.get, swapReports.get);
+  const own = reportsOf(reports, address);
   const [again, setAgain] = useState(0);
-  /** The trades logged from this tab that every reread since has had its chance to show, and for which wallet. */
+  /** How many of a wallet's trades logged from this tab every reread since has had its chance to show. */
   const [caughtUp, setCaughtUp] = useState<{ address: string; logged: number } | null>(null);
   /** The wallet whose stock balances changed with no trade seen for it yet. */
   const [unexplained, setUnexplained] = useState<string | null>(null);
@@ -82,19 +84,19 @@ export function useWalletTrades(address: string | undefined, held: string | null
         return;
       }
       fails = 0;
-      setGot({ address, trades, complete: json.complete === true });
+      setGot({ address, trades, complete: json.complete === true, logged: own.logged });
       const wait = waits.shift();
       if (wait === undefined || trades.some((x) => Date.now() - x.at < RECENT_MS)) setUnexplained(null);
       if (wait !== undefined) timer = setTimeout(load, wait);
-      else setCaughtUp({ address, logged: reports.logged });
+      else setCaughtUp({ address, logged: own.logged });
     };
     void load();
     return () => {
       off = true;
       clearTimeout(timer);
     };
-  }, [address, reports.logged, again]);
+  }, [address, own.logged, again]);
   // Never another account's trades, not even while its own are on the way.
   const mine = got && got.address === address ? got : null;
-  return { trades: mine?.trades ?? null, complete: mine?.complete ?? false, failed: failed && !mine, stale: failed && !!mine, rereading: reports.logged > 0 && (caughtUp?.address !== address || caughtUp?.logged !== reports.logged), pending: reports.open > 0 || failed || unexplained === address, reports };
+  return { trades: mine?.trades ?? null, complete: mine?.complete ?? false, failed: failed && !mine, stale: failed && !!mine, sending: own.sending > 0, missed: own.missed, rereading: own.logged > 0 && (caughtUp?.address !== address || caughtUp?.logged !== own.logged), pending: own.sending > 0 || own.missed.length > 0 || (!!mine && mine.logged < own.logged) || failed || unexplained === address, reports };
 }

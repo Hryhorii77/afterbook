@@ -26,8 +26,8 @@ function useWalletKnown(): boolean {
 
 // Every Simple page (lib/mode.ts). With no wallet: the start screen. With one: Home (the total and "My
 // stocks"), the list of stocks (`list`), one stock (`symbol`), or the wallet's trades (`history`:
-// the dividends and splits they need).
-export function SimpleHome({ region, initialTape, symbol, list = false, history }: { region: SimpleRegion; initialTape: TapeResult; symbol?: string; list?: boolean; history?: readonly CorporateAction[] }) {
+// the dividends and splits they need, null when those couldn't be read).
+export function SimpleHome({ region, initialTape, symbol, list = false, history }: { region: SimpleRegion; initialTape: TapeResult; symbol?: string; list?: boolean; history?: readonly CorporateAction[] | null }) {
   const { address } = useAccount();
   const known = useWalletKnown();
   const { lang, t } = useLang();
@@ -40,6 +40,6 @@ export function SimpleHome({ region, initialTape, symbol, list = false, history 
       </main>
     );
   if (!address) return <StartScreen region={region} />;
-  if (history) return <SimpleHistory rows={initialTape.rows} actions={history} />;
+  if (history !== undefined) return <SimpleHistory rows={initialTape.rows} actions={history} />;
   return <SimpleMarket initialTape={initialTape} symbol={symbol} list={list} region={region} />;
 }

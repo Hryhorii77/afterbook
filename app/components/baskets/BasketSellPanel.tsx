@@ -161,7 +161,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           status[i] = { symbol: leg.symbol, status: 'done', hash: hashes[hashes.length - 1], text: `${fmt(leg.amountIn, stockOf(leg.symbol).decimals)} ${leg.symbol} for about ${fmt(fresh[i].quote.amountOut, USDC.decimals, 2)} USDC` };
         });
         setProgress([...status]);
-        for (const h of hashes) void logSwapHash(h);
+        for (const h of hashes) void logSwapHash(h, address);
       } catch (e) {
         const msg = (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? '';
         // Refused before the wallet accepted it (declined, or the wallet couldn't take the batch): nothing
@@ -239,7 +239,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           );
           status[i] = { symbol: leg.symbol, status: 'done', hash, text: `${fmt(leg.amountIn, stockOf(leg.symbol).decimals)} ${leg.symbol} for about ${fmt(tx.quote.amountOut, USDC.decimals, 2)} USDC` };
           setProgress([...status]);
-          void logSwapHash(hash);
+          void logSwapHash(hash, address);
           if (i < review.length - 1) {
             setBusy(`pause-${i + 1}`);
             await new Promise((res) => setTimeout(res, LEG_PAUSE_MS));

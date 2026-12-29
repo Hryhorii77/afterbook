@@ -56,7 +56,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
   }, []);
   // After a trade: now, and once more for a node that was a block behind.
   useEffect(() => {
-    if (!reports.open && !reports.logged) return;
+    if (!reports.length) return;
     latest.current();
     const id = setTimeout(() => latest.current(), 5000);
     return () => clearTimeout(id);

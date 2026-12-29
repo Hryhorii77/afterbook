@@ -221,7 +221,7 @@ export function BasketBuyPanel({
           status[i] = { symbol: leg.symbol, status: 'done', hash: hashes[hashes.length - 1], text: `${fmt(fresh[i].quote.amountOut, decimalsOf(leg.symbol))} ${leg.symbol} for ${fmt(leg.amountIn, USDC.decimals, 2)} USDC` };
         });
         setProgress([...status]);
-        for (const h of hashes) void logSwapHash(h);
+        for (const h of hashes) void logSwapHash(h, address);
       } catch (e) {
         // Declined, or reverted as one atomic batch: nothing was bought or approved. Anything else may have gone through.
         const msg = (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? '';
@@ -332,7 +332,7 @@ export function BasketBuyPanel({
           paidRaw += leg.amountIn;
           status[i] = { symbol: leg.symbol, status: 'done', hash, text: `${fmt(tx.quote.amountOut, decimalsOf(leg.symbol))} ${leg.symbol} for ${fmt(leg.amountIn, USDC.decimals, 2)} USDC` };
           setProgress([...status]);
-          void logSwapHash(hash);
+          void logSwapHash(hash, address);
           if (i < review.legs.length - 1) {
             setBusy(`pause-${i + 1}`);
             await new Promise((r) => setTimeout(r, LEG_PAUSE_MS));
