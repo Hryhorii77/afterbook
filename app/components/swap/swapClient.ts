@@ -116,10 +116,12 @@ export async function reportSentSwaps(address: string | undefined, statusOf: Sta
 }
 
 type StatusOf = (id: string) => Promise<{ status?: string; receipts?: readonly { transactionHash: string }[] }>;
-/** A batch still being mined when its page went away: asked about for up to two minutes, shown as on its way meanwhile. */
+/** A batch still being mined when its page went away: asked about for up to two minutes, shown as on its way meanwhile. Over an
+ *  hour old it can't be on its way any more, and the server has found it if it was mined: asked about once, showing nothing. */
 async function followBatch(swap: SentSwap, list: string | null, statusOf: StatusOf) {
-  tellReport({ hash: swap.id, wallet: list?.toLowerCase() ?? null, state: 'sending' });
-  for (let asked = 0; asked < 24; asked++) {
+  const old = Date.now() - swap.at > LOST_AFTER_MS;
+  if (!old) tellReport({ hash: swap.id, wallet: list?.toLowerCase() ?? null, state: 'sending' });
+  for (let asked = 0; asked < (old ? 1 : 24); asked++) {
     if (asked) await new Promise((r) => setTimeout(r, 5000));
     const answer = await statusOf(swap.id).catch(() => null);
     const hashes = [...new Set(answer?.receipts?.map((r) => r.transactionHash) ?? [])];

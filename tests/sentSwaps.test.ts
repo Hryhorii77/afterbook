@@ -132,8 +132,11 @@ describe('sent swaps', () => {
   it('a wallet that can’t answer yet (still reconnecting) never makes a batch forgotten, however old', async () => {
     (await visit()).swapSent(sent('batch-1', 'batch', 90 * 60_000));
     const next = await visit();
-    await next.reportSentSwaps(W, () => Promise.reject(new Error('connector not ready')));
+    const status = vi.fn(() => Promise.reject(new Error('unknown batch')));
+    await next.reportSentSwaps(W, status);
+    expect(next.swapReports.get()).toEqual([]); // too old to be on its way: Home keeps showing the profit
     await vi.advanceTimersByTimeAsync(130_000);
+    expect(status).toHaveBeenCalledTimes(1);
     expect(next.sentSwaps()).toHaveLength(1);
     await next.reportSentSwaps(W, async () => ({ status: 'success', receipts: [{ transactionHash: '0xa' }] }));
     await vi.advanceTimersByTimeAsync(0);
