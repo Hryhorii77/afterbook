@@ -21,8 +21,12 @@ import { STOCKS, USDC } from '../stocks/tokens';
 import { MAX_WALLET_TRADES, type WalletTrade } from './profit';
 
 const KEY = (id: string) => `swap:${id.toLowerCase()}`;
-const BUILT = (data: Hex) => `swapbuild:${keccak256(data)}`;
-const BUILT_TTL_S = 2 * 60 * 60;
+export const BUILT_KEY = (id: string) => `swapbuild:${id}`;
+const BUILT = (data: Hex) => BUILT_KEY(keccak256(data));
+export const BUILT_TTL_S = 2 * 60 * 60;
+/** Swaps built for the site and not logged yet (the build's hash, by when it was built), looked for onchain by
+ *  siteSwapIndex.ts in case the browser never reports them. */
+export const BUILDS_PENDING = 'swapbuild:pending';
 // Which logged swap a build was counted for, so one build can't be counted for two swaps.
 const MAX_ACCOUNTS_PER_TX = 4;
 const DONE = (hash: string) => `swapdone:${hash.toLowerCase()}`;
@@ -60,7 +64,7 @@ export async function planFills(planId: string): Promise<SwapRecord[]> {
 export type SwapSource = 'stock' | 'basket' | 'meme' | 'plan' | 'rule' | 'agent' | 'telegram' | 'x402';
 export const SWAP_SOURCES: readonly SwapSource[] = ['stock', 'basket', 'meme', 'plan', 'rule', 'agent', 'telegram', 'x402'];
 
-interface BuiltSwap {
+export interface BuiltSwap {
   account: string;
   symbol: string;
   side: 'buy' | 'sell';
@@ -77,6 +81,12 @@ interface BuiltSwap {
   /** What the build quoted and the minimum it signed (raw units of the token bought), for a receipt. */
   quotedOut?: string;
   minOut?: string;
+  /** Site builds only (2026-12-29), for siteSwapIndex.ts: the token the swap pays the account, the least of it, and when it was built. */
+  out?: string;
+  minRaw?: string;
+  builtAtMs?: number;
+  /** Put back by scripts/backfill-missed-swaps.mts from the mined call, not remembered from a build. */
+  restored?: true;
 }
 
 /** Called by /api/swap/build for every transaction it returns, so the log can tell our swaps from any
@@ -95,7 +105,18 @@ export async function rememberBuiltSwap(tx: SwapTx, account: `0x${string}`, sour
     built.tokenOut = tx.quote.meme;
   }
   try {
-    await redis.set(BUILT(tx.data), built, { ex: BUILT_TTL_S });
+    // An agent's trade has its own index (agentSwapIndex.ts).
+    const out = source === 'x402' ? undefined : (tx.quote.meme ?? (tx.quote.side === 'sell' ? USDC.address : STOCKS.find((s) => s.symbol === tx.quote.symbol)?.tokenAddress));
+    if (!out || !tx.minAmountOut) {
+      await redis.set(BUILT(tx.data), built, { ex: BUILT_TTL_S });
+      return;
+    }
+    const builtAtMs = Date.now();
+    await redis
+      .pipeline()
+      .set(BUILT(tx.data), { ...built, out, minRaw: tx.minAmountOut, builtAtMs } satisfies BuiltSwap, { ex: BUILT_TTL_S })
+      .zadd(BUILDS_PENDING, { score: builtAtMs, member: keccak256(tx.data) })
+      .exec();
   } catch (err) {
     // The log is bookkeeping, not part of the trade: a Redis outage must not stop the swap being built
     // (it did on 2026-10-18). The swap just goes unlogged.
@@ -130,6 +151,8 @@ export interface SwapRecord {
   tokens?: string;
   /** A meme bought with a stock (2026-12-28): the stock and the raw tokens spent. They leave the wallet's position. */
   paidStock?: { symbol: string; tokens: string };
+  /** Added once, later, by scripts/backfill-missed-swaps.mts: found by the Builder Code, which is public, and checked by the owner. */
+  restored?: true;
   amountOut?: string;
   quotedOut?: string;
   minOut?: string;
@@ -222,8 +245,9 @@ interface MinedLog {
 /** The calls to KYBER_ROUTER that a successful transaction made: the transaction itself when it was sent
  *  straight to the router, or, for a bundler's handleOps, each router call (value 0, or exactly the ETH an ETH buy spends) inside a user
  *  operation the EntryPoint reports as successful (UserOperationEvent with that sender and nonce, emitted
- *  by that EntryPoint), made by that operation's account. Anything else has none. */
-export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[] {
+ *  by that EntryPoint), made by that operation's account. Anything else has none. `of` 'failed': those of the operations it
+ *  reports as failed instead, which traded nothing. */
+export function routerCalls(tx: MinedTx, logs: readonly MinedLog[], of: 'succeeded' | 'failed' = 'succeeded'): RouterCall[] {
   if (!tx.to) return [];
   const to = getAddress(tx.to);
   if (to === KYBER_ROUTER) return [{ account: getAddress(tx.from), input: tx.input }];
@@ -240,7 +264,7 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
     }
   }
   if (!ops) return [];
-  const succeeded = new Set<string>();
+  const wanted = new Set<string>();
   for (const log of logs) {
     if (getAddress(log.address) !== to) continue;
     for (const abi of ENTRY_POINT_ABIS) {
@@ -248,7 +272,7 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
         const e = decodeEventLog({ abi, data: log.data, topics: log.topics });
         if (e.eventName === 'UserOperationEvent') {
           const a = e.args as { sender: string; nonce: bigint; success: boolean };
-          if (a.success) succeeded.add(`${getAddress(a.sender)}:${a.nonce}`);
+          if (a.success === (of === 'succeeded')) wanted.add(`${getAddress(a.sender)}:${a.nonce}`);
         }
         break;
       } catch {
@@ -260,7 +284,7 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
   for (const op of ops) {
     const account = getAddress(op.sender);
     const deployedBy = op.initCode.length >= 42 ? getAddress(op.initCode.slice(0, 42)) : null;
-    if (!succeeded.has(`${account}:${op.nonce}`)) continue;
+    if (!wanted.has(`${account}:${op.nonce}`)) continue;
     let calls: readonly { target: string; value: bigint; data: Hex }[] = [];
     try {
       const d = decodeFunctionData({ abi: SMART_WALLET_ABI, data: op.callData });
@@ -307,6 +331,9 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
     for (const c of calls) if (!genuine.has(c.account)) genuine.set(c.account, await isCoinbaseSmartWallet(c.account, receipt.blockNumber, c.deployedBy ?? null));
     calls = calls.filter((c) => genuine.get(c.account));
   }
+  if (calls.length === 0 && !direct && routerCalls(tx, receipt.logs, 'failed').some((c) => c.input.toLowerCase().endsWith(BUILDER_CODE_SUFFIX.slice(2).toLowerCase()))) {
+    return { ok: false, reason: 'transaction failed inside the wallet' };
+  }
   if (calls.length === 0) return { ok: false, reason: 'not a swap through the Afterbook router' };
   const block = await client.getBlock({ blockNumber: receipt.blockNumber });
   const at = Number(block.timestamp) * 1000;
@@ -314,6 +341,7 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
   const swapped = swappedLogs(receipt.logs);
   const records: SwapRecord[] = [];
   let duplicate = true;
+  const counted: string[] = [];
   let reason = 'not a swap Afterbook built';
   for (const [n, call] of calls.entries()) {
     const id = direct ? h : `${h}:${n}`;
@@ -349,7 +377,10 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
       }
     }
     records.push(checked.record);
+    counted.push(keccak256(checked.built));
   }
+  // No need to look for them onchain any more. Bookkeeping: left behind, they go by themselves once they expire.
+  if (counted.length) await redis.zrem(BUILDS_PENDING, ...counted).catch(() => {});
   if (!direct && records.length) await redis.set(DONE(h), records.length, { ex: TTL_S });
   return records.length ? { ok: true, records, duplicate } : { ok: false, reason };
 }
@@ -486,6 +517,7 @@ async function checkRouterCall(
       source: built.source ?? 'stock',
       tokens: (swap.side === 'buy' ? ran.returnAmount : ran.spentAmount).toString(),
       ...(swap.payWith === 'ETH' ? { payWith: 'ETH' as const } : {}),
+      ...(built.restored ? { restored: true as const } : {}),
       ...(built.planId && swap.side === 'buy' ? { planId: built.planId, amountOut: ran.returnAmount.toString(), quotedOut: built.quotedOut, minOut: built.minOut } : {}),
     },
   };

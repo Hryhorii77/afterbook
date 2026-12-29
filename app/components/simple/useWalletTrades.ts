@@ -96,7 +96,9 @@ export function useWalletTrades(address: string | undefined, held: string | null
       clearTimeout(timer);
     };
   }, [address, own.logged, again]);
+  // A failed report whose trade the server found by itself since (siteSwapIndex.ts) is missing no more.
+  const missed = own.missed.filter((hash) => !got?.trades.some((x) => x.hash.toLowerCase() === hash.toLowerCase()));
   // Never another account's trades, not even while its own are on the way.
   const mine = got && got.address === address ? got : null;
-  return { trades: mine?.trades ?? null, complete: mine?.complete ?? false, failed: failed && !mine, stale: failed && !!mine, sending: own.sending > 0, missed: own.missed, rereading: own.logged > 0 && (caughtUp?.address !== address || caughtUp?.logged !== own.logged), pending: own.sending > 0 || own.missed.length > 0 || (!!mine && mine.logged < own.logged) || failed || unexplained === address, reports };
+  return { trades: mine?.trades ?? null, complete: mine?.complete ?? false, failed: failed && !mine, stale: failed && !!mine, sending: own.sending > 0, missed, rereading: own.logged > 0 && (caughtUp?.address !== address || caughtUp?.logged !== own.logged), pending: own.sending > 0 || missed.length > 0 || (!!mine && mine.logged < own.logged) || failed || unexplained === address, reports };
 }

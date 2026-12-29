@@ -3,13 +3,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useAccount } from 'wagmi';
+import { erc20Abi } from 'viem';
+import { base } from 'wagmi/chains';
+import { useAccount, useReadContracts } from 'wagmi';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import type { CorporateAction } from '@/lib/stocks/multiplierActions';
 import { getStock } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { dayName, HISTORY_FILTERS, timeOf, tradesByDay, tradeShares, type HistoryFilter } from '@/lib/swap/history';
-import type { WalletTrade } from '@/lib/swap/profit';
+import { shortfall, type WalletTrade } from '@/lib/swap/profit';
 import { centsText, sharesFigure, sharesPerToken } from '@/lib/swap/simpleTrade';
 import { simpleStockPath, SIMPLE_STOCKS_PATH } from '@/lib/mode';
 import { usd } from '@/lib/format';
@@ -17,6 +19,29 @@ import { useLang } from '../layout/Lang';
 import { SymbolTile } from '../ui/SymbolTile';
 import { SimpleTabs } from './SimpleTabs';
 import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
+
+const SHORT_KEY = 'afterbook-short';
+const LATELY_MS = 60 * 60_000;
+/** Whether these missing tokens were first noticed within the hour. The server finds a sale nobody reported within minutes
+ *  (lib/swap/siteSwapIndex.ts), so after that they were sent away or sold elsewhere. */
+function useLately(short: string): boolean {
+  const [lately, setLately] = useState(false);
+  useEffect(() => {
+    if (!short) return setLately(false);
+    try {
+      // Each one with its own time: another wallet's, or one seen while a new buy's balance is still on its way, must not restart it.
+      const saved = JSON.parse(localStorage.getItem(SHORT_KEY) ?? '[]') as unknown;
+      const seen = Array.isArray(saved) ? (saved as [string, number][]) : [];
+      const at = seen.find((s) => s[0] === short)?.[1];
+      if (at !== undefined) return setLately(Date.now() - at < LATELY_MS);
+      localStorage.setItem(SHORT_KEY, JSON.stringify([...seen, [short, Date.now()]].slice(-20)));
+    } catch {
+      // private mode: said on every visit
+    }
+    setLately(true);
+  }, [short]);
+  return lately;
+}
 
 // Simple's History (plan task 29): the wallet's trades through Afterbook by day, and one of them (`?trade=<id>`, so the
 // phone's Back button returns to the list). Read-only: the trades are the swap log's, the tape and `actions` (dividends and splits) only give shares per token.
@@ -53,6 +78,16 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   const text = t.simple.trades;
   const { trades, complete, failed, stale, sending, missed: unreported, rereading, pending } = useWalletTrades(address, null);
   const [hidden] = useHiddenMoney();
+  // What the wallet holds now of the stocks it traded, only to notice a sale the log doesn't have.
+  const traded = [...new Set(trades?.map((x) => x.symbol) ?? [])].flatMap((symbol) => getStock(symbol) ?? []);
+  const { data: balances, refetch: rereadBalances } = useReadContracts({
+    contracts: traded.map((stock) => ({ address: stock.tokenAddress, abi: erc20Abi, functionName: 'balanceOf' as const, args: [address!] as const, chainId: base.id })),
+    query: { enabled: !!address && traded.length > 0 },
+  });
+  // Read again with the trades, or a buy made elsewhere would look like tokens gone.
+  useEffect(() => void rereadBalances(), [trades, rereadBalances]);
+  const held = new Map(traded.flatMap((stock, i) => (balances?.[i]?.status === 'success' ? [[stock.symbol, balances[i].result as bigint] as const] : [])));
+  const lately = useLately(trades ? shortfall(trades, held) : '');
   // Shares per token are read again with the trades (a stock can split while the page is open), and every 20 s while one a trade
   // needs is missing.
   const [readLater, setReadLater] = useState<Record<string, TapeRow>>({});
@@ -241,7 +276,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
               </ul>
             </section>
           ))}
-          {trades.length > 0 && days.length === 0 && filter !== 'all' && whole && <p className="geo-note">{text.noneOf[filter]}</p>}
+          {trades.length > 0 && days.length === 0 && filter !== 'all' && whole && <p className="geo-note">{filter === 'sell' && lately ? text.recent : text.noneOf[filter]}</p>}
           {trades.length === 0 && whole && <p className="geo-note">{text.none}</p>}
           {trades.length === 0 && (
             <Link href={SIMPLE_STOCKS_PATH} className="btn">

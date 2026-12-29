@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { guardSwapReport } from '@/lib/swap/swapGuard';
+import { getClient } from '@/lib/market/quote';
 import { logSwap } from '@/lib/swap/swapLog';
 
 export const revalidate = 0;
@@ -16,8 +17,13 @@ export async function POST(request: NextRequest) {
   if (typeof body?.hash !== 'string' || !HASH_RE.test(body.hash)) return NextResponse.json({ error: 'hash must be a transaction hash' }, { status: 400 });
   try {
     const result = await logSwap(body.hash as `0x${string}`);
-    return result.ok ? NextResponse.json({ ok: true, duplicate: result.duplicate }) : NextResponse.json({ error: result.reason }, { status: 422 });
-  } catch {
-    return NextResponse.json({ error: 'could not read the transaction yet' }, { status: 502 });
+    return result.ok ? NextResponse.json({ ok: true, duplicate: result.duplicate }) : NextResponse.json({ error: result.reason }, { status: result.reason === 'store unavailable' ? 503 : 422 });
+  } catch (err) {
+    // 502: no such transaction on Base (yet). 503: our store or node failed, which says nothing about the swap.
+    // Running out of time waiting for it can be either, so ask once more.
+    const name = (e: unknown) => (e instanceof Error ? e.name : '');
+    const last = name(err) === 'WaitForTransactionReceiptTimeoutError' ? await getClient().getTransaction({ hash: body.hash as `0x${string}` }).then(() => '', name) : name(err);
+    const notFound = last === 'TransactionNotFoundError';
+    return NextResponse.json({ error: 'could not read the transaction yet' }, { status: notFound ? 502 : 503 });
   }
 }

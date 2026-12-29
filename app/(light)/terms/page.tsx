@@ -238,8 +238,8 @@ export default function TermsPage() {
           </li>
           <li>
             In your browser: two cookies for a year (your language, and Simple or Pro), and settings such as the theme, hidden amounts, your price limit,
-            notifications, your recent plans and stock rules, and whether a wallet was connected. They hold no name or address, but your wallet&apos;s connection, which the wallet software
-            saves so you stay signed in, holds your address.
+            notifications, your recent plans and stock rules, and whether a wallet was connected. They hold no name or address, but two do hold your address: your wallet&apos;s connection, which the wallet
+            software saves so you stay signed in, and a swap you just sent, until it is saved in your history (at most a few days).
           </li>
           <li>
             Page views: counted by Vercel Web Analytics, which uses no cookies and gives Afterbook totals such as pages, referrers, countries

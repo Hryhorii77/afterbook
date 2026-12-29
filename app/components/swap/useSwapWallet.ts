@@ -45,7 +45,8 @@ import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REV
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
-import { api } from './swapClient';
+import { forgetSent, minedAs } from '@/lib/swap/sentSwaps';
+import { api, swapSent } from './swapClient';
 
 /** Coinbase Smart Wallet as an EIP-7702 delegation (base/eip-7702-proxy; also in swapLog.ts): a smart account. */
 const COINBASE_7702_DESIGNATOR = '0xef01007702cb554e6bfb442cb743a7df23154544a7176c';
@@ -285,6 +286,8 @@ export function useSwapWallet() {
     mustBeOnScreen();
     mustPayAccount(tx);
     const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) });
+    // Before the wait: the phone may drop this page any time from here.
+    if (address) swapSent({ id: hash, kind: 'tx', wallet: address, at: Date.now(), ...(tx.quote.meme && getAddress(tx.tokenIn) === getAddress(USDC.address) ? { unlisted: true as const } : {}) });
     onSigned?.(hash);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
     let byBundler = false;
@@ -299,11 +302,16 @@ export function useSwapWallet() {
     // shared account with the same nonce (a bundler's self-send reads as "cancelled"), which says nothing
     // about this swap; it may still be bundled again. Never "cancelled" (that would free a rule run).
     if (byBundler) throw new Error(TX_UNKNOWN);
+    // Mined under another hash, or not at all: this one never will be.
+    if (replaced) minedAs(hash, replaced === 'repriced' ? [receipt.transactionHash] : []);
     if (replaced === 'cancelled') throw new Error(SWAP_CANCELLED);
     if (replaced === 'replaced') throw new Error(SWAP_REPLACED);
     // Same for a smart account's swap: the bundler's transaction succeeding doesn't mean the swap ran.
     const outcome = userOpOutcome(receipt, address);
-    if (outcome === 'reverted') throw new Error(revertedMessage);
+    if (outcome === 'reverted') {
+      forgetSent(receipt.transactionHash);
+      throw new Error(revertedMessage);
+    }
     if (outcome === 'unknown') throw new Error(TX_UNKNOWN);
     return receipt.transactionHash;
   };
@@ -315,7 +323,19 @@ export function useSwapWallet() {
   const sendBatch = async (calls: BatchCall[], onSigned?: (id: string) => void): Promise<Hex[]> => {
     // Every call checked again: every swap pays this account, every approval is exactly what the batch's swaps spend of that token.
     if (!address) throw new Error('Connect a wallet first.');
-    return sendCheckedBatch(calls, basketBatchProblem, onSigned);
+    let batch: string | null = null;
+    try {
+      const hashes = await sendCheckedBatch(calls, basketBatchProblem, (id) => {
+        batch = id;
+        swapSent({ id, kind: 'batch', wallet: address, at: Date.now() });
+        onSigned?.(id);
+      });
+      if (batch) minedAs(batch, hashes);
+      return hashes;
+    } catch (e) {
+      if (batch && (e as Error).message === BATCH_FAILED) forgetSent(batch);
+      throw e;
+    }
   };
 
   /** The atomic send shared by every one-signature batch: `check` is the batch's own rule (the swap batch's

@@ -17,6 +17,7 @@ import { loanAlertText, longBreakText, loanReadFailText, nextLoanState, worstHea
 import { rescueLinks } from '@/lib/lending/rescueLink';
 import { siteUrl } from '@/lib/share/siteUrl';
 import { indexAgentSwaps } from '@/lib/swap/agentSwapIndex';
+import { indexSiteSwaps } from '@/lib/swap/siteSwapIndex';
 
 export const revalidate = 0;
 export const maxDuration = 60;
@@ -51,9 +52,12 @@ export async function GET(request: NextRequest) {
     // Agent swaps from the chain (lib/swap/agentSwapIndex.ts), alongside the alerts and apart from them: it never throws,
     // and it only adds records logSwap would add for a reported hash. Under the lock, so a double-invoked cron reads once.
     // The agents' gap alerts (lib/market/gapAlertsStore.ts) are under it too: two runs would overwrite each other's state.
-    const [result, agentSwaps, gapAlerts, nightLog] = await Promise.all([
+    const [result, agentSwaps, siteSwaps, gapAlerts, nightLog] = await Promise.all([
       evaluateRules(tape, marketClosed, closeDigest),
       indexAgentSwaps().catch(() => null),
+      // People's swaps whose page was gone before it could report them (lib/swap/siteSwapIndex.ts); the same terms.
+      // Never waited for past 35 s, so a hanging node can't hold the run past its limit; what it left is looked at next time.
+      Promise.race([indexSiteSwaps().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 35_000))]),
       recordGapAlerts(tape).catch((err) => {
         console.error('[alerts] gap alerts not saved', err instanceof Error ? err.message : err);
         return null;
@@ -61,7 +65,7 @@ export async function GET(request: NextRequest) {
       // Beside the alerts, so its price reads at the open don't hold them up; it never throws.
       recordNightLog(tape),
     ]);
-    return NextResponse.json({ ...result, agentSwaps, gapAlerts, nightLog });
+    return NextResponse.json({ ...result, agentSwaps, siteSwaps, gapAlerts, nightLog });
   } finally {
     if (redis) await redis.eval(RELEASE_LOCK, [ALERTS_LOCK], [lockToken]).catch(() => {});
   }
