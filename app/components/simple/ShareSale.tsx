@@ -13,6 +13,14 @@ interface Made {
   gainUsd?: number;
 }
 
+function Icon({ d, width = 2 }: { d: string; width?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
 /** "Share" on a sale (2026-12-30): a link and a picture with the stock and the percent. Dollars only when turned on, and never the wallet
  *  or the transaction. `inDollars`: the result is at least half a cent. */
 export function ShareSale({ address, trade, symbol, name, inDollars }: { address: string; trade: string; symbol: string; name: string; inDollars: boolean }) {
@@ -47,6 +55,17 @@ export function ShareSale({ address, trade, symbol, name, inDollars }: { address
     if (open && !now) void latest.current();
   }, [open, now, choice]);
 
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(id);
+  }, [copied]);
+  // The picture and the icons both on screen, however far down Share was tapped.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) box.current?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }, [open]);
+
   // Opens the stock's page. The card is drawn from what the server kept under `s`, never from the address.
   const url = now ? `${window.location.origin}/${symbol}?s=${now.id}${theme === 'light' ? '&theme=light' : ''}` : '';
   const picture = now ? cardPath({ page: 'stock', sym: symbol }, { theme, s: now.id }) : '';
@@ -66,7 +85,7 @@ export function ShareSale({ address, trade, symbol, name, inDollars }: { address
         {text.share}
       </button>
       {open && (
-        <div className="simple-share-box">
+        <div className="simple-share-box" ref={box}>
           <div className="simple-share-picture" aria-busy={!now && !failed}>
             {now ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -81,31 +100,34 @@ export function ShareSale({ address, trade, symbol, name, inDollars }: { address
               {text.dollars}
             </label>
           )}
-          <p className="geo-note">{text.note}</p>
-          {now ? (
-            <div className="simple-share-ways">
-              {typeof navigator.share === 'function' && (
-                <button type="button" className="btn" onClick={() => void navigator.share({ title: 'Afterbook', text: post, url }).catch(() => {})}>
-                  {text.via}
-                </button>
-              )}
-              <a className="btn btn-secondary" href={`https://x.com/intent/post?text=${encodeURIComponent(post)}&url=${encodeURIComponent(url)}`} target="_blank" rel="noopener noreferrer">
+          {failed && !now ? (
+            <button type="button" className="btn btn-secondary" onClick={() => void make()}>
+              {text.again}
+            </button>
+          ) : (
+            // There from the start, so the page doesn't grow after it has scrolled here; they work once the link is made.
+            <div className="simple-share-ways" aria-busy={!now}>
+              <a href={now && `https://x.com/intent/post?text=${encodeURIComponent(post)}&url=${encodeURIComponent(url)}`} target="_blank" rel="noopener noreferrer">
+                <Icon d="M5 4l14 16M19 4L5 20" />
                 {text.x}
               </a>
-              <button type="button" className="btn btn-secondary" onClick={copy}>
-                {copied ? text.copied : text.copy}
+              <button type="button" disabled={!now} onClick={copy}>
+                <Icon d={copied ? 'M5 13l4 4L19 7' : 'M9 9h11v11H9zM15 9V4H4v11h5'} />
+                <span aria-live="polite">{copied ? text.copied : text.copy}</span>
               </button>
-              <a className="btn btn-secondary" href={picture} download={`afterbook-${symbol}.png`}>
+              <a href={now && picture} download={`afterbook-${symbol}.png`}>
+                <Icon d="M12 4v11M7 10l5 5 5-5M5 20h14" />
                 {text.save}
               </a>
+              {typeof navigator.share === 'function' && (
+                <button type="button" disabled={!now} onClick={() => void navigator.share({ title: 'Afterbook', text: post, url }).catch(() => {})}>
+                  <Icon d="M5 12h.01M12 12h.01M19 12h.01" width={3} />
+                  {text.more}
+                </button>
+              )}
             </div>
-          ) : (
-            failed && (
-              <button type="button" className="btn btn-secondary" onClick={() => void make()}>
-                {text.again}
-              </button>
-            )
           )}
+          <p className="geo-note">{text.note}</p>
         </div>
       )}
     </div>

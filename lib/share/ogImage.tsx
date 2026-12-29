@@ -1,4 +1,4 @@
-import { BRAND_BLUE, MARK_BARS, MARK_CRESCENT } from '@/lib/brand';
+import { BRAND_BLUE, BRAND_INK, BRAND_SKY, MARK_BARS, MARK_CRESCENT } from '@/lib/brand';
 import { ImageResponse } from 'next/og';
 import { unstable_cache } from 'next/cache';
 import { getOpenSnapStats, MIN_DAYS_FOR_OPEN_SNAP, STATS_LOOKBACK_MS } from '../market/history';
@@ -84,13 +84,15 @@ function frame(c: Palette) {
 // A gap that shows as 0.0bp has no side: no sign, no green.
 const gapColor = (c: Palette, n: number | null) => (n == null || isFlatBp(n) ? c.dim : n >= 0 ? c.pos : c.neg);
 
-function Mark({ px }: { px: number }) {
+/** `sky`: the light-blue logo the app shows (dark theme), dark ink on it. */
+function Mark({ px, sky = false }: { px: number; sky?: boolean }) {
+  const ink = sky ? BRAND_INK : '#fff';
   return (
     <svg width={px} height={px} viewBox="0 0 64 64" style={{ marginRight: px * 0.3 }}>
-      <rect width="64" height="64" rx="16" fill={BRAND_BLUE} />
-      <path d={MARK_CRESCENT} fill="#fff" />
+      <rect width="64" height="64" rx="16" fill={sky ? BRAND_SKY : BRAND_BLUE} />
+      <path d={MARK_CRESCENT} fill={ink} />
       {MARK_BARS.map((b) => (
-        <rect key={b.y} x={b.x} y={b.y} width={b.w} height={b.h} rx={b.h / 2} fill="#fff" opacity={b.opacity} />
+        <rect key={b.y} x={b.x} y={b.y} width={b.w} height={b.h} rx={b.h / 2} fill={ink} opacity={b.opacity} />
       ))}
     </svg>
   );
@@ -313,9 +315,9 @@ function GapFigure({ c, gapBp, about = false, marginTop }: { c: Palette; gapBp: 
   );
 }
 
-function CardFooter({ c }: { c: Palette }) {
+function CardFooter({ c, fontSize = 20 }: { c: Palette; fontSize?: number }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'auto', fontSize: 20, color: c.footer }}>
+    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'auto', fontSize, color: c.footer }}>
       Afterbook never holds your funds.
     </div>
   );
@@ -760,21 +762,24 @@ export async function buildSaleOgImage(symbol: string, sale: { gainPct: number; 
   const color = pct === '0.0%' ? c.dim : sale.gainPct > 0 ? c.pos : c.neg;
   return new ImageResponse(
     (
-      <div style={frame(c)}>
+      <div style={{ ...frame(c), padding: '48px 64px' }}>
         <div style={{ display: 'flex', alignItems: 'center' }}>
-          <Mark px={44} />
-          <span style={{ fontSize: 40, fontWeight: 700, color: c.dim, letterSpacing: '-0.02em' }}>Afterbook</span>
+          <Mark px={56} sky />
+          <span style={{ fontSize: 48, fontWeight: 700, color: c.dim, letterSpacing: '-0.02em' }}>Afterbook</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', marginTop: 44 }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginTop: 28 }}>
           <StockIcon icon={icon} cashTicker={cashTicker} />
           <span style={{ fontSize: 56, fontWeight: 700, color: c.text, letterSpacing: '-0.02em' }}>Sold {stock ? simpleName(stock) : symbol}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'flex-end', marginTop: 8, color }}>
-          <span style={{ fontSize: 150, fontWeight: 700, letterSpacing: '-0.03em' }}>{pct}</span>
-          {sale.gainUsd !== undefined && <span style={{ fontSize: 56, fontWeight: 700, marginLeft: 32, marginBottom: 30 }}>{signedUsd(sale.gainUsd)}</span>}
+        <div style={{ display: 'flex', alignItems: 'flex-end', marginTop: 0, color }}>
+          <span style={{ fontSize: 140, lineHeight: 1.1, fontWeight: 700, letterSpacing: '-0.03em' }}>{pct}</span>
+          {sale.gainUsd !== undefined && <span style={{ fontSize: 56, fontWeight: 700, marginLeft: 32, marginBottom: 20 }}>{signedUsd(sale.gainUsd)}</span>}
         </div>
-        <span style={{ fontSize: 24, color: c.dimmer, marginTop: 8 }}>Against the average price paid, before network fees.</span>
-        <CardFooter c={c} />
+        <div style={{ display: 'flex', flexDirection: 'column', fontSize: 48, lineHeight: 1.2, color: c.dim, marginTop: 4 }}>
+          <span>Against the average price paid,</span>
+          <span>before network fees.</span>
+        </div>
+        <CardFooter c={c} fontSize={40} />
       </div>
     ),
     { ...OG_SIZE },
