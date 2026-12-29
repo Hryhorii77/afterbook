@@ -133,7 +133,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   // What was paid is to the nearest cent, as on the card that was confirmed; what came in is rounded down.
   // A stock swapped for a meme brought in no dollars: its amount is an estimate from when it was built.
   const money = (trade: WalletTrade) => {
-    const amount = centsText((trade.side === 'buy' && Math.round(trade.usd * 100) / 100) || trade.usd, t.simple.lessThanCent);
+    const amount = centsText((trade.side === 'buy' && Math.round(trade.usd * 100) / 100) || trade.usd);
     return trade.meme && amount.startsWith('$') ? `≈${amount}` : amount;
   };
   const about = (trade: WalletTrade) => {
@@ -149,7 +149,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
       ...(per && !shown.meme ? [[text.perShare, usd(per.perShare)] as [string, string]] : []),
       // A stock swapped for a meme brought in no coin to name.
       ...(shown.meme ? [] : [[buy ? text.paidWith : text.paidIn, shown.payWith ?? 'USDC'] as [string, string]]),
-      [text.fee, show(centsText(shown.feeUsd, t.simple.lessThanCent))],
+      [text.fee, show(centsText(shown.feeUsd))],
     ];
     return (
       <main className="simple-history simple-one" lang={lang}>
@@ -218,7 +218,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
                   const { stock, name, per } = about(trade);
                   const amount = money(trade);
                   const sold = trade.side === 'sell' && !trade.meme;
-                  // No sign on a stock swapped for a meme, or on "Less than 1 cent".
+                  // No sign on a stock swapped for a meme, or on "<$0.000001".
                   const sign = trade.meme || !amount.startsWith('$') ? '' : sold ? '+' : '−';
                   return (
                     <li key={trade.id}>

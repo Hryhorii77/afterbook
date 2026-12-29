@@ -8,8 +8,9 @@ import { useTokenIcon } from './TokenIcons';
 // fails to load) the ticker on a tinted rounded tile. Tint and text colour are
 // mixed from the hue and the theme's own variables, so the fallback reads in
 // both themes.
+// `letter`: what the tile shows instead of the ticker (Simple's Done screen).
 // `iconUrl` overrides the tracked-token lookup (the /stocks directory passes Coinbase's icon for untracked tokens).
-export function SymbolTile({ cashTicker, size = 'md', iconUrl }: { cashTicker: string; size?: 'sm' | 'md'; iconUrl?: string | null }) {
+export function SymbolTile({ cashTicker, size = 'md', letter, iconUrl }: { cashTicker: string; size?: 'sm' | 'md' | 'lg'; letter?: string; iconUrl?: string | null }) {
   const tracked = useTokenIcon(cashTicker);
   const icon = iconUrl === undefined ? tracked : iconUrl;
   const [failed, setFailed] = useState(false);
@@ -31,7 +32,7 @@ export function SymbolTile({ cashTicker, size = 'md', iconUrl }: { cashTicker: s
   }
   return (
     <span className={`symbol-tile symbol-tile-${size}`} style={{ '--hue': tileHue(cashTicker) } as CSSProperties} aria-hidden="true">
-      {cashTicker}
+      {letter ?? cashTicker}
     </span>
   );
 }

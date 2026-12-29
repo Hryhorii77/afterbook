@@ -8,13 +8,13 @@ import type { TapeRow } from '@/lib/market/tape';
 import { sourcesDiffer } from '@/lib/market/realPrice';
 import { stockReference } from '@/lib/market/stockReference';
 import { en, type Strings } from '@/lib/i18n/en';
-import type { Lang } from '@/lib/i18n/lang';
+import { LANG_INFO, type Lang } from '@/lib/i18n/lang';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function timeText(ms: number, lang: Lang): string {
   const old = Date.now() - ms > DAY_MS / 2;
-  return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { ...(old ? { weekday: 'short' as const } : {}), hour: '2-digit', minute: '2-digit' }).format(ms);
+  return new Intl.DateTimeFormat(LANG_INFO[lang].locale, { ...(old ? { weekday: 'short' as const } : {}), hour: '2-digit', minute: '2-digit' }).format(ms);
 }
 
 /** One row: its own source and time. Several (a table): the words for all of them, then each stock's source and time.

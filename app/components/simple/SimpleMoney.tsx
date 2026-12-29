@@ -104,7 +104,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
           </svg>
         </button>
       </div>
-      <p className="simple-total">{total === null ? (unread ? '—' : '…') : show(centsText(total, t.simple.lessThanCent))}</p>
+      <p className="simple-total">{total === null ? (unread ? '—' : '…') : show(centsText(total))}</p>
       <p className="simple-change">
         {gain !== null ? (
           <>
@@ -149,7 +149,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
                   {shares != null && <span className="simple-sub">{show(t.simple.shares(sharesFigure(shares)))}</span>}
                 </span>
                 <span className="simple-list-price">
-                  <span>{value == null ? '—' : show(centsText(value, t.simple.lessThanCent))}</span>
+                  <span>{value == null ? '—' : show(centsText(value))}</span>
                   {g != null && <span className={hidden ? undefined : gainClass(g)}>{show(signedUsd(g))}</span>}
                 </span>
               </Link>
@@ -165,7 +165,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
           <span className="simple-list-name">
             USDC
           </span>
-          <span className="simple-list-price">{usdc === undefined ? '…' : show(centsText(Number(usdc) / 1e6, t.simple.lessThanCent))}</span>
+          <span className="simple-list-price">{usdc === undefined ? '…' : show(centsText(Number(usdc) / 1e6))}</span>
         </li>
         {hasEth && (
           <li className="simple-coin">
@@ -173,7 +173,7 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
               ETH
               <span className="simple-sub">{show(`${sharesFigure(Number(ethBalance) / 1e18)} ETH`)}</span>
             </span>
-            <span className="simple-list-price">{ethValue === null ? '…' : show(centsText(ethValue, t.simple.lessThanCent))}</span>
+            <span className="simple-list-price">{ethValue === null ? '…' : show(centsText(ethValue))}</span>
           </li>
         )}
       </ul>

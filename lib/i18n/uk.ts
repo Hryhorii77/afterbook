@@ -36,8 +36,7 @@ const priceKind: Record<StockPriceKind, string> = {
 
 export const uk: Strings = {
   lang: {
-    switchTo: 'EN',
-    switchLabel: 'Switch to English',
+    choose: 'Мова',
     pageInEnglish: 'Ця сторінка поки що англійською.',
   },
   header: {
@@ -57,7 +56,6 @@ export const uk: Strings = {
     home: 'Головна',
     stocks: 'Акції',
     history: 'Історія',
-    lessThanCent: 'Менше ніж 1 цент',
     trades: {
       show: 'Показати',
       filter: { all: 'Усі', buy: 'Куплено', sell: 'Продано' },
@@ -100,7 +98,8 @@ export const uk: Strings = {
       unpriced: (names) => `Не враховано в сумі, бо зараз немає ціни: ${names}.`,
       ready: 'Можна інвестувати',
     },
-    proHasAll: 'Тут акції, за якими на Base стоїть найбільше грошей. Повний список у Pro.',
+    proHasAll: 'Тут акції, за якими на Base стоїть найбільше грошей.',
+    proList: 'Повний список у Pro',
     noPrices: 'Зараз не вдається отримати ціни. Спробуй за хвилину.',
     back: 'Назад',
     range: { day: 'День', week: 'Тиждень', month: 'Місяць' },

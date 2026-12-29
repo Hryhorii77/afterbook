@@ -197,7 +197,9 @@ it('the US market closes at 4 pm in New York, 1 pm on an early-close day, winter
 describe('money on Home and the Done screen', () => {
   it('is whole cents, rounded down, and never $0.00 for something', () => {
     expect([223.019, 0.9013, 0.5596, 0.29, 1.1, 0].map((n) => centsText(n))).toEqual(['$223.01', '$0.90', '$0.55', '$0.29', '$1.10', '$0.00']);
-    expect(centsText(0.004)).toBe('<$0.01');
-    expect([0.004, 0.01, 0].map((n) => centsText(n, 'Less than 1 cent'))).toEqual(['Less than 1 cent', '$0.01', '$0.00']);
+  });
+  it('under two cents keeps two digits that count, still rounded down', () => {
+    expect([0.02, 0.0199, 0.0157, 0.01, 0.009999, 0.0043, 0.00029, 0.000021, 0.000001].map((n) => centsText(n))).toEqual(['$0.02', '$0.019', '$0.015', '$0.01', '$0.0099', '$0.0043', '$0.00029', '$0.000021', '$0.000001']);
+    expect(centsText(1e-9)).toBe('<$0.000001');
   });
 });
