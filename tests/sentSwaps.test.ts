@@ -108,6 +108,16 @@ describe('sent swaps', () => {
     expect(asked).toEqual(['0xa']);
     expect(next.reportsOf(next.swapReports.get(), W)).toEqual({ sending: 0, missed: [], logged: 1 });
   });
+  it('a wallet that never answers is not waited for past about two minutes', async () => {
+    (await visit()).swapSent(sent('batch-1', 'batch'));
+    const next = await visit();
+    await next.reportSentSwaps(W, () => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(next.reportsOf(next.swapReports.get(), W).sending).toBe(1);
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(next.swapReports.get()).toEqual([]);
+    expect(next.sentSwaps()).toHaveLength(1);
+  });
   it('sped up or cancelled while its page was gone: kept, but nothing says a trade is missing', async () => {
     (await visit()).swapSent(sent('0xold'));
     answer = () => ({ status: 502 });

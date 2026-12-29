@@ -29,9 +29,12 @@ function useLately(short: string): boolean {
   useEffect(() => {
     if (!short) return setLately(false);
     try {
-      const seen = JSON.parse(localStorage.getItem(SHORT_KEY) ?? 'null') as { short?: string; at?: number } | null;
-      if (seen?.short === short && typeof seen.at === 'number') return setLately(Date.now() - seen.at < LATELY_MS);
-      localStorage.setItem(SHORT_KEY, JSON.stringify({ short, at: Date.now() }));
+      // Each one with its own time: another wallet's, or one seen while a new buy's balance is still on its way, must not restart it.
+      const saved = JSON.parse(localStorage.getItem(SHORT_KEY) ?? '[]') as unknown;
+      const seen = Array.isArray(saved) ? (saved as [string, number][]) : [];
+      const at = seen.find((s) => s[0] === short)?.[1];
+      if (at !== undefined) return setLately(Date.now() - at < LATELY_MS);
+      localStorage.setItem(SHORT_KEY, JSON.stringify([...seen, [short, Date.now()]].slice(-20)));
     } catch {
       // private mode: said on every visit
     }

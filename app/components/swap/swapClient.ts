@@ -121,9 +121,11 @@ type StatusOf = (id: string) => Promise<{ status?: string; receipts?: readonly {
 async function followBatch(swap: SentSwap, list: string | null, statusOf: StatusOf) {
   const old = Date.now() - swap.at > LOST_AFTER_MS;
   if (!old) tellReport({ hash: swap.id, wallet: list?.toLowerCase() ?? null, state: 'sending' });
-  for (let asked = 0; asked < (old ? 1 : 24); asked++) {
-    if (asked) await new Promise((r) => setTimeout(r, 5000));
-    const answer = await statusOf(swap.id).catch(() => null);
+  // By the clock, and never waiting long for one answer: a wallet app in the background may not answer at all.
+  const until = Date.now() + (old ? 0 : 120_000);
+  for (let first = true; first || Date.now() < until; first = false) {
+    if (!first) await new Promise((r) => setTimeout(r, 5000));
+    const answer = await Promise.race([statusOf(swap.id).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 10_000))]);
     const hashes = [...new Set(answer?.receipts?.map((r) => r.transactionHash) ?? [])];
     if (answer?.status === 'success' && hashes.length) {
       minedAs(swap.id, hashes);
