@@ -225,7 +225,7 @@ async function buildTape(): Promise<TapeRow[]> {
         cashPriceType = 'after-hours';
       }
 
-      const real = realPriceFields(feeds.get(stock.symbol) ?? null, { usd: cashRefUsd, asOfMs: cashRefAsOfMs }, sessionState, now);
+      const real = realPriceFields(feeds.get(stock.symbol) ?? null, { usd: cashRefUsd, asOfMs: cashRefAsOfMs, type: cashPriceType }, sessionState, now);
       if (real.sourcesDiffer) logSourcesDiffer(stock.symbol, { usd: cashRefUsd!, asOfMs: cashRefAsOfMs }, real.chainlink!);
 
       const onchainMid = poolState ? midPriceUsd(poolState, stock) : null;

@@ -21,7 +21,7 @@ import { CHAINLINK_FEEDS } from '../lib/market/chainlink';
 import type { TapeResult, TapeRow } from '../lib/market/tape';
 
 const row = (symbol: string, night: number | null, mid = 100.1): TapeRow =>
-  ({ symbol, cashTicker: symbol.replace(/c$/, ''), name: symbol, cashLastUsd: 100, cashAsOfMs: 1, cashPriceType: 'regular', cashStale: false, closeUsd: 100, closeAsOfMs: 1, onchainMidUsd: mid, basisBp: 0, depthUsd: 2_000_000, multiplier: 1, nextEarningsDate: null, overnight: night == null ? null : { usd: night, asOfMs: 2 } }) as TapeRow;
+  ({ symbol, cashTicker: symbol.replace(/c$/, ''), name: symbol, cashLastUsd: 100, cashAsOfMs: 1, cashPriceType: 'regular', cashStale: false, closeUsd: 100, closeAsOfMs: 1, onchainMidUsd: mid, basisBp: 0, depthUsd: 2_000_000, multiplier: 1, nextEarningsDate: null, overnight: night == null ? null : { usd: night, asOfMs: 2 }, chainlink: night == null ? null : { usd: night, asOfMs: 2 } }) as TapeRow;
 const tape = (rows: TapeRow[]) => ({ rows, session: { state: 'closed-overnight', label: '', nyTime: '', dateKey: '2026-12-29', nextOpenIso: '2026-12-30T14:30:00.000Z' } }) as Pick<TapeResult, 'rows' | 'session' | 'error'>;
 const at = (iso: string) => Date.parse(iso);
 const night = tape([row('NVDAc', 96), row('AAPLc', null), row('METAc', 101, 101)]);

@@ -49,7 +49,7 @@ export function nightEntries(tape: Pick<TapeResult, 'rows' | 'session'>): Record
   // The same checks as if the night price were the close, and so without the night check on top.
   const nightPrice = new Map(now.flatMap((l) => (l.night ? [[l.symbol, l.night.priceUsd] as const] : [])));
   const byNight = new Map(
-    screen(INPUT, { ...tape, rows: tape.rows.map((r) => (nightPrice.has(r.symbol) ? { ...r, closeUsd: nightPrice.get(r.symbol)!, overnight: null } : r)) }).map((l) => [l.symbol, l.verdict]),
+    screen(INPUT, { ...tape, rows: tape.rows.map((r) => (nightPrice.has(r.symbol) ? { ...r, closeUsd: nightPrice.get(r.symbol)!, overnight: null, chainlink: null } : r)) }).map((l) => [l.symbol, l.verdict]),
   );
   const out: Record<string, NightEntry> = {};
   for (const leg of now) {

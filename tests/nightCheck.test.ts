@@ -50,8 +50,8 @@ describe('the night check in the plan', () => {
     expect(plan([row('NVDAc', fresh(60))])[0].verdict).toBe('wait');
   });
   it('3% is the line: at it a buy passes, over it waits', () => {
-    expect(plan([row('NVDAc', fresh(100), { onchainMidUsd: 100, overnight: { usd: 100 / 1.0299, asOfMs: 1 } })])[0].verdict).toBe('buy');
-    expect(plan([row('NVDAc', fresh(100), { onchainMidUsd: 100, overnight: { usd: 100 / 1.0301, asOfMs: 1 } })])[0].verdict).toBe('wait');
+    expect(plan([row('NVDAc', fresh(100), { onchainMidUsd: 100, chainlink: fresh(100 / 1.0299) })])[0].verdict).toBe('buy');
+    expect(plan([row('NVDAc', fresh(100), { onchainMidUsd: 100, chainlink: fresh(100 / 1.0301) })])[0].verdict).toBe('wait');
   });
   it('the stock rose at night: today’s result, to the cent', () => {
     const [with_] = plan([row('NVDAc', fresh(108))]);
@@ -65,20 +65,46 @@ describe('the night check in the plan', () => {
     expect(leg.heldAtNight).toBeUndefined();
     expect(leg.decidedBy).toMatch(/more than the/);
   });
-  it('no feed, a failed read, an old feed price or a weekend: today’s result', () => {
+  it('no feed, a failed read or an old feed price: today’s result', () => {
     const today = plan([row('NVDAc')]);
     expect(today[0]).toMatchObject({ verdict: 'buy', usd: 1000 });
     expect(plan([row('NVDAc', { usd: 96, asOfMs: CLOSE_MS - 60_000 })])).toEqual(today);
-    expect(plan([row('NVDAc', fresh(96), {}, SATURDAY)])).toEqual(today);
-    expect(plan([row('NVDAc', null, { overnight: undefined })])).toEqual(today);
+    expect(plan([row('NVDAc', fresh(96), { cashStale: true })])[0].verdict).toBe('skip');
+    expect(plan([row('NVDAc', null, { overnight: undefined, chainlink: undefined })])).toEqual(today);
   });
   it('4 am: the hold lasts until Yahoo has a pre-market trade', () => {
     const at = (r: TapeRow) => screen(input(['NVDAc']), { ...tape([r]), session: { ...tape([]).session, state: 'pre-market' } })[0];
     const old = row('NVDAc', fresh(96), {}, new Date('2026-12-30T09:01:00Z'));
-    expect(old.overnight).toBeNull();
     expect(at(old)).toMatchObject({ verdict: 'wait', decidedBy: NIGHT_HOLD });
-    expect(at({ ...old, cashPriceType: 'pre-market', cashAsOfMs: CLOSE_MS + 1 }).heldAtNight).toBeUndefined();
+    expect(at({ ...old, cashPriceType: 'pre-market', cashAsOfMs: CLOSE_MS + 1, basisBp: 10 }).heldAtNight).toBeUndefined();
     expect(at(row('NVDAc')).verdict).toBe('buy');
+  });
+  const inState = (state: TapeResult['session']['state'], r: TapeRow) => screen(input(['NVDAc']), { ...tape([r]), session: { ...tape([]).session, state } })[0];
+  it('news on Friday after the close: the buy waits all weekend, and on a holiday', () => {
+    const r = row('NVDAc', fresh(96), {}, SATURDAY);
+    expect(r.overnight).toBeNull();
+    for (const state of ['closed-weekend', 'closed-holiday', 'closed-overnight'] as const) {
+      expect(inState(state, r)).toMatchObject({ verdict: 'wait', decidedBy: NIGHT_HOLD, night: { overnight: false } });
+    }
+    expect(inState('after-hours', r).verdict).toBe('wait'); // no after-hours trade from Yahoo yet
+  });
+  it('an extended-hours trade holds a buy only once it is over 30 minutes old', () => {
+    const at = (min: number) => inState('after-hours', row('NVDAc', null, { chainlink: { usd: 96, asOfMs: Date.now() }, cashPriceType: 'after-hours', cashAsOfMs: Date.now() - min * 60_000, basisBp: 10 }));
+    expect(at(10).verdict).toBe('buy');
+    expect(at(31).verdict).toBe('wait');
+  });
+  it('just after 9:30, while Yahoo still gives yesterday’s close', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-30T14:30:10Z') });
+    try {
+      const old = row('NVDAc', fresh(96));
+      const leg = inState('open', old);
+      expect(leg.verdict).toBe('wait');
+      expect(leg.decidedBy).toMatch(/first price of the day isn’t in yet/);
+      // A live price, even one a few seconds older than the feed, is never held back.
+      expect(inState('open', { ...old, cashAsOfMs: Date.now() - 5_000, chainlink: { usd: 96, asOfMs: Date.now() } }).verdict).toBe('buy');
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('the other buys keep their size: the held stock’s share stays as cash', () => {
     const before = plan([row('NVDAc'), row('AAPLc'), row('METAc')], { budgetUsd: 900 });

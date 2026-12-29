@@ -25,7 +25,7 @@ vi.mock('../lib/market/depthSamples', async (real) => ({ ...(await real<object>(
 vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: fx.yahoo.price, regularMarketTime: fx.yahoo.time } }] } }) }));
 
 const { CHAINLINK_FEEDS, feedPrice, readFeedPrices } = await import('../lib/market/chainlink');
-const { nightReference, realPriceFields, shownRow } = await import('../lib/market/realPrice');
+const { nightReference, realPriceFields, shownRow, stockMoved } = await import('../lib/market/realPrice');
 const { isNightSession } = await import('../lib/market/marketClock');
 const { getStock } = await import('../lib/stocks/tokens');
 const { priceCheck } = await import('../lib/swap/simpleTrade');
@@ -128,12 +128,7 @@ describe('the two sources together', () => {
   });
   it('not on a weekend, and never a price a split away', () => {
     expect(realPriceFields(feed(97, Date.parse('2026-12-26T00:30:00Z')), { usd: 100, asOfMs: 1 }, 'closed-weekend', SATURDAY).overnight).toBeNull();
-    // The field keeps it (a crash looks the same, and the plan's night check must see it); no screen shows it.
-    for (const usd of [800, 12]) {
-      const { overnight } = realPriceFields(feed(usd, CLOSE_MS + 1), y, 'closed-overnight', NIGHT);
-      expect(overnight?.usd).toBe(usd);
-      expect(nightReference({ overnight, cashStale: false, onchainMidUsd: 100, cashLastUsd: 100 }, 'closed-overnight')).toBeNull();
-    }
+    for (const usd of [800, 12]) expect(realPriceFields(feed(usd, CLOSE_MS + 1), y, 'closed-overnight', NIGHT).overnight).toBeNull();
   });
 });
 
@@ -154,10 +149,25 @@ describe('what people see', () => {
   it('a weekend or a feed that isn’t newer keeps the close', () => {
     expect(priceCheck(row(), 'closed-weekend')).toMatchObject({ verdict: 'less', kind: 'close', refUsd: 100 });
   });
-  it('a night price left on a carried-over tape, or past 4 am, is not used', () => {
+  it('a night price left on a carried-over tape, or in an open market, is not used', () => {
     expect(nightReference({ ...night, cashStale: true }, 'closed-overnight')).toBeNull();
-    expect(nightReference(night, 'pre-market')).toBeNull();
-    expect(shownRow(night, 'pre-market')).toBe(night);
+    expect(nightReference(night, 'open')).toBeNull();
+    expect(shownRow(night, 'after-hours')).toBe(night);
+  });
+  it('4 am: the night price stays until Yahoo has a pre-market trade, so nothing turns "fair" by itself', () => {
+    const early = new Date('2026-12-30T09:01:00Z');
+    const at = (type: 'regular' | 'pre-market') => realPriceFields(feed(96, CLOSE_MS + 60_000), { usd: 100, asOfMs: CLOSE_MS, type }, 'pre-market', early);
+    expect(priceCheck(row({ ...at('regular'), onchainMidUsd: 100.1 }), 'pre-market')).toMatchObject({ verdict: 'more', kind: 'overnight', refUsd: 96 });
+    expect(at('pre-market').overnight).toBeNull();
+  });
+  it('never "fair" against an old close while the plan would wait: on a weekend too', () => {
+    const r = row({ chainlink: feed(96, CLOSE_MS + 60_000), onchainMidUsd: 100.1 });
+    expect(priceCheck(r, 'closed-weekend')).toBeNull();
+    expect(stockMoved(r, 'closed-weekend')).toBe(true);
+    // Cheaper than the close, but the real stock fell further: not "Costs less here" either.
+    expect(priceCheck({ ...r, onchainMidUsd: 98, chainlink: feed(92, CLOSE_MS + 60_000) }, 'closed-weekend')).toBeNull();
+    expect(priceCheck({ ...r, chainlink: feed(99, CLOSE_MS + 60_000) }, 'closed-weekend')).toMatchObject({ verdict: 'fair' });
+    expect(stockMoved({ ...r, chainlink: null }, 'closed-weekend')).toBe(false);
   });
   it('the headline, its words and the shared sentence agree', () => {
     const tape = { rows: [night], session: { state: 'closed-overnight' } } as unknown as TapeResult;

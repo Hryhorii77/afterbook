@@ -13,7 +13,7 @@ import { getBasketCost } from '../build/basketCost';
 import type { CardTheme } from './cardUrl';
 import type { TapeResult } from '../market/tape';
 import { heroGapBp } from './shareText';
-import { nightReference } from '../market/realPrice';
+import { nightReference, shownRow, type ShownRow } from '../market/realPrice';
 import { getBorrowSummary } from '../lending/liquidationRisk';
 import { aeroExit, venueName, type BorrowSummary } from '../lending/borrowSummary';
 import { aboutPct, bp as bpSpaced, bpPct, isFlatBp, usdCompact } from '../format';
@@ -111,7 +111,7 @@ const bp = (n: number | null) => (n == null ? '—' : isFlatBp(n) ? '0.0bp' : `$
  */
 export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', frozen?: FrozenCard) {
   const c = PALETTES[theme];
-  let rows: Awaited<ReturnType<typeof getTape>>['rows'] = [];
+  let rows: ShownRow[] = [];
   let sessionLabel = '';
   let focusRow: Awaited<ReturnType<typeof getTape>>['rows'][number] | null = null;
   let focusBp: number | null = null;
@@ -138,7 +138,7 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
       const byAbsBasis = (a: (typeof tape.rows)[number], b: (typeof tape.rows)[number]) =>
         Math.abs(b.basisBp ?? 0) - Math.abs(a.basisBp ?? 0);
       // New listings held out of automatic picks (AUTO_PICK_HOLD) stay off the card.
-      const { liquid, thin } = splitByLiquidity(tape.rows.filter((r) => !AUTO_PICK_HOLD[r.symbol] && !r.noMarket));
+      const { liquid, thin } = splitByLiquidity(tape.rows.filter((r) => !AUTO_PICK_HOLD[r.symbol] && !r.noMarket).map((r) => shownRow(r, tape.session.state)));
       rows = [...liquid.sort(byAbsBasis), ...thin.sort(byAbsBasis)].slice(0, 6);
     }
   } catch {
@@ -230,15 +230,15 @@ export async function buildOgImage(symbol?: string, theme: CardTheme = 'dark', f
                 <span style={{ fontSize: 22, fontWeight: 700, color: c.text }}>{row.symbol}</span>
                 <span
                   style={{
-                    fontSize: 27,
+                    fontSize: row.night ? 23 : 27,
                     fontWeight: 700,
                     marginTop: 12,
                     color: gapColor(c, row.basisBp),
                   }}
                 >
-                  {bpPct(row.basisBp)}
+                  {row.night ? aboutPct(row.basisBp) : bpPct(row.basisBp)}
                 </span>
-                <span style={{ fontSize: 14, color: c.dim, marginTop: 8 }}>Cash {usd(row.cashLastUsd)}</span>
+                <span style={{ fontSize: 14, color: c.dim, marginTop: 8 }}>{row.night ? 'Night ≈' : 'Cash'} {usd(row.cashLastUsd)}</span>
                 <span style={{ fontSize: 14, color: c.dim }}>{poolVenue(getStock(row.symbol))} {usd(row.onchainMidUsd)}</span>
               </div>
             ))}
