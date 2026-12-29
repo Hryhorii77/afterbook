@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { shareLimiter } from '@/lib/server/ratelimit';
-import { cleanCardSpec, createShareSnapshot } from '@/lib/share/shareSnapshot';
+import { cleanCardSpec, createSaleShare, createShareSnapshot } from '@/lib/share/shareSnapshot';
 
 export const revalidate = 0;
 
@@ -18,6 +18,10 @@ export async function POST(request: NextRequest) {
   if (!success) return NextResponse.json({ error: 'too many shares, try again in a few minutes' }, { status: 429 });
 
   const body = await request.json().catch(() => null);
+  if (body?.card?.page === 'sale') {
+    const share = await createSaleShare(body.card).catch(() => null);
+    return share ? NextResponse.json(share) : NextResponse.json({ error: 'no result to share for this sale' }, { status: 503 });
+  }
   const card = cleanCardSpec(body?.card);
   if (!card) return NextResponse.json({ error: 'unknown card' }, { status: 400 });
 

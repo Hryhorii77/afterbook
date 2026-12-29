@@ -21,6 +21,8 @@ import { getMemeRow, venueLabel, type MemeRow } from '../memes/memestocks';
 import { AUTO_PICK_HOLD } from '../agent/limits';
 import { memePrice, pctMove } from '../memes/memeFormat';
 import type { PlanCardContent } from './planCard';
+import { signedPct, signedUsd } from '../swap/profit';
+import { simpleName } from '../stocks/simpleStocks';
 
 /** A share's frozen numbers (lib/share/shareSnapshot.ts). Without one a card reads the live tape. */
 export interface FrozenCard {
@@ -740,6 +742,38 @@ export async function buildPlanOgImage(content: PlanCardContent | null, theme: C
             <span style={{ fontSize: 28, color: c.dim, marginTop: 12 }}>Plan links last 7 days. Make your own at afterbook.app/plan</span>
           </div>
         )}
+        <CardFooter c={c} />
+      </div>
+    ),
+    { ...OG_SIZE },
+  );
+}
+
+/** A sale somebody shared from Simple's History (2026-12-30): the stock, the percent and, only if they turned it on, the dollars.
+ *  From the share's snapshot, never the URL (SaleShare in ./shareSnapshot.ts). */
+export async function buildSaleOgImage(symbol: string, sale: { gainPct: number; gainUsd?: number }, theme: CardTheme = 'dark') {
+  const c = PALETTES[theme];
+  const stock = getStock(symbol);
+  const cashTicker = stock?.cashTicker ?? symbol;
+  const icon = await iconDataUri(cashTicker);
+  const pct = signedPct(sale.gainPct);
+  const color = pct === '0.0%' ? c.dim : sale.gainPct > 0 ? c.pos : c.neg;
+  return new ImageResponse(
+    (
+      <div style={frame(c)}>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          <Mark px={44} />
+          <span style={{ fontSize: 40, fontWeight: 700, color: c.dim, letterSpacing: '-0.02em' }}>Afterbook</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', marginTop: 44 }}>
+          <StockIcon icon={icon} cashTicker={cashTicker} />
+          <span style={{ fontSize: 56, fontWeight: 700, color: c.text, letterSpacing: '-0.02em' }}>Sold {stock ? simpleName(stock) : symbol}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'flex-end', marginTop: 8, color }}>
+          <span style={{ fontSize: 150, fontWeight: 700, letterSpacing: '-0.03em' }}>{pct}</span>
+          {sale.gainUsd !== undefined && <span style={{ fontSize: 56, fontWeight: 700, marginLeft: 32, marginBottom: 30 }}>{signedUsd(sale.gainUsd)}</span>}
+        </div>
+        <span style={{ fontSize: 24, color: c.dimmer, marginTop: 8 }}>Against the average price paid, before network fees.</span>
         <CardFooter c={c} />
       </div>
     ),

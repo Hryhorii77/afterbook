@@ -17,6 +17,7 @@ import { simpleStockPath, SIMPLE_STOCKS_PATH } from '@/lib/mode';
 import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
 import { SymbolTile } from '../ui/SymbolTile';
+import { ShareSale } from './ShareSale';
 import { SimpleTabs } from './SimpleTabs';
 import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
 
@@ -227,6 +228,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
             {text.basescan}&nbsp;<span className="ext-arrow">↗</span>
           </a>
         </p>
+        {result && stock && address && <ShareSale key={shown.id} address={address} trade={shown.id} symbol={stock.symbol} name={name} inDollars={Math.abs(result.gainUsd) >= 0.005} />}
         {stock && (
           <Link href={simpleStockPath(stock.symbol)} className="btn simple-wide-btn">
             {text.open(name)}

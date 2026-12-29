@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { buildAgentsOgImage, buildBasketOgImage, buildBorrowOgImage, buildMemeOgImage, buildOgImage, buildPlanOgImage, buildTodayOgImage } from '@/lib/share/ogImage';
+import { buildAgentsOgImage, buildBasketOgImage, buildBorrowOgImage, buildMemeOgImage, buildOgImage, buildPlanOgImage, buildSaleOgImage, buildTodayOgImage } from '@/lib/share/ogImage';
 import { readSavedPlan } from '@/lib/agent/savedPlan';
 import { PLAN_ID_RE } from '@/lib/agent/planLink';
 import { planCardContent } from '@/lib/share/planCard';
@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
   const theme = parseTheme(q.get('theme'));
 
   const snap = await getShareSnapshot(q.get('s') ?? '');
+  if (snap && 'sale' in snap) return buildSaleOgImage(snap.card.sym, snap.sale, theme);
   if (snap) {
     const frozen = { tape: snap.tape, takenAt: snap.takenAt, basketCostBp: snap.basketCostBp };
     const card = snap.card;
