@@ -9,7 +9,7 @@
 import type { TapeResult } from '../market/tape';
 import type { BasketLeg } from '../build/customBasket';
 import { usd } from '../format';
-import { NIGHT_HOLD, nightHeld, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg } from './plan';
+import { holdReason, nightHeld, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg } from './plan';
 import { PLAN_LIMITS } from './limits';
 import { driftRows, nothingHeld, shortfallUsd, topUpLegs, wholePercentBasket, type DriftRow, type Target } from './rebalance';
 
@@ -294,11 +294,12 @@ export function planRebalance(
   // The night check, as for a basket (brief.ts): the run waits whole rather than let the night price change what it buys.
   const held = screened.filter((l) => best.picks?.some((p) => p.symbol === l.symbol) && nightHeld(l));
   if (!held.length) return best;
-  const why = `This run waits because of ${held.map((l) => ticker(l.symbol)).join(', ')}. ${NIGHT_HOLD}`;
+  const hold = holdReason(tape.session.state);
+  const why = `This run waits because of ${held.map((l) => ticker(l.symbol)).join(', ')}. ${hold}`;
   const legs: PlanLeg[] = screened.map((l) => {
     if (l.verdict !== 'buy') return l;
     const isHeld = held.includes(l);
-    const reason = isHeld ? NIGHT_HOLD : why;
+    const reason = isHeld ? hold : why;
     return { ...l, verdict: isHeld ? 'wait' : 'skip', decidedBy: reason, reasons: [...l.reasons, reason], ...(isHeld ? { heldAtNight: true as const } : {}) };
   });
   return none(legs, why, syms.map((symbol) => ({ symbol, why: legs.find((l) => l.symbol === symbol)?.decidedBy ?? why })));

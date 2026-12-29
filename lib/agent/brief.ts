@@ -13,7 +13,7 @@ import { STOCKS } from '../stocks/tokens';
 import { PROFILES, SECTORS, THEMES, type Sector, type Theme } from '../stocks/sectors';
 import { usd, usdExact } from '../format';
 import { AUTO_PICK_HOLD, BRIEF_DEFAULTS, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
-import { given, NIGHT_HOLD, nightHeld, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg, type PlanNight } from './plan';
+import { given, holdReason, nightHeld, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg, type PlanNight } from './plan';
 
 export { BRIEF_LIMITS } from './limits';
 
@@ -385,13 +385,14 @@ export function buildBrief(
 
   // The night check: the basket is bought as one, so it waits whole. Dropping the held stock or taking the next deepest one
   // would let the night price change what is bought (owner, 2026-12-29: it can only turn a buy into a wait).
+  const hold = holdReason(tape.session.state);
   const heldLegs = legs.filter((l) => sized.some((p) => p.symbol === l.symbol) && nightHeld(l));
   if (heldLegs.length) {
     for (const l of heldLegs) {
-      Object.assign(l, { verdict: 'wait' as const, decidedBy: NIGHT_HOLD, heldAtNight: true, reasons: [...(checkedReasons.get(l.symbol) ?? []), NIGHT_HOLD], usd: undefined, shares: undefined, costBp: undefined, cutBy: undefined });
-      dropped.push({ symbol: l.symbol, why: NIGHT_HOLD });
+      Object.assign(l, { verdict: 'wait' as const, decidedBy: hold, heldAtNight: true, reasons: [...(checkedReasons.get(l.symbol) ?? []), hold], usd: undefined, shares: undefined, costBp: undefined, cutBy: undefined });
+      dropped.push({ symbol: l.symbol, why: hold });
     }
-    const shortfall = `The basket waits because of ${list(heldLegs.map((l) => l.symbol))}. ${NIGHT_HOLD}`;
+    const shortfall = `The basket waits because of ${list(heldLegs.map((l) => l.symbol))}. ${hold}`;
     noBasket(shortfall);
     return { ...base, picks: null, shortfall, suggestion: null, investedUsd: 0, cashUsd: input.budgetUsd, basket: null, assumptions: [] };
   }

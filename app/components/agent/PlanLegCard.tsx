@@ -19,7 +19,7 @@ export function GapFigure({ leg }: { leg: Pick<PlanLeg, 'gapBp' | 'gapAgainst' |
     <div>
       <dt>{leg.gapAgainst === 'close' ? 'Gap from the last close' : `Gap vs cash ${leg.gapAgainst}`}</dt>
       <dd>{gapFigure(leg.gapBp)}</dd>
-      {leg.night && shown && <dd className="plan-night">About {bpPct(leg.night.gapBp)} from the night price</dd>}
+      {leg.night && shown && <dd className="plan-night">About {bpPct(leg.night.gapBp)} from {leg.night.overnight ? 'the night price' : 'Chainlink’s last price'}</dd>}
     </div>
   );
 }

@@ -152,7 +152,7 @@ export const X402_DISCOVERY = {
     },
     required: ['budgetUsd'],
     output: {
-      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -80, gapAgainst: 'close', night: { source: 'chainlink' as const, priceUsd: 152.9, asOf: 1797670000000, gapBp: -21.4 } }], budgetUsd: 100, plannedUsd: 50 },
+      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -80, gapAgainst: 'close', night: { source: 'chainlink' as const, priceUsd: 152.9, asOf: 1797670000000, gapBp: -21.4, overnight: true } }], budgetUsd: 100, plannedUsd: 50 },
       estCostUsd: 0.02,
       explanation: '…',
       pastGaps: {

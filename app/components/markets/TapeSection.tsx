@@ -51,7 +51,7 @@ export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, 
     <section className="panel" id="tape">
       <h2>Tape</h2>
       <TapeFreshness tape={tape} refreshFailed={refreshFailed} renderedAt={renderedAt} />
-      {extendedState && (
+      {extendedState && !(rowsOnPrint === 0 && anyNight) && (
         <p className="geo-note" style={{ marginTop: 0 }}>
           {rowsOnPrint === 0
             ? `No ${extendedName} trades yet, so the gap is measured against the last regular-session close.`
@@ -62,7 +62,7 @@ export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, 
       )}
       {anyNight && (
         <p className="geo-note" style={{ marginTop: 0 }}>
-          Gaps marked ≈ are against Chainlink&apos;s overnight price, which is approximate; the others are against the last regular-session close.
+          Gaps marked ≈ are against Chainlink&apos;s overnight price, which is approximate{extendedState && rowsOnPrint > 0 ? '.' : '; the others are against the last regular-session close.'}
         </p>
       )}
       <PriceSource rows={sortedLiquidRows.length ? liquidRows : thinRows} state={tape.session.state} />

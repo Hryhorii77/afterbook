@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
-import { sourcesDiffer } from '@/lib/market/realPrice';
+import { sourcesDiffer, stockMoved } from '@/lib/market/realPrice';
 import type { ChartRange } from '@/lib/market/priceChart';
 import { TAPE_DELAYED_AFTER_MS } from '../markets/Tape';
 import { sessionClose } from '@/lib/market/marketClock';
@@ -226,7 +226,7 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
             <PriceChart line={lines?.[range]} failed={failed} range={range} onRange={setRange} name={name} live={price} />
             <div className="simple-check" data-verdict={check?.verdict ?? 'none'}>
               <h3>{text.check.title[check?.verdict ?? 'none']}</h3>
-              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same(night) : check.cents > 0 ? text.check.more(amount, night) : text.check.less(amount, night)}` : delayed ? text.delayed : price == null ? text.check.noPrice : sourcesDiffer(row, state) ? text.check.differ : text.check.none}</p>
+              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same(night) : check.cents > 0 ? text.check.more(amount, night) : text.check.less(amount, night)}` : delayed ? text.delayed : price == null ? text.check.noPrice : sourcesDiffer(row, state) ? text.check.differ : stockMoved(row, state) ? text.check.moved : text.check.none}</p>
               <PriceSource rows={[row]} state={state} text={t.priceSource} lang={lang} />
             </div>
           </>

@@ -6,6 +6,7 @@
 // Pure: the route (app/api/agent/plan/route.ts) passes in the tape and the fill-cost estimates.
 import { earningsCaveat } from './earningsCaveat';
 import type { TapeResult, TapeRow } from '../market/tape';
+import { newerFeed } from '../market/realPrice';
 import { todayReference } from '../market/todaySnapshot';
 import { noMarketText, TAPE_MAIN_DEPTH_USD } from '../market/liquidity';
 import { MAX_SWAP_USD, MAX_BUY_DEPTH_SHARE } from '../swap/swap';
@@ -37,7 +38,8 @@ export interface PlanInput {
 
 export type Verdict = 'buy' | 'wait' | 'skip';
 
-/** Chainlink's price for the real stock at night (lib/market/realPrice.ts), beside the plan's own gap. Approximate. */
+/** Chainlink's price for the real stock when it is newer than the one the plan measures from (newerFeed in
+ *  lib/market/realPrice.ts): at night, and also on weekends, holidays and until Yahoo's first trade of a session. Beside the plan's own gap. Approximate. */
 export interface PlanNight {
   source: 'chainlink';
   priceUsd: number;
@@ -45,6 +47,8 @@ export interface PlanNight {
   asOf: number;
   /** The token against it, in bp. */
   gapBp: number;
+  /** It is the night price the screens show; false: Chainlink's last one, from before a weekend for example. */
+  overnight: boolean;
 }
 
 /** The night check (owner, 2026-12-29): bad news at night moves the real stock while the pool on Base may not have moved yet,
@@ -53,13 +57,14 @@ export interface PlanNight {
 export const NIGHT_HOLD = 'The real stock has moved since the close. Wait for the US market to open.';
 export const nightHeld = (leg: Pick<PlanLeg, 'night'>): boolean => leg.night != null && leg.night.gapBp > PLAN_LIMITS.maxAbsGapBp;
 
+/** Just after 9:30, while Yahoo still gives yesterday's close: the market is open, so "wait for it to open" would be wrong. */
+const OPEN_HOLD = 'The real stock has moved since the close, and its first price of the day isn’t in yet. Check again in a few minutes.';
+export const holdReason = (state: string) => (state === 'open' ? OPEN_HOLD : NIGHT_HOLD);
+
 function nightOf(row: TapeRow, state: string): PlanNight | undefined {
-  // Pre-market starts at 4 am, and until Yahoo has a trade there the plan still measures from the close: a stock held at
-  // 3:59 must not pass at 4:01 on the same old price.
-  const early = state === 'pre-market' && row.cashPriceType === 'regular' && row.chainlink && row.cashAsOfMs != null && row.chainlink.asOfMs > row.cashAsOfMs;
-  const feed = state.startsWith('closed') ? row.overnight : early ? row.chainlink : null;
+  const feed = newerFeed(row, state);
   if (!feed || row.onchainMidUsd == null) return undefined;
-  return { source: 'chainlink', priceUsd: feed.usd, asOf: feed.asOfMs, gapBp: (row.onchainMidUsd / feed.usd - 1) * 10_000 };
+  return { source: 'chainlink', priceUsd: feed.usd, asOf: feed.asOfMs, gapBp: (row.onchainMidUsd / feed.usd - 1) * 10_000, overnight: row.overnight != null };
 }
 
 /** Turn a leg into a wait or skip for `reason`. The first reason that blocked it is the one recorded. */
@@ -83,7 +88,7 @@ export interface PlanLeg {
   gapBp: number | null;
   /** "close", "price", "after-hours price"…: what the gap is measured against. */
   gapAgainst: string;
-  /** At night, when Chainlink has a newer price: the gap from it. For the label and the night check only; gapBp stays the plan's gap. */
+  /** When Chainlink has a newer price than the plan's: the gap from it. For the label and the night check only; gapBp stays the plan's gap. */
   night?: PlanNight;
   /** Passed every other check and waits only for the night check: it keeps its share of the budget (sizeLegs), so no other buy grows. */
   heldAtNight?: true;
@@ -225,7 +230,7 @@ export function screen(
     // Last, and only on a buy: whatever waits already waits for its own reason.
     if (nightCheck && leg.verdict === 'buy' && nightHeld(leg)) {
       leg.heldAtNight = true;
-      block(leg, 'wait', NIGHT_HOLD);
+      block(leg, 'wait', holdReason(tape.session.state));
     }
     return leg;
   });
@@ -318,7 +323,7 @@ export function fallbackExplanation(plan: Plan): string {
   if (buys.length) parts.push(`${buys.length === 1 ? 'One buy passes' : `${buys.length} buys pass`} your limits: ${buys.map((l) => `${l.symbol} ${usd(l.usd ?? 0, 0)}`).join(', ')}, ${usd(plan.plannedUsd, 0)} of your ${usd(plan.budgetUsd, 0)}.`);
   else parts.push('Nothing passes your limits right now.');
   if (waits.length) parts.push(`Wait on ${waits.map((l) => l.symbol).join(', ')}.`);
-  if (plan.legs.some((l) => l.heldAtNight)) parts.push(`${plan.legs.filter((l) => l.heldAtNight).map((l) => l.symbol).join(', ')}: the real stock has moved since the close, so wait for the US market to open.`);
+  if (plan.legs.some((l) => l.heldAtNight)) parts.push(`${plan.legs.filter((l) => l.heldAtNight).map((l) => l.symbol).join(', ')}: the real stock has moved since the close${plan.session.state === 'open' ? ', and its first price of the day isn’t in yet' : ', so wait for the US market to open'}.`);
   if (skips.length) parts.push(`Skip ${skips.map((l) => l.symbol).join(', ')}.`);
   if (plan.session.state.startsWith('closed')) parts.push(`The US market is closed, so each gap is against the last close and can move when cash reopens ${formatNextOpen(plan.session.nextOpenIso)}.`);
   parts.push('Each reason is listed under the stock. Nothing is bought until you review it and sign in your wallet.');
