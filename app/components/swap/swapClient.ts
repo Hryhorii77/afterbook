@@ -29,6 +29,10 @@ function tellReport(report: SwapReport) {
   reports = [...reports.filter((r) => r.hash !== report.hash), report];
   listeners.forEach((heard) => heard());
 }
+const dropReport = (hash: string) => {
+  reports = reports.filter((r) => r.hash !== hash);
+  listeners.forEach((heard) => heard());
+};
 export const swapReports = {
   subscribe: (heard: () => void) => {
     listeners.add(heard);
@@ -80,11 +84,10 @@ export async function logSwapHash(hash: string, account: string | null | undefin
   const lost = answer === 'unread' && sentAt !== undefined && Date.now() - sentAt > LOST_AFTER_MS;
   // Anything else is tried again on the next visit.
   if (lost || answer === 'failed' || answer === 'refused') forgetSent(hash);
-  // Nothing was traded, so nothing is missing from the list.
-  if (lost || answer === 'failed') {
-    reports = reports.filter((r) => r.hash !== hash);
-    listeners.forEach((heard) => heard());
-  } else tellReport({ ...report, state: 'missed' });
+  // Nothing was traded, so nothing is missing from the list. An earlier page's hash the chain doesn't know may be a swap sped up
+  // or cancelled since: its trade, if there is one, comes into the list under its own hash (siteSwapIndex.ts).
+  if (answer === 'failed' || (answer === 'unread' && sentAt !== undefined)) dropReport(hash);
+  else tellReport({ ...report, state: 'missed' });
 }
 
 /** What this page sent or already took up: its own run reports it. */
@@ -97,7 +100,7 @@ export function swapSent(swap: SentSwap) {
 
 /** Reports the swaps an earlier page left. A one-signature batch is known only to the wallet that sent it, so it waits until that
  *  one is connected (`statusOf`: the wallet's own answer for its id). */
-export async function reportSentSwaps(address: string | undefined, statusOf: (id: string) => Promise<{ status?: string; receipts?: readonly { transactionHash: string }[] }>) {
+export async function reportSentSwaps(address: string | undefined, statusOf: StatusOf) {
   for (const swap of sentSwaps()) {
     if (here.has(swap.id)) continue;
     const list = swap.unlisted ? null : swap.wallet;
@@ -108,6 +111,16 @@ export async function reportSentSwaps(address: string | undefined, statusOf: (id
     }
     if (swap.wallet.toLowerCase() !== address?.toLowerCase()) continue;
     here.add(swap.id);
+    void followBatch(swap, list, statusOf);
+  }
+}
+
+type StatusOf = (id: string) => Promise<{ status?: string; receipts?: readonly { transactionHash: string }[] }>;
+/** A batch still being mined when its page went away: asked about for up to two minutes, shown as on its way meanwhile. */
+async function followBatch(swap: SentSwap, list: string | null, statusOf: StatusOf) {
+  tellReport({ hash: swap.id, wallet: list?.toLowerCase() ?? null, state: 'sending' });
+  for (let asked = 0; asked < 24; asked++) {
+    if (asked) await new Promise((r) => setTimeout(r, 5000));
     const answer = await statusOf(swap.id).catch(() => null);
     const hashes = [...new Set(answer?.receipts?.map((r) => r.transactionHash) ?? [])];
     if (answer?.status === 'success' && hashes.length) {
@@ -116,9 +129,18 @@ export async function reportSentSwaps(address: string | undefined, statusOf: (id
         here.add(hash);
         void logSwapHash(hash, list, swap.at);
       }
-    } else if (answer?.status === 'failure' || (answer && Date.now() - swap.at > LOST_AFTER_MS)) forgetSent(swap.id);
-    else here.delete(swap.id); // still open, or the wallet didn't answer: the next visit asks again
+      dropReport(swap.id);
+      return;
+    }
+    if (answer?.status === 'failure' || (answer && Date.now() - swap.at > LOST_AFTER_MS)) {
+      forgetSent(swap.id);
+      dropReport(swap.id);
+      return;
+    }
   }
+  // Still open, or the wallet didn't answer: the next visit asks again.
+  dropReport(swap.id);
+  here.delete(swap.id);
 }
 
 // KyberSwap's venue ids ("aerodrome-cl-3", "sectorone-v20") as names a trader recognises.

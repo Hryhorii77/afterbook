@@ -96,12 +96,36 @@ describe('sent swaps', () => {
     expect(asked).toEqual(['0xa']);
     expect(next.sentSwaps()).toEqual([]);
   });
+  it('a batch mined just after the reload is followed until it is, and shown as on its way', async () => {
+    (await visit()).swapSent(sent('batch-1', 'batch'));
+    const next = await visit();
+    let mined = false;
+    await next.reportSentSwaps(W, async () => (mined ? { status: 'success', receipts: [{ transactionHash: '0xa' }] } : { status: 'pending' }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(next.reportsOf(next.swapReports.get(), W)).toEqual({ sending: 1, missed: [], logged: 0 });
+    mined = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(asked).toEqual(['0xa']);
+    expect(next.reportsOf(next.swapReports.get(), W)).toEqual({ sending: 0, missed: [], logged: 1 });
+  });
+  it('sped up or cancelled while its page was gone: kept, but nothing says a trade is missing', async () => {
+    (await visit()).swapSent(sent('0xold'));
+    answer = () => ({ status: 502 });
+    const next = await visit();
+    await next.reportSentSwaps(W, noBatch);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(next.sentSwaps()).toHaveLength(1);
+    expect(next.swapReports.get()).toEqual([]);
+  });
   it('a batch that failed is forgotten; one still open is asked about again', async () => {
     (await visit()).swapSent(sent('batch-1', 'batch'));
     const next = await visit();
     await next.reportSentSwaps(W, noBatch);
+    await vi.advanceTimersByTimeAsync(130_000);
     expect(next.sentSwaps()).toHaveLength(1);
+    expect(next.swapReports.get()).toEqual([]);
     await next.reportSentSwaps(W, async () => ({ status: 'failure', receipts: [] }));
+    await vi.advanceTimersByTimeAsync(0);
     expect(next.sentSwaps()).toEqual([]);
     expect(asked).toEqual([]);
   });
@@ -109,6 +133,7 @@ describe('sent swaps', () => {
     (await visit()).swapSent(sent('batch-1', 'batch', 90 * 60_000));
     const next = await visit();
     await next.reportSentSwaps(W, () => Promise.reject(new Error('connector not ready')));
+    await vi.advanceTimersByTimeAsync(130_000);
     expect(next.sentSwaps()).toHaveLength(1);
     await next.reportSentSwaps(W, async () => ({ status: 'success', receipts: [{ transactionHash: '0xa' }] }));
     await vi.advanceTimersByTimeAsync(0);

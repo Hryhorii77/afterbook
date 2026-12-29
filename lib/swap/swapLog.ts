@@ -245,8 +245,9 @@ interface MinedLog {
 /** The calls to KYBER_ROUTER that a successful transaction made: the transaction itself when it was sent
  *  straight to the router, or, for a bundler's handleOps, each router call (value 0, or exactly the ETH an ETH buy spends) inside a user
  *  operation the EntryPoint reports as successful (UserOperationEvent with that sender and nonce, emitted
- *  by that EntryPoint), made by that operation's account. Anything else has none. */
-export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[] {
+ *  by that EntryPoint), made by that operation's account. Anything else has none. `of` 'failed': those of the operations it
+ *  reports as failed instead, which traded nothing. */
+export function routerCalls(tx: MinedTx, logs: readonly MinedLog[], of: 'succeeded' | 'failed' = 'succeeded'): RouterCall[] {
   if (!tx.to) return [];
   const to = getAddress(tx.to);
   if (to === KYBER_ROUTER) return [{ account: getAddress(tx.from), input: tx.input }];
@@ -263,7 +264,7 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
     }
   }
   if (!ops) return [];
-  const succeeded = new Set<string>();
+  const wanted = new Set<string>();
   for (const log of logs) {
     if (getAddress(log.address) !== to) continue;
     for (const abi of ENTRY_POINT_ABIS) {
@@ -271,7 +272,7 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
         const e = decodeEventLog({ abi, data: log.data, topics: log.topics });
         if (e.eventName === 'UserOperationEvent') {
           const a = e.args as { sender: string; nonce: bigint; success: boolean };
-          if (a.success) succeeded.add(`${getAddress(a.sender)}:${a.nonce}`);
+          if (a.success === (of === 'succeeded')) wanted.add(`${getAddress(a.sender)}:${a.nonce}`);
         }
         break;
       } catch {
@@ -283,7 +284,7 @@ export function routerCalls(tx: MinedTx, logs: readonly MinedLog[]): RouterCall[
   for (const op of ops) {
     const account = getAddress(op.sender);
     const deployedBy = op.initCode.length >= 42 ? getAddress(op.initCode.slice(0, 42)) : null;
-    if (!succeeded.has(`${account}:${op.nonce}`)) continue;
+    if (!wanted.has(`${account}:${op.nonce}`)) continue;
     let calls: readonly { target: string; value: bigint; data: Hex }[] = [];
     try {
       const d = decodeFunctionData({ abi: SMART_WALLET_ABI, data: op.callData });
@@ -329,6 +330,9 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
     const genuine = new Map<string, boolean>();
     for (const c of calls) if (!genuine.has(c.account)) genuine.set(c.account, await isCoinbaseSmartWallet(c.account, receipt.blockNumber, c.deployedBy ?? null));
     calls = calls.filter((c) => genuine.get(c.account));
+  }
+  if (calls.length === 0 && !direct && routerCalls(tx, receipt.logs, 'failed').some((c) => c.input.toLowerCase().endsWith(BUILDER_CODE_SUFFIX.slice(2).toLowerCase()))) {
+    return { ok: false, reason: 'transaction failed inside the wallet' };
   }
   if (calls.length === 0) return { ok: false, reason: 'not a swap through the Afterbook router' };
   const block = await client.getBlock({ blockNumber: receipt.blockNumber });

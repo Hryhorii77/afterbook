@@ -272,7 +272,7 @@ describe('logSwap', () => {
     expect(await logSwap(HASH)).toEqual({ ok: false, reason: 'sent by a different account' });
     await remember(d, 'NVDAc');
     mine({ to: EP, from: BUNDLER, input: handleOps(batch([{ target: KYBER_ROUTER, data: withCode(d) }])) }, [opEvent(false)]);
-    expect(await logSwap(HASH)).toEqual({ ok: false, reason: 'not a swap through the Afterbook router' });
+    expect(await logSwap(HASH)).toEqual({ ok: false, reason: 'transaction failed inside the wallet' });
   });
   it("refuses an operation that reports success but whose router never ran the swap (no matching Swapped event)", async () => {
     const d = buyData('NVDAc', 40);
@@ -366,6 +366,11 @@ describe('swaps looked for onchain (siteSwapIndex.ts)', () => {
     expect(r.pending.size).toBe(0);
     expect(await logSwap(HASH)).toMatchObject({ ok: true, duplicate: true });
     expect((await walletTrades(ACCOUNT))?.trades).toHaveLength(1);
+  });
+  it('a smart account’s swap that reverted inside a mined bundle says it failed', async () => {
+    await build('stock');
+    mine({ to: EP, from: BUNDLER, input: handleOps(batch([{ target: KYBER_ROUTER, data: withCode(sale) }])) }, [opEvent(false)]);
+    expect(await logSwap(HASH)).toEqual({ ok: false, reason: 'transaction failed inside the wallet' });
   });
   it('an agent’s trade is not: it has its own index', async () => {
     await build('x402');

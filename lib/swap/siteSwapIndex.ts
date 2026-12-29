@@ -21,8 +21,10 @@ export const LOOK_FOR_MS = 25 * 60_000;
 const SETTLE_MS = 60_000;
 /** The block estimate can drift a little. */
 const MARGIN_MS = 30_000;
-const MAX_BUILDS = 500;
-const ACCOUNTS_PER_QUERY = 100;
+/** Builds looked at in one run; with more open, a different part of them each time, so none waits behind the rest. */
+const MAX_BUILDS = 2_500;
+const MAX_IDS = 20_000;
+const ACCOUNTS_PER_QUERY = 500;
 const TOKENS_PER_QUERY = 10;
 const BLOCKS_PER_QUERY = BigInt(9_000);
 const MAX_QUERIES = 20;
@@ -89,7 +91,7 @@ export interface SiteIndexResult {
  *  nothing was found. A failed read leaves it for the next run, until logSwap no longer remembers it. Never throws. */
 export async function indexSiteSwaps(
   now = Date.now(),
-  deps: { read?: typeof readReceived; log?: typeof logSwap; clock?: () => Promise<ChainClock>; elapsed?: () => number } = {},
+  deps: { read?: typeof readReceived; log?: typeof logSwap; clock?: () => Promise<ChainClock>; elapsed?: () => number; random?: () => number } = {},
 ): Promise<SiteIndexResult> {
   const read = deps.read ?? readReceived;
   const log = deps.log ?? logSwap;
@@ -98,8 +100,10 @@ export async function indexSiteSwaps(
   const out: SiteIndexResult = { open: 0, queries: 0, counted: 0, failed: 0 };
   if (!redis) return out;
   try {
-    const ids = await redis.zrange<string[]>(BUILDS_PENDING, 0, now - SETTLE_MS, { byScore: true, offset: 0, count: MAX_BUILDS });
-    if (!ids.length) return out;
+    const all = await redis.zrange<string[]>(BUILDS_PENDING, 0, now - SETTLE_MS, { byScore: true, offset: 0, count: MAX_IDS });
+    if (!all.length) return out;
+    const at = all.length > MAX_BUILDS ? Math.floor((deps.random ?? Math.random)() * all.length) : 0;
+    const ids = [...all.slice(at), ...all.slice(0, at)].slice(0, MAX_BUILDS);
     const [learned, ...found] = await redis.mget<[Learned | null, ...(BuiltSwap | null)[]]>(LEARNED, ...ids.map(BUILT_KEY));
     const refused = new Set(learned?.refused ?? []);
     const busy = new Set(learned?.busy ?? []);

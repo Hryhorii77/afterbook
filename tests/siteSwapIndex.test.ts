@@ -144,6 +144,13 @@ describe('indexSiteSwaps', () => {
     await indexSiteSwaps(NOW, { read: later, log: logger({}), clock });
     expect(later.mock.calls.map(([q]) => q.accounts.length)).toEqual([8]);
   });
+  it('with more builds open than one run reads, the newest is found all the same', async () => {
+    for (let i = 1; i <= 3000; i++) build(`b${i}`, addr(i), 20 - i / 200);
+    const log = logger({ [tx(1)]: ['b3000'] });
+    const run = (random: number) => indexSiteSwaps(NOW, { read: chain(paid(tx(1), addr(3000), 100)), log, clock, random: () => random });
+    expect(await run(0)).toMatchObject({ open: 2500, counted: 0 });
+    expect(await run(0.5)).toMatchObject({ open: 2500, counted: 1 });
+  });
   it('a node that is down marks nobody as busy', async () => {
     for (let i = 1; i <= 8; i++) build(`b${i}`, addr(i), 5);
     await indexSiteSwaps(NOW, { read: () => Promise.reject(new Error('rpc down')), log: logger({}), clock });
