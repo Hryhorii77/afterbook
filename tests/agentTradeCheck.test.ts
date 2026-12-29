@@ -11,7 +11,7 @@ vi.mock('server-only', () => ({}));
 const limitNames = vi.hoisted(() => [] as string[]);
 vi.mock('../lib/server/readGuard', () => ({ limitRead: (_r: Request, name: string) => (limitNames.push(name), null) }));
 vi.mock('../lib/market/depth', () => ({ getLiquidityDistribution: async () => ({}) }));
-vi.mock('../lib/market/tape', () => ({ getTape: () => (fx.tapeHangs ? new Promise(() => {}) : Promise.resolve({ rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'after-hours', cashStale: false }] })) }));
+vi.mock('../lib/market/tape', () => ({ getTape: () => (fx.tapeHangs ? new Promise(() => {}) : Promise.resolve({ rows: [{ symbol: 'NVDAc', cashLastUsd: 99.9, cashPriceType: 'after-hours', cashStale: false }], session: { state: 'after-hours' } })) }));
 vi.mock('../lib/market/swapSim', () => ({
   simulateBuy: (_s: unknown, _d: unknown, _st: unknown, usdcIn: number) => ({ sharesOut: (usdcIn / 100) * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),
   simulateSell: (_s: unknown, _d: unknown, _st: unknown, sharesIn: number) => ({ usdcOut: fx.nanFill ? NaN : sharesIn * 100 * (1 - fx.poolCostBp / 10_000), exhaustedWindow: false }),

@@ -3,7 +3,9 @@
 import { useMemo, useState } from 'react';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
+import { shownRow } from '@/lib/market/realPrice';
 import { usdCompact } from '@/lib/format';
+import { PriceSource } from '../ui/PriceSource';
 import { sortRows, TapeCards, TapeColGroup, TapeFreshness, TapeHead, TapeRows, type SortKey, type SortState, type TrendData } from './Tape';
 
 interface Props {
@@ -20,8 +22,8 @@ interface Props {
 export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, symbol, selectSymbol, renderedAt }: Props) {
   const [sort, setSort] = useState<SortState>(null);
   const [showThin, setShowThin] = useState(false);
-  const sortedLiquidRows = useMemo(() => sortRows(liquidRows, sort), [liquidRows, sort]);
-  const sortedThinRows = useMemo(() => sortRows(thinRows, sort), [thinRows, sort]);
+  const sortedLiquidRows = useMemo(() => sortRows(liquidRows.map((r) => shownRow(r, tape.session.state)), sort), [liquidRows, sort, tape.session.state]);
+  const sortedThinRows = useMemo(() => sortRows(thinRows.map((r) => shownRow(r, tape.session.state)), sort), [thinRows, sort, tape.session.state]);
 
   // The table's cash column is labelled from what the rows actually hold, not from the clock:
   // in pre-market/after-hours a row only carries an extended-hours price when Yahoo had a real
@@ -29,9 +31,12 @@ export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, 
   const extendedState = tape.session.state === 'pre-market' || tape.session.state === 'after-hours';
   const extendedName = tape.session.state === 'pre-market' ? 'pre-market' : 'after-hours';
   const rowsOnPrint = tape.rows.filter((r) => r.cashPriceType !== 'regular').length;
+  const anyNight = [...sortedLiquidRows, ...sortedThinRows].some((r) => r.night);
   const cashColumnLabel =
     tape.session.state === 'open'
       ? 'Cash last'
+      : anyNight
+        ? 'Cash (latest)'
       : !extendedState || rowsOnPrint === 0
         ? 'Cash close'
         : rowsOnPrint === tape.rows.length
@@ -55,6 +60,12 @@ export function TapeSection({ tape, refreshFailed, trend, liquidRows, thinRows, 
               : `The gap is against a live ${extendedName} print where there is one and the last regular-session close otherwise — extended-hours trading is thinner, so this can move more than the regular-session number would.`}
         </p>
       )}
+      {anyNight && (
+        <p className="geo-note" style={{ marginTop: 0 }}>
+          Gaps marked ≈ are against Chainlink&apos;s overnight price, which is approximate; the others are against the last regular-session close.
+        </p>
+      )}
+      <PriceSource rows={sortedLiquidRows.length ? liquidRows : thinRows} state={tape.session.state} />
       <details className="tape-legend">
         <summary>What the columns mean</summary>
         <dl>

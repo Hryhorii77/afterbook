@@ -6,11 +6,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { type CbStock } from '@/lib/stocks/tokens';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
-import { bp, bpPct, usd, usdCompact, formatNextOpen, gapVsText, bpClass } from '@/lib/format';
-import { heroGapBp, heroReferenceLabel, shortName, stockShareText } from '@/lib/share/shareText';
+import { bp, bpPct, usd, usdCompact, formatNextOpen, aboutPct, bpClass } from '@/lib/format';
+import { gapWords, heroGapBp, heroIsAbout, heroReferenceLabel, shortName, stockShareText } from '@/lib/share/shareText';
+import { shownRow } from '@/lib/market/realPrice';
 import { NO_MARKET_LABEL, noMarketText } from '@/lib/market/liquidity';
 import { SymbolTile } from '../ui/SymbolTile';
 import { ShareButton } from '../ui/ShareButton';
+import { PriceSource } from '../ui/PriceSource';
 import { SessionPill } from '../ui/SessionPill';
 import { SymbolOptions } from './SymbolOptions';
 
@@ -45,14 +47,17 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
   // While the cash market is shut the headline gap is anchored to the actual close (same
   // basis /today uses), not a live extended-hours print, so the sentence below, the big
   // number and /today never disagree about the same instant.
+  // At night it is against Chainlink's price instead, when there is a newer one, and only "about".
   const heroBp = heroGapBp(activeRow, tape.session);
+  const about = heroIsAbout(activeRow, tape.session);
+  const refUsd = activeRow ? shownRow(activeRow, tape.session.state).cashLastUsd : null;
   // Before the open and after the close the row only holds an extended-hours price when Yahoo
   // had a real print (cashPriceType). Without one, "cash" is still the last regular close, so
   // the label must say so instead of claiming a pre-market / after-hours price.
   const onExtendedPrint = activeRow?.cashPriceType === 'pre-market' || activeRow?.cashPriceType === 'after-hours';
   const usingClose = tape.session.state.startsWith('closed') || (tape.session.state !== 'open' && !onExtendedPrint);
   const referenceLabel = heroReferenceLabel(activeRow, tape);
-  const heroCashLabel = tape.session.state === 'open' ? 'Cash price' : usingClose ? 'Cash close' : `Cash ${extendedName}`;
+  const heroCashLabel = tape.session.state === 'open' ? 'Cash price' : about ? 'Overnight price' : usingClose ? 'Cash close' : `Cash ${extendedName}`;
 
   // The in-app Buy / Sell panel (ExecuteSection); the Lot Lab's cost-by-size calculator sits just above it.
   const scrollToExecute = () => {
@@ -87,15 +92,15 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
               </>
             ) : (
               <div className={`today-stat-value ${bpClass(heroBp)}`}>
-                {bpPct(heroBp)}
-                {heroBp != null && <span className="today-stat-bp">{bp(heroBp)}</span>}
+                {about ? aboutPct(heroBp) : bpPct(heroBp)}
+                {heroBp != null && !about && <span className="today-stat-bp">{bp(heroBp)}</span>}
               </div>
             )}
             {heroBp != null && (
               <div className="hero-sentence">
                 {/* One string per sentence: separate text pieces read as "4.1 bpbelowthe" to some
                     accessibility tools, which drop the lone spaces between them. */}
-                {`On Base, ${shortName(activeRow)} is trading ${gapVsText(heroBp)} `}
+                {`On Base, ${shortName(activeRow)} is trading ${gapWords(heroBp, about)} `}
                 <span className="nowrap">{referenceLabel}</span>
                 {'.'}
                 {tape.session.state.startsWith('closed') && ` Cash reopens ${formatNextOpen(tape.session.nextOpenIso)}.`}
@@ -103,7 +108,7 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
             )}
           </div>
           <div className="stat-card">
-            <div className="stat-value">{usd(activeRow.cashLastUsd)}</div>
+            <div className="stat-value">{usd(refUsd)}</div>
             <div className="stat-label">{heroCashLabel}</div>
           </div>
           {/* The price you can actually trade at, so it carries more weight than the reference
@@ -129,6 +134,7 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
             Get alerts on Telegram&nbsp;<span className="ext-arrow">↗</span>
           </a>
         </div>
+        <PriceSource rows={[activeRow]} state={tape.session.state} />
         <p className="hero-note">
           Onchain price is what the stock token trades for on Aero (formerly Aerodrome), the Base exchange that is open around the clock. 100 basis points (bp) = 1%. No wallet needed to browse; connect one only to see your lots or trade.
         </p>
@@ -184,12 +190,12 @@ export function MarketsHero({ tape, symbol, activeRow, activeStock, liquidRows, 
         <select className="sticky-symbol-select" value={symbol} onChange={(e) => setSymbolAndUrl(e.target.value)} aria-label="Active symbol">
           <SymbolOptions liquidRows={liquidRows} thinRows={thinRows} />
         </select>
-        {heroBp != null && <span className={`sticky-symbol-basis ${bpClass(heroBp)}`}>{bp(heroBp)}</span>}
+        {heroBp != null && <span className={`sticky-symbol-basis ${bpClass(heroBp)}`}>{about ? aboutPct(heroBp) : bp(heroBp)}</span>}
       </div>
       {activeRow?.cashLastUsd != null && activeRow?.onchainMidUsd != null && (
         <div className="sticky-symbol-detail">
           <span className="gap-price-pair">
-            <span className="gap-detail-label">cash</span> {usd(activeRow.cashLastUsd)}
+            <span className="gap-detail-label">{about ? 'overnight' : 'cash'}</span> {usd(refUsd)}
           </span>
           {' → '}
           <span className="gap-price-pair">

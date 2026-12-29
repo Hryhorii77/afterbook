@@ -1,6 +1,7 @@
 import type { TapeResult, TapeRow } from './tape';
 import { AUTO_PICK_HOLD } from '../agent/limits';
 import { splitByLiquidity } from './liquidity';
+import { nightReference } from './realPrice';
 
 export interface TodaySnapshot {
   sessionLabel: string;
@@ -28,8 +29,18 @@ export interface TodayReference {
   cashUsd: number | null;
   /** Ends "the cash …": "price", "close", "after-hours price", "pre-market price". */
   word: string;
-  /** The cash card's label: "Cash price", "Cash close", "Cash after-hours", "Cash pre-market". */
+  /** The cash card's label: "Cash price", "Cash close", "Cash after-hours", "Cash pre-market"; "Overnight price". */
   cardLabel: string;
+  /** Against Chainlink's night price (shownReference only): the gap is approximate and must be shown as "about". */
+  about?: boolean;
+}
+
+/** What a page shows a stock's gap against: Chainlink's price at night when there is a newer one, else todayReference. For
+ *  screens, cards and shared sentences only. The trade plan, agent trades and rules keep todayReference: their limits are
+ *  exact, and their past gaps are measured from the close (2026-12-29). */
+export function shownReference(row: TapeRow, session: Pick<TapeResult['session'], 'state'>): TodayReference {
+  const night = nightReference(row, session.state);
+  return night ? { bp: night.bp, cashUsd: night.usd, word: 'overnight price', cardLabel: 'Overnight price', about: true } : todayReference(row, session);
 }
 
 export function todayReference(row: TapeRow, session: Pick<TapeResult['session'], 'state'>): TodayReference {
@@ -52,7 +63,7 @@ function pickHeadline(rows: TapeRow[], session: Pick<TapeResult['session'], 'sta
   let best: TapeRow | null = null;
   let bestAbs = -1;
   for (const row of rows) {
-    const b = todayReference(row, session).bp;
+    const b = shownReference(row, session).bp;
     if (b == null) continue;
     const abs = Math.abs(b);
     if (abs > bestAbs) {
@@ -67,7 +78,7 @@ export function buildTodaySnapshot(tape: Pick<TapeResult, 'rows' | 'session'>): 
   const marketOpen = tape.session.state === 'open';
   const { liquid, thin } = splitByLiquidity(tape.rows);
 
-  // The same reference the homepage's gap-hero uses (todayReference), so a screenshot of / and a
+  // The same reference the homepage's gap-hero uses (shownReference), so a screenshot of / and a
   // screenshot of /today never disagree about the same instant.
   // New listings held out of automatic picks (AUTO_PICK_HOLD) never lead the page: a day-two IPO with moving depth
   // shouldn't be the first thing people see (owner, 2026-11-20). This also sets the home card's and the tape's

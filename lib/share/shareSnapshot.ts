@@ -6,7 +6,7 @@ import { getStock } from '../stocks/tokens';
 import { marketState, withoutPrice } from '../market/liquidity';
 import { parseSpec, formatSpec, basketGapBp, basketReferenceLabel } from '../build/customBasket';
 import { getBasketCost } from '../build/basketCost';
-import { buildTodaySnapshot, todayReference } from '../market/todaySnapshot';
+import { buildTodaySnapshot, shownReference } from '../market/todaySnapshot';
 import { stockShareText, todayShareText, basketShareText } from './shareText';
 import type { CardSpec } from './cardUrl';
 import { getBorrowSummary } from '../lending/liquidationRisk';
@@ -74,10 +74,10 @@ export async function createShareSnapshot(card: CardSpec): Promise<{ id: string;
     text = stockShareText(tape.rows.find((r) => r.symbol === card.sym), tape);
   } else if (card.page === 'today') {
     const row = (card.sym && tape.rows.find((r) => r.symbol === card.sym)) || buildTodaySnapshot(tape).headline;
-    const ref = row ? todayReference(row, tape.session) : null;
+    const ref = row ? shownReference(row, tape.session) : null;
     if (!row || !ref || ref.bp == null) return null;
     stored = { page: 'today', sym: row.symbol };
-    text = todayShareText(row.symbol, ref.bp, ref.word);
+    text = todayShareText(row.symbol, ref.bp, ref.word, ref.about);
   } else if (card.page === 'build') {
     const legs = parseSpec(card.spec)!;
     const cost = await getBasketCost(legs).catch(() => null);

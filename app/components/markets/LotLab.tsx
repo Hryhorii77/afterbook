@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { isFund, poolVenue, type CbStock } from '@/lib/stocks/tokens';
 import { noMarketText } from '@/lib/market/liquidity';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
+import { nightReference } from '@/lib/market/realPrice';
 import { bp, usd, usdCompact } from '@/lib/format';
 import { computeCashAndCarryEdge } from '@/lib/market/arb';
 import { computeInRangeProbabilityPct, solveImpliedHorizonDays } from '@/lib/market/volatilityMath';
@@ -267,6 +268,11 @@ export function LotLab({ tape, symbol, setSymbolAndUrl, activeRow, activeStock, 
             />
           )}
 
+          {lotLabTab === 'carry' && nightReference(activeRow, tape.session.state) && (
+            <p className="geo-note">
+              The stock has traded since the close. This edge is still against the last close, not the overnight price shown at the top.
+            </p>
+          )}
           {lotLabTab === 'carry' && (
             <LotLabCarry
               arbEdge={arbEdge}

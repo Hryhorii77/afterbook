@@ -6,8 +6,10 @@ import type { TapeResult } from '@/lib/market/tape';
 import type { GeoInfo } from '@/lib/server/geo';
 import { STOCKS, getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
+import { nightReference } from '@/lib/market/realPrice';
+import { PriceSource } from '../ui/PriceSource';
 import { stockReference } from '@/lib/market/stockReference';
-import { bpClass, bpPct, usd } from '@/lib/format';
+import { aboutPct, bpClass, bpPct, usd } from '@/lib/format';
 import { heroGapBp } from '@/lib/share/shareText';
 import { SwapPanel } from '../swap/SwapPanel';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
@@ -158,7 +160,7 @@ export default function TradeHome({
                       </td>
                       <td className="num">{usd(r.onchainMidUsd)}</td>
                       <td className="num col-ref">{usd(rr.usd)}</td>
-                      <td className={`num ${gapClass(g)}`}>{bpPct(g)}</td>
+                      <td className={`num ${gapClass(g)}`}>{rr.kind === 'overnight' ? aboutPct(g) : bpPct(g)}</td>
                       <td className="trade-top-action">
                         <button type="button" className="btn btn-secondary" onClick={() => buy(r.symbol)} aria-label={text.buyStock(r.cashTicker)}>
                           {text.buy}
@@ -171,8 +173,10 @@ export default function TradeHome({
             </table>
             <p className="trade-top-foot">
               {text.gapNote}
+              {top.some((r) => nightReference(r, state)) && <> {text.nightNote}</>}
               {top.some((r) => AUTO_PICK_HOLD[r.symbol]) && <> {text.settlingNote}</>}
             </p>
+            <PriceSource rows={top} state={state} text={strings.priceSource} lang={lang} />
             <Link href="/markets" className="page-link">
               {text.seeAll(STOCKS.length)}
               <span className="arrow">→</span>
@@ -266,7 +270,7 @@ export default function TradeHome({
                 </div>
                 <div>
                   <dt>{text.gap}</dt>
-                  <dd className={gapClass(gap)}>{bpPct(gap)}</dd>
+                  <dd className={gapClass(gap)}>{ref?.kind === 'overnight' ? aboutPct(gap) : bpPct(gap)}</dd>
                 </div>
               </dl>
 

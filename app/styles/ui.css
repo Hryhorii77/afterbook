@@ -85,6 +85,11 @@ header.top {
 .page-link .arrow-back { margin-left: 0; margin-right: 10px; }
 /* The "↗" after an outside link: a non-breaking space keeps it on the text's line, this adds air. */
 .ext-arrow { margin-left: 3px; }
+/* "Where is this price from?" (PriceSource.tsx), under Simple's price check and beside Pro's gaps. */
+.price-source { margin: 4px 0; font-size: 14px; color: var(--info); }
+.price-source summary { cursor: pointer; width: fit-content; min-height: 44px; display: flex; align-items: center; text-decoration: underline; text-underline-offset: 3px; }
+.price-source summary::-webkit-details-marker { display: none; }
+.price-source p { margin: 0 0 8px; line-height: 1.5; font-size: 14px; }
 .page-link:hover .arrow-back, .page-link:focus-visible .arrow-back { transform: none; }
 
 section.panel {

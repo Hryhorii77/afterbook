@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
+import { sourcesDiffer } from '@/lib/market/realPrice';
 import type { ChartRange } from '@/lib/market/priceChart';
 import { TAPE_DELAYED_AFTER_MS } from '../markets/Tape';
 import { sessionClose } from '@/lib/market/marketClock';
@@ -16,6 +17,7 @@ import type { Lang } from '@/lib/i18n/lang';
 import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
 import { SymbolTile } from '../ui/SymbolTile';
+import { PriceSource } from '../ui/PriceSource';
 import { EligibilityText } from '../ui/EligibilityText';
 import { useTrend } from '../markets/useMarketData';
 import { useTokenBalance } from '../swap/useSwapWallet';
@@ -192,6 +194,8 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
   const change = lines?.[range].changePct;
   const check = delayed ? null : priceCheck(row, state);
   const own = held !== undefined && held > BigInt(0) ? sharesOf(held, stock, row) : null;
+  /** Against Chainlink's night price: every amount is "about". */
+  const night = check?.kind === 'overnight';
   const cents = Math.abs(check?.cents ?? 0);
   const amount = cents < 100 ? text.check.cents(cents) : usd(cents / 100);
 
@@ -222,7 +226,8 @@ function StockAndTrade({ stock, row, tape, delayed, region, wantedSide, wide, on
             <PriceChart line={lines?.[range]} failed={failed} range={range} onRange={setRange} name={name} live={price} />
             <div className="simple-check" data-verdict={check?.verdict ?? 'none'}>
               <h3>{text.check.title[check?.verdict ?? 'none']}</h3>
-              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same : check.cents > 0 ? text.check.more(amount) : text.check.less(amount)}` : delayed ? text.delayed : price == null ? text.check.noPrice : text.check.none}</p>
+              <p>{check ? `${text.check.ref[check.kind](usd(check.refUsd))} ${check.cents === 0 ? text.check.same(night) : check.cents > 0 ? text.check.more(amount, night) : text.check.less(amount, night)}` : delayed ? text.delayed : price == null ? text.check.noPrice : sourcesDiffer(row, state) ? text.check.differ : text.check.none}</p>
+              <PriceSource rows={[row]} state={state} text={t.priceSource} lang={lang} />
             </div>
           </>
         )}

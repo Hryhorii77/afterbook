@@ -4,15 +4,16 @@
 // Moved out of HomeClient.tsx (2026-10-29) unchanged; HomeClient owns the state and passes it in.
 import { useEffect, useState } from 'react';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
+import type { ShownRow } from '@/lib/market/realPrice';
 import { NO_MARKET_LABEL } from '@/lib/market/liquidity';
-import { bp, bpClass, usd, usdCompact } from '@/lib/format';
+import { aboutPct, bp, bpClass, usd, usdCompact } from '@/lib/format';
 import { SymbolTile } from '../ui/SymbolTile';
 import { MiniSpark, sparkSummary } from './MiniSpark';
 
 export type SortKey = 'symbol' | 'cashLastUsd' | 'onchainMidUsd' | 'basisBp' | 'depthUsd';
 export type SortState = { key: SortKey; dir: 'asc' | 'desc' } | null;
 
-export function sortRows(rows: TapeRow[], sort: SortState): TapeRow[] {
+export function sortRows<T extends TapeRow>(rows: T[], sort: SortState): T[] {
   if (!sort) return rows;
   const { key, dir } = sort;
   const factor = dir === 'asc' ? 1 : -1;
@@ -173,7 +174,7 @@ export function TapeRows({
   onSelect,
   trend,
 }: {
-  rows: TapeRow[];
+  rows: ShownRow[];
   activeSymbol: string;
   onSelect: (symbol: string) => void;
   trend: TrendData | null;
@@ -211,7 +212,7 @@ export function TapeRows({
           </td>
           <td>{row.noMarket ? <span className="no-market">{NO_MARKET_LABEL}</span> : usd(row.onchainMidUsd)}</td>
           <td className={`basis-cell ${bpClass(row.basisBp)}`}>
-            {bp(row.basisBp)}
+            {row.night ? aboutPct(row.basisBp) : bp(row.basisBp)}
           </td>
           <td className="depth-cell">
             <div className="depth-cell-inner">
@@ -250,7 +251,7 @@ export function TapeCards({
   onSelect,
   trend,
 }: {
-  rows: TapeRow[];
+  rows: ShownRow[];
   activeSymbol: string;
   onSelect: (symbol: string) => void;
   trend: TrendData | null;
@@ -275,7 +276,7 @@ export function TapeCards({
                   <span className="symbol">{row.symbol}</span>
                 </span>
                 <span className={`tape-card-basis ${bpClass(row.basisBp)}`}>
-                  {bp(row.basisBp)}
+                  {row.night ? aboutPct(row.basisBp) : bp(row.basisBp)}
                 </span>
               </div>
               <div className="tape-card-name">
@@ -283,7 +284,7 @@ export function TapeCards({
                 {earningsSoon && <span className="earnings-tag">Earnings in {daysUntil(row.nextEarningsDate!)}d{row.earningsCheckedOn ? '' : ', unconfirmed'}</span>}
               </div>
               <div className="tape-card-prices">
-                {usd(row.cashLastUsd)} cash{row.cashStale && <span className="stale-tag">STALE</span>} → {row.noMarket ? NO_MARKET_LABEL.toLowerCase() : `${usd(row.onchainMidUsd)} onchain`}
+                {usd(row.cashLastUsd)} {row.night ? 'overnight' : 'cash'}{row.cashStale && <span className="stale-tag">STALE</span>} → {row.noMarket ? NO_MARKET_LABEL.toLowerCase() : `${usd(row.onchainMidUsd)} onchain`}
               </div>
               <div className="tape-card-depth">{usdCompact(row.depthUsd)} pool liquidity</div>
             </button>

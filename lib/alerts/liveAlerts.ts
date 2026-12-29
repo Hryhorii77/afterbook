@@ -76,7 +76,7 @@ export function detectEvents(prev: AlertSnapshot | null, tape: TapeLite): { even
         events.push({
           id: `gap-${r.symbol}`,
           title: `${r.symbol} gap ${bp(r.basisBp)}`,
-          body: `Cash ${usd(r.cashLastUsd)} → Aero ${usd(r.onchainMidUsd)}`,
+          body: `${tape.session.state.startsWith('closed') ? 'Last close' : 'Cash'} ${usd(r.cashLastUsd)} → Aero ${usd(r.onchainMidUsd)}`,
           href: `/${r.symbol}`,
         });
       }
