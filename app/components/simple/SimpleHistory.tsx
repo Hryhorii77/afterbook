@@ -4,12 +4,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAccount } from 'wagmi';
-import type { TapeRow } from '@/lib/market/tape';
+import type { TapeResult, TapeRow } from '@/lib/market/tape';
+import type { CorporateAction } from '@/lib/stocks/multiplierActions';
 import { getStock } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { dayName, HISTORY_FILTERS, timeOf, tradesByDay, tradeShares, type HistoryFilter } from '@/lib/swap/history';
 import type { WalletTrade } from '@/lib/swap/profit';
-import { centsText, sharesFigure } from '@/lib/swap/simpleTrade';
+import { centsText, sharesFigure, sharesPerToken } from '@/lib/swap/simpleTrade';
 import { simpleStockPath, SIMPLE_STOCKS_PATH } from '@/lib/mode';
 import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
@@ -18,7 +19,7 @@ import { SimpleTabs } from './SimpleTabs';
 import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
 
 // Simple's History (plan task 29): the wallet's trades through Afterbook by day, and one of them (`?trade=<id>`, so the
-// phone's Back button returns to the list). Read-only: the trades are the swap log's, the tape only gives shares per token.
+// phone's Back button returns to the list). Read-only: the trades are the swap log's, the tape and `actions` (dividends and splits) only give shares per token.
 
 const rowId = (id: string) => `trade-${id}`;
 
@@ -46,12 +47,36 @@ function savePlace(place: Place | null) {
   }
 }
 
-export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
+export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; actions: readonly CorporateAction[] }) {
   const { address } = useAccount();
   const { lang, t } = useLang();
   const text = t.simple.trades;
   const { trades, complete, failed, stale, rereading, pending, reports } = useWalletTrades(address, null);
   const [hidden] = useHiddenMoney();
+  // The page came without a stock's shares per token: ask again until it is there, or its trades would miss their shares all visit.
+  const [readLater, setReadLater] = useState<Record<string, TapeRow>>({});
+  const rowOf = (symbol: string) => readLater[symbol] ?? firstRows.find((r) => r.symbol === symbol);
+  const unknown = (trades ?? []).some((x) => {
+    const row = rowOf(x.symbol);
+    return x.tokens && getStock(x.symbol) && (!row || sharesPerToken(row) === null);
+  });
+  useEffect(() => {
+    if (!unknown) return;
+    let off = false;
+    const load = async () => {
+      const res = await fetch('/api/tape').catch(() => null);
+      const next = res?.ok ? ((await res.json().catch(() => null)) as TapeResult | null) : null;
+      if (off || !Array.isArray(next?.rows)) return;
+      const known = next.rows.filter((r) => sharesPerToken(r) !== null);
+      setReadLater((before) => ({ ...before, ...Object.fromEntries(known.map((r) => [r.symbol, r])) }));
+    };
+    void load();
+    const id = setInterval(load, 20_000);
+    return () => {
+      off = true;
+      clearInterval(id);
+    };
+  }, [unknown]);
   const wanted = useSearchParams().get('trade');
   const shown = trades?.find((x) => x.id === wanted);
   const shownId = shown?.id;
@@ -81,7 +106,10 @@ export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
     savePlace(null);
   }, [shownId, loaded]);
   useEffect(() => {
-    const moved = () => void (closing.current = false);
+    const moved = () => {
+      closing.current = false;
+      opening.current = false; // Back before the trade was drawn: nothing else would clear it
+    };
     window.addEventListener('popstate', moved);
     return () => window.removeEventListener('popstate', moved);
   }, []);
@@ -109,7 +137,7 @@ export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
   };
   const about = (trade: WalletTrade) => {
     const stock = getStock(trade.symbol);
-    return { stock, name: stock ? simpleName(stock) : trade.symbol, per: tradeShares(trade, stock, rows.find((r) => r.symbol === trade.symbol)) };
+    return { stock, name: stock ? simpleName(stock) : trade.symbol, per: tradeShares(trade, stock, rowOf(trade.symbol), actions) };
   };
 
   if (shown) {
@@ -157,7 +185,9 @@ export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
 
   const days = tradesByDay(trades ?? [], filter);
   // One made in this tab, still being reported or read back.
-  const late = reports.open > 0 || (rereading && trades?.length === 0);
+  const late = reports.open > reports.missed.length || (rereading && trades?.length === 0);
+  /** One made in this tab whose report failed for good, and still isn't in the list. */
+  const missed = reports.missed.some((hash) => !trades?.some((x) => x.hash === hash));
   return (
     <main className="simple-history" lang={lang}>
       <h1>{t.simple.history}</h1>
@@ -167,7 +197,7 @@ export function SimpleHistory({ rows }: { rows: TapeRow[] }) {
         </p>
       ) : (
         <>
-          {stale ? <p className="geo-note">{text.stale}</p> : late && <p className="geo-note">{text.late}</p>}
+          {stale ? <p className="geo-note">{text.stale}</p> : late ? <p className="geo-note">{text.late}</p> : missed && <p className="geo-note">{text.missed}</p>}
           {trades.length > 0 && (
             <div className="simple-choices" role="group" aria-label={text.show}>
               {HISTORY_FILTERS.map((f) => (

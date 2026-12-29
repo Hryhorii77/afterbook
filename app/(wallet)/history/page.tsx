@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getTape } from '@/lib/market/tape';
+import { getMultiplierHistory } from '@/lib/stocks/multiplierHistory';
 import { getGeoInfo } from '@/lib/server/geo';
 import { HISTORY_PATH, MODE_COOKIE, parseMode, simpleRegion, switchTarget } from '@/lib/mode';
 import { ModeSync } from '@/app/components/layout/Mode';
@@ -14,11 +15,11 @@ export const metadata: Metadata = { title: 'History — Afterbook', robots: { in
 export default async function HistoryPage() {
   const mode = parseMode((await cookies()).get(MODE_COOKIE)?.value);
   if (mode !== 'simple') redirect(switchTarget(HISTORY_PATH));
-  const [tape, geo] = await Promise.all([getTape(), getGeoInfo()]);
+  const [tape, geo, { actions }] = await Promise.all([getTape(), getGeoInfo(), getMultiplierHistory()]);
   return (
     <>
       <ModeSync mode={mode} />
-      <SimpleHome region={simpleRegion(geo)} initialTape={tape} history />
+      <SimpleHome region={simpleRegion(geo)} initialTape={tape} history={actions} />
     </>
   );
 }

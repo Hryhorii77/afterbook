@@ -14,13 +14,14 @@ export async function api<T>(path: string, init?: { body: unknown }): Promise<T>
 }
 
 // This tab's reports, from every panel, for Simple's Home. `open`: swaps not known to be in the log, still being reported or
-// given up on. `logged`: how many got there. Kept outside the pages: someone can open Home before a report is through.
+// given up on. `missed`: the ones given up on. `logged`: how many got there. Kept outside the pages: someone can open Home before a report is through.
 const open = new Set<string>();
+const missed = new Set<string>();
 let logged = 0;
-let reports = { open: 0, logged: 0 };
+let reports: { open: number; missed: readonly string[]; logged: number } = { open: 0, missed: [], logged: 0 };
 const listeners = new Set<() => void>();
 function tellReports() {
-  reports = { open: open.size, logged };
+  reports = { open: open.size, missed: [...missed], logged };
   listeners.forEach((heard) => heard());
 }
 export const swapReports = {
@@ -46,6 +47,8 @@ export async function logSwapHash(hash: string) {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
+  missed.add(hash);
+  tellReports();
 }
 
 // KyberSwap's venue ids ("aerodrome-cl-3", "sectorone-v20") as names a trader recognises.

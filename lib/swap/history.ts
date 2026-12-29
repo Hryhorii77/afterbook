@@ -2,7 +2,8 @@ import type { CbStock } from '@/lib/stocks/tokens';
 import type { TapeRow } from '@/lib/market/tape';
 import type { Lang } from '@/lib/i18n/lang';
 import type { WalletTrade } from './profit';
-import { sharesOf } from './simpleTrade';
+import { classifyAction, type CorporateAction } from '@/lib/stocks/multiplierActions';
+import { sharesPerToken } from './simpleTrade';
 
 // Simple's History page (plan task 29): a wallet's trades through Afterbook, by day. Display only. Pure.
 
@@ -40,9 +41,16 @@ export function tradesByDay(trades: readonly WalletTrade[], filter: HistoryFilte
   return [...days].map(([day, list]) => ({ day, trades: list }));
 }
 
-/** A trade's shares and the dollars per share, both in today's shares (after a split one token is several). Null, never a
- *  guess, when the log has no tokens for it or shares per token isn't known. */
-export function tradeShares(trade: Pick<WalletTrade, 'tokens' | 'usd'>, stock: Pick<CbStock, 'decimals'> | undefined, row: TapeRow | undefined): { shares: number; perShare: number } | null {
-  const shares = trade.tokens && stock && row ? sharesOf(trade.tokens, stock, row) : null;
+/**
+ * A trade's shares and the dollars per share. Null, never a guess, when the log has no tokens for it or shares per token
+ * isn't known. A split since the trade counts, as on Home (one token is then several shares); a dividend since doesn't:
+ * it raises shares per token a little, and would make a finished trade look bigger than it was.
+ */
+export function tradeShares(trade: Pick<WalletTrade, 'tokens' | 'usd' | 'at'>, stock: Pick<CbStock, 'decimals' | 'symbol'> | undefined, row: TapeRow | undefined, actions: readonly CorporateAction[]): { shares: number; perShare: number } | null {
+  if (!trade.tokens || !stock) return null;
+  const since = actions.filter((a) => a.symbol === stock.symbol && a.atMs > trade.at).sort((a, b) => a.atMs - b.atMs).map(classifyAction);
+  let per = since.length ? since[0].from : row ? sharesPerToken(row) : null;
+  for (const { kind, from, to } of since) if (kind !== 'dividend') per = per && from && (per * to) / from;
+  const shares = per && (Number(trade.tokens) / 10 ** stock.decimals) * per;
   return shares ? { shares, perShare: trade.usd / shares } : null;
 }

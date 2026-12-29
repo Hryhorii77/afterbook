@@ -66,6 +66,7 @@ export const en = {
       unread: 'Your trades can’t be read right now. Trying again.',
       stale: 'New trades can’t be read right now. Trying again.',
       late: 'A trade you just made may not be here yet.',
+      missed: 'A trade made in this tab may be missing from this list.',
       got: 'You got',
       sold: 'You sold',
       perShare: 'Price per share',

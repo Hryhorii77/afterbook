@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getStock } from '../lib/stocks/tokens';
+import type { CorporateAction } from '../lib/stocks/multiplierActions';
 import type { TapeRow } from '../lib/market/tape';
 import type { WalletTrade } from '../lib/swap/profit';
 import { dayKey, dayName, timeOf, tradesByDay, tradeShares } from '../lib/swap/history';
@@ -58,14 +59,29 @@ describe('the list', () => {
 describe('shares and the price of one', () => {
   const row = (symbol: string, more: Partial<TapeRow> = {}) => ({ symbol, multiplier: 1, ...more }) as TapeRow;
   it('a split stock counts shares, not tokens (SNDKc, 8 for 1)', () => {
-    const s = tradeShares({ tokens: '10000000', usd: 80 }, getStock('SNDKc'), row('SNDKc', { multiplier: 8 }))!;
+    const s = tradeShares({ tokens: '10000000', usd: 80, at: 0 }, getStock('SNDKc'), row('SNDKc', { multiplier: 8 }), [])!;
     expect([s.shares, s.perShare].map((n) => +n.toFixed(8))).toEqual([0.8, 100]);
   });
   it('nothing, rather than a guess, without the tokens, the stock, its row or its shares per token', () => {
     const stock = getStock('NVDAc');
-    expect(tradeShares({ tokens: '10000000', usd: 14 }, stock, row('NVDAc'))).toEqual({ shares: 0.1, perShare: 140 });
+    expect(tradeShares({ tokens: '10000000', usd: 14, at: 0 }, stock, row('NVDAc'), [])).toEqual({ shares: 0.1, perShare: 140 });
     for (const [tokens, s, r] of [[null, stock, row('NVDAc')], ['0', stock, row('NVDAc')], ['1', undefined, row('X')], ['1', stock, undefined], ['1', stock, row('NVDAc', { multiplierRead: false })]] as const) {
-      expect(tradeShares({ tokens, usd: 14 }, s, r)).toBeNull();
+      expect(tradeShares({ tokens, usd: 14, at: 0 }, s, r, [])).toBeNull();
     }
+  });
+  it('a dividend after a trade leaves it as it was; a split after it counts', () => {
+    const raw = (n: number) => String(BigInt(Math.round(n * 1e9)) * BigInt(1e9));
+    const act = (symbol: string, atMs: number, from: number | null, to: number) => ({ symbol, atMs, fromRaw: from === null ? null : raw(from), toRaw: raw(to), block: '1', tx: '0x', logIndex: 0 }) as CorporateAction;
+    const of = (when: number, actions: CorporateAction[], multiplier: number, sym = 'NVDAc') => tradeShares({ tokens: '50000000', usd: 100, at: when }, getStock(sym), row(sym, { multiplier }), actions)?.shares;
+    const dividend = act('NVDAc', 100, 1, 1.02);
+    expect(of(50, [dividend], 1.02)).toBeCloseTo(0.5, 10); // bought before it
+    expect(of(150, [dividend], 1.02)).toBeCloseTo(0.51, 10); // after it
+    expect(of(50, [act('AAPLc', 100, 1, 1.02)], 1)).toBeCloseTo(0.5, 10); // another stock's
+    // A dividend, a 4-for-1 split, a dividend, given in any order.
+    const all = [act('NVDAc', 300, 4.08, 4.1), dividend, act('NVDAc', 200, 1.02, 4.08)];
+    expect(of(50, all, 4.1)).toBeCloseTo(2, 10);
+    expect(of(150, all, 4.1)).toBeCloseTo(2.04, 10);
+    expect(of(350, all, 4.1)).toBeCloseTo(2.05, 10);
+    expect(of(50, [act('NVDAc', 100, null, 1.02)], 1.02)).toBeUndefined(); // the value before it is not known
   });
 });
