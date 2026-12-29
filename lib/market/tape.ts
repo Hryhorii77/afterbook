@@ -103,6 +103,8 @@ let cache: CacheEntry | null = null;
 interface CashPrice {
   price: number;
   asOfMs: number;
+  /** The day's official opening price (the day bar's, so not with `extended`). The night log reads it. */
+  openUsd: number | null;
   /** Live extended-hours prints, when Yahoo has them — same response as
    *  the regular fields above, just two more fields off the same fetch.
    *  Only trusted when the app's own session clock says we're actually
@@ -168,6 +170,7 @@ export async function fetchCashPrice(ticker: string, extended = false): Promise<
         return {
           price,
           asOfMs: asOf * 1000,
+          openUsd: extended ? null : numOrNull(json.chart.result[0].indicators?.quote?.[0]?.open?.at?.(-1)),
           preMarketPrice,
           preMarketAsOfMs: preMarketPrice != null && preMarketTime != null ? preMarketTime * 1000 : null,
           postMarketPrice,
