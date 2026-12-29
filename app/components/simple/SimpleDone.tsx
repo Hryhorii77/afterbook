@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { CbStock } from '@/lib/stocks/tokens';
 import type { TapeRow } from '@/lib/market/tape';
 import type { SwapSide } from '@/lib/swap/swap';
-import { centsText, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
+import { centsText, sharePrice, sharesFigure, sharesOf, tradeCents } from '@/lib/swap/simpleTrade';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
@@ -71,7 +71,7 @@ export function SimpleDone({ trade, stock, row, delayed, onAgain }: { trade: Fin
       <h2 id="simple-trade-title" ref={title} tabIndex={-1}>
         {trade.side === 'buy' ? text.yours(name) : text.sold(name)}
       </h2>
-      <p>{trade.side === 'buy' ? (trade.fair ? text.boughtFair : text.bought)(usd(trade.usd)) : text.got(centsText(trade.usd))}</p>
+      <p>{trade.side === 'buy' ? (trade.fair ? text.boughtFair : text.bought)(usd(trade.usd)) : text.got(tradeCents(trade.usd))}</p>
       <dl className="simple-facts">
         {(own !== null || (reading && !settled)) && (
           <div>

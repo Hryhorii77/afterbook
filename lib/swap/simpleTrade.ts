@@ -82,7 +82,7 @@ export function sharesFigure(n: number): string {
   return (Math.floor(n * scale * (1 + 1e-12)) / scale).toLocaleString('en-US', { maximumFractionDigits: digits });
 }
 
-/** Money held or received, in whole cents, rounded down: Home, History and the Done screen. Under two cents it keeps two digits
+/** Money held, in whole cents, rounded down (what a finished trade paid or brought in is `tradeCents`). Under two cents it keeps two digits
  *  that count ("$0.015", "$0.0043"; owner, 2026-12-29: a number, not "Less than 1 cent"), down to USDC's millionth of a dollar.
  *  Amounts being typed or traded keep `dollarsOf`'s hundredths of a cent. */
 export const centsText = (n: number): string => {
@@ -93,6 +93,10 @@ export const centsText = (n: number): string => {
   // The nudge only undoes float noise, as above.
   return `$${(Math.floor(n * scale * (1 + 1e-9)) / scale).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
 };
+
+/** What a finished trade paid or brought in, on the Done screen and in History: to the nearest cent, so a sale doesn't look a cent
+ *  worse than its buy; under two cents as `centsText`. */
+export const tradeCents = (n: number): string => centsText(n >= 0.02 ? Math.round(n * 100) / 100 : n);
 
 /** Raw USDC as dollars, rounded down as `dollarsOf` does. */
 export const usdcFigure = (raw: string | bigint): string =>
