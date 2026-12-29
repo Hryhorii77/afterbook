@@ -130,3 +130,43 @@ body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
 .simple-share-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 .simple-share-ways > button:first-child { grid-column: 1 / -1; }
 @media (max-width: 420px) { .simple-share-ways { grid-template-columns: 1fr; } }
+
+/* A colour for each tab, phones only (SimpleTabs.tsx; colours in tokens.css). */
+.simple-glow { display: none; }
+@media (max-width: 900px) {
+  /* Behind the header and the page, and scrolls away with them. */
+  .simple-glow { display: block; }
+  .simple-glow span { position: absolute; z-index: -1; top: 0; left: 0; right: 0; height: 250px; pointer-events: none; background: linear-gradient(180deg, var(--top), transparent); opacity: 0; transition: opacity 0.25s ease; }
+  .simple-glow [data-tab='home'] { --top: var(--tab-home-top); height: 420px; }
+  .simple-glow [data-tab='stocks'] { --top: var(--tab-stocks-top); }
+  .simple-glow [data-tab='history'] { --top: var(--tab-history-top); }
+  /* Not on the sign-up screen, nor while buying or selling and on the Done screen. */
+  body:has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) .simple-glow [data-on='true'] { opacity: 1; }
+  body:has(.simple-glow):has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) :is(.site-header, .mode-bar) { background: transparent; border-color: transparent; }
+
+  /* Text on the tab's colour, and "Fair price now" on its green: a little darker in the light theme, to stay readable (4.5:1). */
+  :root[data-theme='light'] :is(.simple-change, .simple-check h3) { --green: #166534; --red: #b91c1c; }
+
+  .tab-bar.simple-tabs {
+    left: 20px;
+    right: 20px;
+    bottom: max(20px, calc(env(safe-area-inset-bottom) + 8px));
+    height: 68px;
+    padding: 0;
+    background: var(--tab-bar-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 34px;
+    box-shadow: var(--shadow-pill);
+  }
+  .simple-tabs a { gap: 5px; border-radius: 34px; font-size: 13px; transition: color 0.25s ease; }
+  .simple-tabs a svg, .simple-tabs a[aria-current='page'] svg { padding: 0; background: none; }
+  .simple-tabs a[aria-current='page'] { color: var(--tab); }
+  .simple-tabs [data-tab='home'] { --tab: var(--tab-home); }
+  .simple-tabs [data-tab='stocks'] { --tab: var(--tab-stocks); }
+  .simple-tabs [data-tab='history'] { --tab: var(--tab-history); }
+  /* One stock, one trade and the sign-up screen have their own way back or on. */
+  body:has(.simple-start, .simple-one, .simple-market:is([data-screen='stock'], [data-screen='trade'])) .simple-tabs { display: none; }
+  /* The room kept under the page and under a notification: this bar stands 20px up. */
+  :root:has(.simple-tabs):not(:has(.simple-start, .simple-one, .simple-market:is([data-screen='stock'], [data-screen='trade']))) { --tab-bar-h: 88px; }
+}
+@media (prefers-reduced-motion: reduce) { .simple-glow span, .simple-tabs a { transition: none; } }

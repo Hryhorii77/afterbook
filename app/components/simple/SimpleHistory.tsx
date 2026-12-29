@@ -18,7 +18,6 @@ import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
 import { SymbolTile } from '../ui/SymbolTile';
 import { ShareSale } from './ShareSale';
-import { SimpleTabs } from './SimpleTabs';
 import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
 
 const SHORT_KEY = 'afterbook-short';
@@ -315,7 +314,6 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
           </p>
         </>
       )}
-      <SimpleTabs current="history" />
     </main>
   );
 }

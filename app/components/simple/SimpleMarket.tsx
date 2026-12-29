@@ -24,7 +24,6 @@ import { useTokenBalance } from '../swap/useSwapWallet';
 import { moveClass, PriceChart, signedPct, useChartLines } from './PriceChart';
 import { SimpleMoney } from './SimpleMoney';
 import { SimpleSwap } from './SimpleSwap';
-import { SimpleTabs } from './SimpleTabs';
 
 // Simple's screens (plan tasks 8 and 9). A phone shows one thing per screen: Home (SimpleMoney.tsx) on `/`, the list on
 // /simple/stocks, a stock on /simple/<SYMBOL>, and buying or selling it on the same address with `?do=buy` or `?do=sell`, so
@@ -161,7 +160,6 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
       ) : (
         shown && <p className="geo-note simple-stock">{text.noPrices}</p>
       )}
-      {(screen === 'home' || screen === 'list') && <SimpleTabs current={screen === 'home' ? 'home' : 'stocks'} />}
     </main>
   );
 }
