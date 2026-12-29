@@ -133,6 +133,25 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
       </div>
       {adding && region === 'ok' && address && <AddUsdc address={address} refetch={reread} feeShort={false} title={text.add} />}
 
+      <h2>{text.ready}</h2>
+      <ul>
+        <li className="simple-coin">
+          <span className="simple-list-name">
+            USDC
+          </span>
+          <span className="simple-list-price">{usdc === undefined ? '…' : show(centsText(Number(usdc) / 1e6))}</span>
+        </li>
+        {hasEth && (
+          <li className="simple-coin">
+            <span className="simple-list-name">
+              ETH
+              <span className="simple-sub">{show(`${sharesFigure(Number(ethBalance) / 1e18)} ETH`)}</span>
+            </span>
+            <span className="simple-list-price">{ethValue === null ? '…' : show(centsText(ethValue))}</span>
+          </li>
+        )}
+      </ul>
+
       <h2>{text.stocks}</h2>
       {data === undefined && !isError ? (
         <p className="geo-note" role="status">{t.simple.loading}</p>
@@ -158,25 +177,6 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
         </ul>
       )}
       {tradesFailed ? <p className="geo-note">{text.gainUnread}</p> : trades !== null && trades.length > 0 && <p className="geo-note">{complete ? text.gainNote : text.gainPartial}</p>}
-
-      <h2>{text.ready}</h2>
-      <ul>
-        <li className="simple-coin">
-          <span className="simple-list-name">
-            USDC
-          </span>
-          <span className="simple-list-price">{usdc === undefined ? '…' : show(centsText(Number(usdc) / 1e6))}</span>
-        </li>
-        {hasEth && (
-          <li className="simple-coin">
-            <span className="simple-list-name">
-              ETH
-              <span className="simple-sub">{show(`${sharesFigure(Number(ethBalance) / 1e18)} ETH`)}</span>
-            </span>
-            <span className="simple-list-price">{ethValue === null ? '…' : show(centsText(ethValue))}</span>
-          </li>
-        )}
-      </ul>
     </section>
   );
 }

@@ -237,6 +237,10 @@
     padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
     background: var(--header-bg);
     border-top: 1px solid var(--panel-border);
+    /* Its own layer: without it iPhone Safari kept the bar in place but stopped drawing it after a swipe back
+       (iOS 27 simulator, 2026-12-29: gone after 26 of 28 swipes; none with it). */
+    transform: translateZ(0);
+    will-change: transform;
   }
   .tab-bar a {
     flex: 1 1 0;
@@ -253,8 +257,10 @@
     color: var(--text-dim);
     text-decoration: none;
   }
-  .tab-bar a[aria-current='page'] { color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
-  .tab-bar a:hover { color: var(--text); }
+  /* The current tab: a small pill behind the icon only (owner, 2026-12-29). */
+  .tab-bar svg { box-sizing: content-box; padding: 3px 15px; border-radius: 999px; }
+  .tab-bar a[aria-current='page'] { color: var(--accent); }
+  .tab-bar a[aria-current='page'] svg { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   /* Room under the last thing on the page, so the bar never covers it. */
   body { padding-bottom: calc(var(--tab-bar-h) + env(safe-area-inset-bottom)); }
 }
@@ -399,7 +405,9 @@
 .wallet-disconnect:hover .wallet-disconnect-label { color: var(--red); }
 .wallet-disconnect-note { font-size: 12.5px; color: var(--text-dimmer); }
 @media (max-width: 640px) {
-  .wallet-panel { position: fixed; top: 64px; right: 12px; }
+  /* From the header, which scrolls away here: fixed, it stayed over the page while scrolling (2026-12-29). */
+  .wallet-wrap { position: static; }
+  .wallet-panel { top: calc(100% + 4px); right: 12px; }
 }
 
 footer {

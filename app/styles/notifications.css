@@ -122,8 +122,10 @@
 /* Above the tab bar: some toasts stay until dismissed (2026-12-24). */
 @media (max-width: 900px) {
   .toaster { bottom: calc(var(--tab-bar-h) + 12px + env(safe-area-inset-bottom)); }
+  /* From the header, which scrolls away here: fixed, the panel stayed over half the page while scrolling (2026-12-29). */
+  .bell-wrap { position: static; }
+  .bell-panel { position: absolute; top: calc(100% + 4px); right: 12px; }
 }
 @media (max-width: 640px) {
-  .bell-panel { top: 64px; right: 12px; }
   .toaster { left: 16px; right: 16px; width: auto; }
 }
