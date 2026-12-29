@@ -121,3 +121,12 @@ body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
 .simple-one h1:focus { outline: none; }
 .simple-one .simple-facts { margin: 24px 0 8px; padding: 4px 16px; border-radius: 16px; background: var(--inset); border: 1px solid var(--panel-border); }
 .simple-one .simple-wide-btn { margin-top: 8px; white-space: nowrap; }
+/* A sale's Share (ShareSale.tsx). */
+.simple-share-box { margin: 12px 0; }
+.simple-share-picture { display: grid; place-items: center; aspect-ratio: 1200 / 630; overflow: hidden; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--inset); color: var(--text-dim); font-size: 14px; }
+.simple-share-picture img { display: block; width: 100%; height: auto; }
+.simple-share-dollars { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
+.simple-share-dollars input { width: 20px; height: 20px; }
+.simple-share-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.simple-share-ways > button:first-child { grid-column: 1 / -1; }
+@media (max-width: 420px) { .simple-share-ways { grid-template-columns: 1fr; } }

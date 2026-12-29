@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { isAddress } from 'viem';
 import { redis } from '../server/redis';
 import { SHARE_SNAPSHOT_TTL_S } from '../legal/retention';
 import { getTape, type TapeResult } from '../market/tape';
@@ -13,6 +14,8 @@ import { getBorrowSummary } from '../lending/liquidationRisk';
 import { borrowShareText, type BorrowSummary } from '../lending/borrowSummary';
 import { getMemeRow, type MemeRow } from '../memes/memestocks';
 import { memeShareText } from '../memes/memeFormat';
+import { saleResults } from '../swap/profit';
+import { walletTrades } from '../swap/swapLog';
 
 // One share = one frozen moment. When someone clicks Share, the server reads the tape once, writes
 // the post's sentence from it and keeps it under the share's id (the `s` in the link) for 30 days;
@@ -35,6 +38,29 @@ export interface ShareSnapshot {
   /** The meme's row as it was at share time (meme cards only). */
   meme?: MemeRow;
   text: string;
+}
+
+/** A shared sale (2026-12-30): the stock and its result, and nothing that leads to the person: no wallet, transaction or time of the
+ *  trade. `gainUsd` is kept only when they turned dollars on. */
+export interface SaleShare {
+  card: { page: 'sale'; sym: string };
+  takenAt: number;
+  sale: { gainPct: number; gainUsd?: number };
+}
+
+/** The browser names a sale; its result is worked out here from the swap log. Null when it isn't known. */
+export async function createSaleShare(input: unknown): Promise<{ id: string; gainPct: number; gainUsd?: number } | null> {
+  const { address, trade, dollars } = (input ?? {}) as Record<string, unknown>;
+  if (!redis || typeof address !== 'string' || !isAddress(address, { strict: false }) || typeof trade !== 'string') return null;
+  const log = await walletTrades(address);
+  const sold = log?.complete ? log.trades.find((t) => t.id === trade) : undefined;
+  const result = sold && getStock(sold.symbol) && saleResults(log!.trades.filter((t) => t.symbol === sold.symbol)).get(sold.id);
+  if (!sold || !result) return null;
+  const sale = { gainPct: result.gainPct, ...(dollars === true && Math.abs(result.gainUsd) >= 0.005 && { gainUsd: result.gainUsd }) };
+  const id = randomBytes(8).toString('hex');
+  const share: SaleShare = { card: { page: 'sale', sym: sold.symbol }, takenAt: Date.now(), sale };
+  await redis.set(key(id), share, { ex: TTL_SECONDS });
+  return { id, ...sale };
 }
 
 /** Validates a card request from the browser; returns the canonical spec or null. */
@@ -111,11 +137,11 @@ export async function createShareSnapshot(card: CardSpec): Promise<{ id: string;
   return { id, text };
 }
 
-export async function getShareSnapshot(id: string): Promise<ShareSnapshot | null> {
+export async function getShareSnapshot(id: string): Promise<ShareSnapshot | SaleShare | null> {
   if (!redis || !/^[a-f0-9]{16}$/.test(id)) return null;
   try {
-    const snap = await redis.get<ShareSnapshot>(key(id));
-    if (!snap) return null;
+    const snap = await redis.get<ShareSnapshot | SaleShare>(key(id));
+    if (!snap || 'sale' in snap) return snap;
     // Shared before empty pools lost their price (2026-12-23): its card must not keep showing the false gap.
     const rows = snap.tape.rows.map((r) => (r.noMarket === undefined && marketState(r) === 'none' ? withoutPrice(r) : r));
     return { ...snap, tape: { ...snap.tape, rows } };

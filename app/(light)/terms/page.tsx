@@ -222,7 +222,8 @@ export default function TermsPage() {
             Plans: saved plan links for {days(PLAN_LINK_TTL_S)} days. To write a plan&apos;s or basket&apos;s explanation, the finished plan and any
             note you add are sent to Anthropic&apos;s Claude. Stock rules are stored only in your browser.
           </li>
-          <li>Shares: the prices frozen when you click Share, for {days(SHARE_SNAPSHOT_TTL_S)} days, so the link&apos;s card matches the post.</li>
+          <li>Shares: the prices frozen when you click Share, for {days(SHARE_SNAPSHOT_TTL_S)} days, so the link&apos;s card matches the post. For a sale you share: the stock and
+            your profit or loss in percent, in dollars only if you turn them on, and never your wallet.</li>
           <li>
             Clicks out to Aerodrome: the stock, the amount shown, the venue, your country and the time, in a log of the newest{' '}
             {CLICK_LOG_MAX_ENTRIES.toLocaleString('en-US')} clicks, plus daily totals (count, amount and stock, nothing about you) kept without an
