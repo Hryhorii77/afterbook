@@ -23,26 +23,30 @@ import { useHiddenMoney, useWalletTrades } from './useWalletTrades';
 
 const SHORT_KEY = 'afterbook-short';
 const LATELY_MS = 60 * 60_000;
-/** Whether these missing tokens were first noticed within the hour. The server finds a sale nobody reported within minutes
- *  (lib/swap/siteSwapIndex.ts), so after that they were sent away or sold elsewhere. */
-function useLately(short: string): boolean {
-  const [lately, setLately] = useState(false);
+/** The stocks whose missing tokens (`shortfall`) were first noticed within the hour. The server finds a sale nobody reported within
+ *  minutes (lib/swap/siteSwapIndex.ts), so after that they were sent away or sold elsewhere. */
+function useLately(short: string): string[] {
+  const [lately, setLately] = useState('');
   // Before the screen is drawn: a result must not show for a moment first.
   useLayoutEffect(() => {
-    if (!short) return setLately(false);
+    if (!short) return setLately('');
+    const parts = short.split(',');
+    let recent = parts;
     try {
-      // Each one with its own time: another wallet's, or one seen while a new buy's balance is still on its way, must not restart it.
+      // Each stock's with its own time: another stock's or wallet's, or one seen while a new buy's balance is still on its way, must not
+      // restart it.
       const saved = JSON.parse(localStorage.getItem(SHORT_KEY) ?? '[]') as unknown;
-      const seen = Array.isArray(saved) ? (saved as [string, number][]) : [];
-      const at = seen.find((s) => s[0] === short)?.[1];
-      if (at !== undefined) return setLately(Date.now() - at < LATELY_MS);
-      localStorage.setItem(SHORT_KEY, JSON.stringify([...seen, [short, Date.now()]].slice(-20)));
+      const seen = new Map(Array.isArray(saved) ? (saved as [string, number][]) : []);
+      const now = Date.now();
+      const added = parts.filter((p) => !seen.has(p));
+      recent = parts.filter((p) => now - (seen.get(p) ?? now) < LATELY_MS);
+      if (added.length) localStorage.setItem(SHORT_KEY, JSON.stringify([...seen, ...added.map((p) => [p, now])].slice(-100)));
     } catch {
       // private mode: said on every visit
     }
-    setLately(true);
+    setLately(recent.map((p) => p.split(':')[0]).join());
   }, [short]);
-  return lately;
+  return lately ? lately.split(',') : [];
 }
 
 // Simple's History (plan task 29): the wallet's trades through Afterbook by day, and one of them (`?trade=<id>`, so the
@@ -89,13 +93,12 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   // Read again with the trades, or a buy made elsewhere would look like tokens gone.
   useEffect(() => void rereadBalances(), [trades, rereadBalances]);
   const held = new Map(traded.flatMap((stock, i) => (balances?.[i]?.status === 'success' ? [[stock.symbol, balances[i].result as bigint] as const] : [])));
-  const short = trades ? shortfall(trades, held) : '';
-  const lately = useLately(short);
+  const lately = useLately(trades ? shortfall(trades, held) : '');
   const results = useMemo(() => new Map([...new Set(trades?.map((x) => x.symbol) ?? [])].flatMap((symbol) => [...saleResults(trades!.filter((x) => x.symbol === symbol))])), [trades]);
   /** A sale's profit or loss. Null while any trade may be missing: one not in the list could change the average price paid. A balance
    *  that isn't read may be hiding one. */
   const resultOf = (trade: WalletTrade) => {
-    const missing = !complete || sending || unreported.length > 0 || !held.has(trade.symbol) || (lately && short.split(',').some((s) => s.startsWith(`${trade.symbol}:`)));
+    const missing = !complete || sending || unreported.length > 0 || !held.has(trade.symbol) || lately.includes(trade.symbol);
     return missing ? null : (results.get(trade.id) ?? null);
   };
   // Shares per token are read again with the trades (a stock can split while the page is open), and every 20 s while one a trade
@@ -299,7 +302,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
               </ul>
             </section>
           ))}
-          {trades.length > 0 && days.length === 0 && filter !== 'all' && whole && <p className="geo-note">{filter === 'sell' && lately ? text.recent : text.noneOf[filter]}</p>}
+          {trades.length > 0 && days.length === 0 && filter !== 'all' && whole && <p className="geo-note">{filter === 'sell' && lately.length > 0 ? text.recent : text.noneOf[filter]}</p>}
           {trades.length === 0 && whole && <p className="geo-note">{text.none}</p>}
           {trades.length === 0 && (
             <Link href={SIMPLE_STOCKS_PATH} className="btn">
