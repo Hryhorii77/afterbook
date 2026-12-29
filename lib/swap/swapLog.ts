@@ -21,8 +21,12 @@ import { STOCKS, USDC } from '../stocks/tokens';
 import { MAX_WALLET_TRADES, type WalletTrade } from './profit';
 
 const KEY = (id: string) => `swap:${id.toLowerCase()}`;
-const BUILT = (data: Hex) => `swapbuild:${keccak256(data)}`;
-const BUILT_TTL_S = 2 * 60 * 60;
+export const BUILT_KEY = (id: string) => `swapbuild:${id}`;
+const BUILT = (data: Hex) => BUILT_KEY(keccak256(data));
+export const BUILT_TTL_S = 2 * 60 * 60;
+/** Swaps built for the site and not logged yet (the build's hash, by when it was built), looked for onchain by
+ *  siteSwapIndex.ts in case the browser never reports them. */
+export const BUILDS_PENDING = 'swapbuild:pending';
 // Which logged swap a build was counted for, so one build can't be counted for two swaps.
 const MAX_ACCOUNTS_PER_TX = 4;
 const DONE = (hash: string) => `swapdone:${hash.toLowerCase()}`;
@@ -60,7 +64,7 @@ export async function planFills(planId: string): Promise<SwapRecord[]> {
 export type SwapSource = 'stock' | 'basket' | 'meme' | 'plan' | 'rule' | 'agent' | 'telegram' | 'x402';
 export const SWAP_SOURCES: readonly SwapSource[] = ['stock', 'basket', 'meme', 'plan', 'rule', 'agent', 'telegram', 'x402'];
 
-interface BuiltSwap {
+export interface BuiltSwap {
   account: string;
   symbol: string;
   side: 'buy' | 'sell';
@@ -77,6 +81,12 @@ interface BuiltSwap {
   /** What the build quoted and the minimum it signed (raw units of the token bought), for a receipt. */
   quotedOut?: string;
   minOut?: string;
+  /** Site builds only (2026-12-29), for siteSwapIndex.ts: the token the swap pays the account, the least of it, and when it was built. */
+  out?: string;
+  minRaw?: string;
+  builtAtMs?: number;
+  /** Put back by scripts/backfill-missed-swaps.mts from the mined call, not remembered from a build. */
+  restored?: true;
 }
 
 /** Called by /api/swap/build for every transaction it returns, so the log can tell our swaps from any
@@ -95,7 +105,18 @@ export async function rememberBuiltSwap(tx: SwapTx, account: `0x${string}`, sour
     built.tokenOut = tx.quote.meme;
   }
   try {
-    await redis.set(BUILT(tx.data), built, { ex: BUILT_TTL_S });
+    // An agent's trade has its own index (agentSwapIndex.ts).
+    const out = source === 'x402' ? undefined : (tx.quote.meme ?? (tx.quote.side === 'sell' ? USDC.address : STOCKS.find((s) => s.symbol === tx.quote.symbol)?.tokenAddress));
+    if (!out || !tx.minAmountOut) {
+      await redis.set(BUILT(tx.data), built, { ex: BUILT_TTL_S });
+      return;
+    }
+    const builtAtMs = Date.now();
+    await redis
+      .pipeline()
+      .set(BUILT(tx.data), { ...built, out, minRaw: tx.minAmountOut, builtAtMs } satisfies BuiltSwap, { ex: BUILT_TTL_S })
+      .zadd(BUILDS_PENDING, { score: builtAtMs, member: keccak256(tx.data) })
+      .exec();
   } catch (err) {
     // The log is bookkeeping, not part of the trade: a Redis outage must not stop the swap being built
     // (it did on 2026-10-18). The swap just goes unlogged.
@@ -130,6 +151,8 @@ export interface SwapRecord {
   tokens?: string;
   /** A meme bought with a stock (2026-12-28): the stock and the raw tokens spent. They leave the wallet's position. */
   paidStock?: { symbol: string; tokens: string };
+  /** Added once, later, by scripts/backfill-missed-swaps.mts: found by the Builder Code, which is public, and checked by the owner. */
+  restored?: true;
   amountOut?: string;
   quotedOut?: string;
   minOut?: string;
@@ -314,6 +337,7 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
   const swapped = swappedLogs(receipt.logs);
   const records: SwapRecord[] = [];
   let duplicate = true;
+  const counted: string[] = [];
   let reason = 'not a swap Afterbook built';
   for (const [n, call] of calls.entries()) {
     const id = direct ? h : `${h}:${n}`;
@@ -349,7 +373,10 @@ export async function logSwap(hash: Hex): Promise<LogResult> {
       }
     }
     records.push(checked.record);
+    counted.push(keccak256(checked.built));
   }
+  // No need to look for them onchain any more. Bookkeeping: left behind, they go by themselves once they expire.
+  if (counted.length) await redis.zrem(BUILDS_PENDING, ...counted).catch(() => {});
   if (!direct && records.length) await redis.set(DONE(h), records.length, { ex: TTL_S });
   return records.length ? { ok: true, records, duplicate } : { ok: false, reason };
 }
@@ -486,6 +513,7 @@ async function checkRouterCall(
       source: built.source ?? 'stock',
       tokens: (swap.side === 'buy' ? ran.returnAmount : ran.spentAmount).toString(),
       ...(swap.payWith === 'ETH' ? { payWith: 'ETH' as const } : {}),
+      ...(built.restored ? { restored: true as const } : {}),
       ...(built.planId && swap.side === 'buy' ? { planId: built.planId, amountOut: ran.returnAmount.toString(), quotedOut: built.quotedOut, minOut: built.minOut } : {}),
     },
   };

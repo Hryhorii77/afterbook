@@ -48,7 +48,8 @@ export const AGENT_SWAPS_SHOWN = 10;
 
 export function latestAgentSwaps(records: SwapRecord[], testIds: Set<string>, n = AGENT_SWAPS_SHOWN): AgentSwapRow[] {
   return records
-    .filter((r) => r.source === 'x402' && !testIds.has(r.wallet) && /^0x[0-9a-fA-F]{64}(:\d+)?$/.test(r.hash))
+    // A restored swap's source is a guess (scripts/backfill-missed-swaps.mts), and people's trades are never listed.
+    .filter((r) => r.source === 'x402' && !r.restored && !testIds.has(r.wallet) && /^0x[0-9a-fA-F]{64}(:\d+)?$/.test(r.hash))
     .sort((a, b) => b.at - a.at)
     .slice(0, n)
     .map((r) => ({ at: r.at, symbol: r.symbol, side: r.side, usd: r.usd, tx: r.hash.split(':')[0] }));

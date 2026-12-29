@@ -16,8 +16,10 @@ export async function POST(request: NextRequest) {
   if (typeof body?.hash !== 'string' || !HASH_RE.test(body.hash)) return NextResponse.json({ error: 'hash must be a transaction hash' }, { status: 400 });
   try {
     const result = await logSwap(body.hash as `0x${string}`);
-    return result.ok ? NextResponse.json({ ok: true, duplicate: result.duplicate }) : NextResponse.json({ error: result.reason }, { status: 422 });
-  } catch {
-    return NextResponse.json({ error: 'could not read the transaction yet' }, { status: 502 });
+    return result.ok ? NextResponse.json({ ok: true, duplicate: result.duplicate }) : NextResponse.json({ error: result.reason }, { status: result.reason === 'store unavailable' ? 503 : 422 });
+  } catch (err) {
+    // 502: no such transaction on Base (yet). 503: our store or node failed, which says nothing about the swap.
+    const notFound = /TransactionNotFound|TransactionReceiptNotFound|WaitForTransactionReceiptTimeout/.test(err instanceof Error ? err.name : '');
+    return NextResponse.json({ error: 'could not read the transaction yet' }, { status: notFound ? 502 : 503 });
   }
 }

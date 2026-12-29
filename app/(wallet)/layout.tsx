@@ -1,6 +1,7 @@
 import { WalletProviders } from '@/app/components/layout/WalletProviders';
 import { SiteHeader } from '@/app/components/layout/SiteHeader';
 import { TickerStrip } from '@/app/components/layout/TickerStrip';
+import { SentSwaps } from '@/app/components/swap/SentSwaps';
 import { WalletConnectButton } from '@/app/components/layout/WalletConnectButton';
 
 // Pages that trade or read a wallet (/, /markets, every stock page, /borrow, /portfolio, /build, /baskets, /memes, /plan,
@@ -10,6 +11,7 @@ export default function WalletLayout({ children }: { children: React.ReactNode }
     <WalletProviders>
       <SiteHeader wallet={<WalletConnectButton />} />
       <TickerStrip />
+      <SentSwaps />
       {children}
     </WalletProviders>
   );

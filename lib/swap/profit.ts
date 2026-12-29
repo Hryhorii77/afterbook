@@ -57,6 +57,15 @@ export function positionOf(trades: readonly WalletTrade[]): Position | null {
   return { tokens, costUsd, realizedUsd };
 }
 
+/** Whether the wallet holds less of a stock than its trades leave it with: a sale may not be in the log yet (or the tokens were
+ *  sent away). `held`: raw tokens by symbol; one that isn't read says nothing. */
+export function holdsLess(trades: readonly WalletTrade[], held: ReadonlyMap<string, bigint>): boolean {
+  return [...held].some(([symbol, tokens]) => {
+    const position = positionOf(trades.filter((t) => t.symbol === symbol));
+    return position !== null && tokens < position.tokens;
+  });
+}
+
 /** The profit or loss still open on what the wallet holds now, in dollars. Tokens it no longer has (sent away, or sold
  *  elsewhere) leave with their share of the cost, and tokens from elsewhere are left out. Null when nothing bought here is
  *  held. `tokenUsd`: a whole token's price. */

@@ -1,6 +1,7 @@
 // Browser-side helpers shared by the swap panels (SwapPanel: one stock; BasketBuyPanel: a /build
-// basket). No React and no wallet calls here: fetching our own /api/swap routes and formatting.
+// basket). No React and no wallet calls here: fetching our own /api/swap routes, reporting swaps, and formatting.
 import { formatUnits } from 'viem';
+import { forgetSent, LOST_AFTER_MS, minedAs, noteSent, sentSwaps, type SentSwap } from '@/lib/swap/sentSwaps';
 
 export async function api<T>(path: string, init?: { body: unknown }): Promise<T> {
   const res = await fetch(path, {
@@ -43,21 +44,81 @@ export function reportsOf(all: readonly SwapReport[], address: string | undefine
   return { sending: of('sending').length, missed: of('missed'), logged: of('logged').length };
 }
 
+/** 'refused': the server read the transaction and it isn't a swap to log. 'failed': that is because it reverted.
+ *  'unread': the server couldn't find it. 'later': the server or the network didn't answer. */
+type Answer = 'logged' | 'refused' | 'failed' | 'unread' | 'later';
+async function askToLog(hash: string): Promise<Answer> {
+  try {
+    const res = await fetch('/api/swap/log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hash }) });
+    if (res.ok) return 'logged';
+    if (res.status === 502) return 'unread';
+    if (res.status !== 422) return 'later';
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+    return error?.startsWith('transaction failed') ? 'failed' : 'refused';
+  } catch {
+    return 'later';
+  }
+}
+
 // Reports a confirmed swap for the metrics; retried because the server's RPC can lag the wallet's. `account`: the wallet that
-// made it, or null when its trades won't list it (a meme bought with USDC).
-export async function logSwapHash(hash: string, account: string | null | undefined) {
+// made it, or null when its trades won't list it (a meme bought with USDC). `sentAt`: an earlier page's swap (reportSentSwaps),
+// whose outcome isn't known here.
+export async function logSwapHash(hash: string, account: string | null | undefined, sentAt?: number) {
   const report = { hash, wallet: account?.toLowerCase() ?? null };
   tellReport({ ...report, state: 'sending' });
+  let answer: Answer = 'later';
   for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      await api('/api/swap/log', { body: { hash } });
+    answer = await askToLog(hash);
+    if (answer === 'logged') {
+      forgetSent(hash);
       tellReport({ ...report, state: 'logged' });
       return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 5000));
     }
+    await new Promise((r) => setTimeout(r, 5000));
   }
-  tellReport({ ...report, state: 'missed' });
+  // Never mined (sped up under another hash, or dropped): the server finds the one that was.
+  const lost = answer === 'unread' && sentAt !== undefined && Date.now() - sentAt > LOST_AFTER_MS;
+  // Anything else is tried again on the next visit.
+  if (lost || answer === 'failed' || answer === 'refused') forgetSent(hash);
+  // Nothing was traded, so nothing is missing from the list.
+  if (lost || answer === 'failed') {
+    reports = reports.filter((r) => r.hash !== hash);
+    listeners.forEach((heard) => heard());
+  } else tellReport({ ...report, state: 'missed' });
+}
+
+/** What this page sent or already took up: its own run reports it. */
+const here = new Set<string>();
+/** A wallet took a swap: kept until it is logged or known to have failed. */
+export function swapSent(swap: SentSwap) {
+  here.add(swap.id);
+  noteSent(swap);
+}
+
+/** Reports the swaps an earlier page left. A one-signature batch is known only to the wallet that sent it, so it waits until that
+ *  one is connected (`statusOf`: the wallet's own answer for its id). */
+export async function reportSentSwaps(address: string | undefined, statusOf: (id: string) => Promise<{ status?: string; receipts?: readonly { transactionHash: string }[] }>) {
+  for (const swap of sentSwaps()) {
+    if (here.has(swap.id)) continue;
+    const list = swap.unlisted ? null : swap.wallet;
+    if (swap.kind === 'tx') {
+      here.add(swap.id);
+      void logSwapHash(swap.id, list, swap.at);
+      continue;
+    }
+    if (swap.wallet.toLowerCase() !== address?.toLowerCase()) continue;
+    here.add(swap.id);
+    const answer = await statusOf(swap.id).catch(() => null);
+    const hashes = [...new Set(answer?.receipts?.map((r) => r.transactionHash) ?? [])];
+    if (answer?.status === 'success' && hashes.length) {
+      minedAs(swap.id, hashes);
+      for (const hash of hashes) {
+        here.add(hash);
+        void logSwapHash(hash, list, swap.at);
+      }
+    } else if (answer?.status === 'failure' || (answer && Date.now() - swap.at > LOST_AFTER_MS)) forgetSent(swap.id);
+    else here.delete(swap.id); // still open, or the wallet didn't answer: the next visit asks again
+  }
 }
 
 // KyberSwap's venue ids ("aerodrome-cl-3", "sectorone-v20") as names a trader recognises.

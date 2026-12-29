@@ -133,6 +133,9 @@ check passes, say so in one short line; do not pad.
 - The fee is off unless `SWAP_FEE_BPS` (1-100) and a valid `SWAP_FEE_RECIPIENT`
   are both set; anything that turns it on by default, raises the cap, or sends
   it elsewhere is a finding (the owner keeps it at 0 until a legal check).
+- Swaps nobody reported (2026-12-29): `swapSent`/`reportSentSwaps` (`swapClient.ts`, `lib/swap/sentSwaps.ts`, `SentSwaps.tsx`) and the
+  cron's `lib/swap/siteSwapIndex.ts` are bookkeeping: they never ask a wallet for anything but a batch's status, never delay or fail a build
+  or a send, and count nothing themselves: only `logSwap` does. Aave batches (`sendCheckedBatch` used directly) are never saved as swaps.
 - `/api/swap/log` records only a successful router call whose calldata
   (minus the Builder Code) matches one `/api/swap/build` returned
   (`rememberBuiltSwap`), made by the account it was built for; fee and size

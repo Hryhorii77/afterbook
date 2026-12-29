@@ -3,13 +3,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useAccount } from 'wagmi';
+import { erc20Abi } from 'viem';
+import { base } from 'wagmi/chains';
+import { useAccount, useReadContracts } from 'wagmi';
 import type { TapeResult, TapeRow } from '@/lib/market/tape';
 import type { CorporateAction } from '@/lib/stocks/multiplierActions';
 import { getStock } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { dayName, HISTORY_FILTERS, timeOf, tradesByDay, tradeShares, type HistoryFilter } from '@/lib/swap/history';
-import type { WalletTrade } from '@/lib/swap/profit';
+import { holdsLess, type WalletTrade } from '@/lib/swap/profit';
 import { centsText, sharesFigure, sharesPerToken } from '@/lib/swap/simpleTrade';
 import { simpleStockPath, SIMPLE_STOCKS_PATH } from '@/lib/mode';
 import { usd } from '@/lib/format';
@@ -53,6 +55,13 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   const text = t.simple.trades;
   const { trades, complete, failed, stale, sending, missed: unreported, rereading, pending } = useWalletTrades(address, null);
   const [hidden] = useHiddenMoney();
+  // What the wallet holds now of the stocks it traded, only to notice a sale the log doesn't have.
+  const traded = [...new Set(trades?.map((x) => x.symbol) ?? [])].flatMap((symbol) => getStock(symbol) ?? []);
+  const { data: balances } = useReadContracts({
+    contracts: traded.map((stock) => ({ address: stock.tokenAddress, abi: erc20Abi, functionName: 'balanceOf' as const, args: [address!] as const, chainId: base.id })),
+    query: { enabled: !!address && traded.length > 0 },
+  });
+  const held = new Map(traded.flatMap((stock, i) => (balances?.[i]?.status === 'success' ? [[stock.symbol, balances[i].result as bigint] as const] : [])));
   // Shares per token are read again with the trades (a stock can split while the page is open), and every 20 s while one a trade
   // needs is missing.
   const [readLater, setReadLater] = useState<Record<string, TapeRow>>({});
@@ -241,7 +250,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
               </ul>
             </section>
           ))}
-          {trades.length > 0 && days.length === 0 && filter !== 'all' && whole && <p className="geo-note">{text.noneOf[filter]}</p>}
+          {trades.length > 0 && days.length === 0 && filter !== 'all' && whole && <p className="geo-note">{filter === 'sell' && holdsLess(trades, held) ? text.recent : text.noneOf[filter]}</p>}
           {trades.length === 0 && whole && <p className="geo-note">{text.none}</p>}
           {trades.length === 0 && (
             <Link href={SIMPLE_STOCKS_PATH} className="btn">

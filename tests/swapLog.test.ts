@@ -9,10 +9,12 @@ const r = vi.hoisted(() => {
   const store = new Map<string, unknown>();
   const index: string[] = [];
   const byWallet = new Map<string, string[]>();
+  const pending = new Map<string, number>();
   return {
     store,
     index,
     byWallet,
+    pending,
     failIndex: false,
     aged: 0,
     redis: {
@@ -25,13 +27,16 @@ const r = vi.hoisted(() => {
       zadd: async (k: string, m: { member: string }) => void (k === 'swaps' ? index.push(m.member) : byWallet.set(k, [...(byWallet.get(k) ?? []), m.member])),
       zrange: async (k: string) => (k === 'swaps' ? [...index] : [...(byWallet.get(k) ?? [])].reverse()),
       mget: async (...keys: string[]) => keys.map((k) => store.get(k) ?? null),
+      zrem: async (_k: string, ...m: string[]) => void m.forEach((x) => pending.delete(x)),
       lrange: async (k: string, start: number) => ((store.get(k) as string[] | undefined) ?? []).slice(start),
       pipeline: () => {
         const ops: (() => void)[] = [];
         const p = {
           rpush: (k: string, v: string) => (ops.push(() => store.set(k, [...((store.get(k) as string[] | undefined) ?? []), v])), p),
           ltrim: (k: string, start: number) => (ops.push(() => store.set(k, ((store.get(k) as string[] | undefined) ?? []).slice(start))), p),
-          zadd: (k: string, m: { member: string }) => (ops.push(() => {
+          set: (k: string, v: unknown) => (ops.push(() => store.set(k, v)), p),
+          zadd: (k: string, m: { member: string; score: number }) => (ops.push(() => {
+            if (k === 'swapbuild:pending') return void pending.set(m.member, m.score);
             if (r.failIndex) throw new Error('store down');
             byWallet.set(k, [...(byWallet.get(k) ?? []).filter((x) => x !== m.member), m.member]);
           }), p),
@@ -168,6 +173,7 @@ beforeEach(() => {
   r.store.clear();
   r.index.length = 0;
   r.byWallet.clear();
+  r.pending.clear();
 });
 
 describe('routerCalls', () => {
@@ -345,6 +351,25 @@ describe('logSwap', () => {
     op(('0xBA5ED110eFDBa3D005bfC882d75358ACBbB85842' + 'abcd') as Hex); // deployed by Coinbase's v1.1 factory
     const ok = await logSwap(HASH);
     expect(ok.ok && ok.records.map((x) => x.hash)).toEqual([`${HASH}:0`]);
+  });
+});
+
+describe('swaps looked for onchain (siteSwapIndex.ts)', () => {
+  const sale = sellData('NVDAc', BigInt(702495));
+  const build = (source: 'stock' | 'x402') => rememberBuiltSwap({ data: sale, minAmountOut: '992000', quote: { symbol: 'NVDAc', side: 'sell', feeBps: 0, amountInUsd: 1 } } as unknown as SwapTx, ACCOUNT, source);
+  it('a site build is noted with what it pays the wallet, until its swap is logged; two reports count it once', async () => {
+    await build('stock');
+    expect(r.pending.size).toBe(1);
+    expect(r.store.get(`swapbuild:${[...r.pending.keys()][0]}`)).toMatchObject({ account: ACCOUNT, out: USDC.address, minRaw: '992000' });
+    mine({ to: EP, from: BUNDLER, input: handleOps(batch([{ target: KYBER_ROUTER, data: withCode(sale) }])) }, [usdcTransfer(EXEC, ACCOUNT, 0.997443), swappedEvent('NVDAc', 'USDC', BigInt(702495), BigInt(997443)), opEvent(true)]);
+    expect(await logSwap(HASH)).toMatchObject({ ok: true, duplicate: false, records: [{ side: 'sell', usd: 0.997443, tokens: '702495' }] });
+    expect(r.pending.size).toBe(0);
+    expect(await logSwap(HASH)).toMatchObject({ ok: true, duplicate: true });
+    expect((await walletTrades(ACCOUNT))?.trades).toHaveLength(1);
+  });
+  it('an agent’s trade is not: it has its own index', async () => {
+    await build('x402');
+    expect(r.pending.size).toBe(0);
   });
 });
 
