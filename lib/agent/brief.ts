@@ -13,7 +13,7 @@ import { STOCKS } from '../stocks/tokens';
 import { PROFILES, SECTORS, THEMES, type Sector, type Theme } from '../stocks/sectors';
 import { usd, usdExact } from '../format';
 import { AUTO_PICK_HOLD, BRIEF_DEFAULTS, BRIEF_LIMITS, PLAN_DEFAULTS, PLAN_LIMITS } from './limits';
-import { given, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg } from './plan';
+import { given, NIGHT_HOLD, nightHeld, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg, type PlanNight } from './plan';
 
 export { BRIEF_LIMITS } from './limits';
 
@@ -46,6 +46,7 @@ export interface BriefPick {
   costBp: number;
   gapBp: number | null;
   gapAgainst: string;
+  night?: PlanNight;
   /** Steady depth (lowest over the window), the time of its newest sample and of its oldest. */
   depthUsd: number;
   depthAsOfMs: number;
@@ -163,7 +164,7 @@ function shortlist(input: BriefInput, tape: Pick<TapeResult, 'rows' | 'session'>
   const planInput: PlanInput = { symbols: deep, budgetUsd: input.budgetUsd, maxPremiumBp: input.maxPremiumBp, maxCostBp: input.maxCostBp, earningsDays: input.earningsDays, note: '' };
   // Never call screen() with no stocks: the plan reads an empty list as "the deepest pools", which would
   // fill a health-care brief with tech (caught on live data, 2026-11-13).
-  const legs = (deep.length ? screen(planInput, tape) : []).filter((l) => deep.includes(l.symbol))
+  const legs = (deep.length ? screen(planInput, tape, { nightCheck: false }) : []).filter((l) => deep.includes(l.symbol))
     .map((l) => ({ ...l, depthUsd: Math.min(l.depthUsd ?? Infinity, steady.get(l.symbol)!.usd!) }));
   for (const l of legs) if (l.verdict !== 'buy') dropped.push({ symbol: l.symbol, why: l.decidedBy ?? l.reasons[0] ?? 'It didn’t pass your limits.' });
 
@@ -341,6 +342,19 @@ export function buildBrief(
     createdAt: now,
   };
 
+  // No basket means nothing is bought: a leg that passed its checks keeps no amount and isn't a buy, so the
+  // answer can't read as one (agents' feedback, 2026-12-03: "$100 SNDKc and $100 MUc legs with no plan link").
+  // A leg sized and then dropped (under 1% of the basket, or its share under the swap minimum) is cleared the same
+  // way, keeping only the reason it was dropped (review of #264).
+  const noBasket = (shortfall: string) => {
+    for (const l of legs) {
+      const sizedThenDropped = l.verdict !== 'buy' && l.usd !== undefined;
+      if (l.verdict !== 'buy' && !sizedThenDropped) continue;
+      const why = sizedThenDropped ? l.decidedBy ?? 'It didn’t pass your limits.' : `It passed its checks, but there is no basket, so nothing is bought: ${shortfall}`;
+      Object.assign(l, { verdict: 'skip' as const, decidedBy: why, reasons: [...(checkedReasons.get(l.symbol) ?? []), why], usd: undefined, shares: undefined, costBp: undefined, cutBy: undefined });
+    }
+  };
+
   if (passed.length < input.minStocks) {
     const n = passed.length;
     // Every candidate's depth unknown: the readings are missing (just deployed, or the cron is down),
@@ -365,17 +379,21 @@ export function buildBrief(
         ? `No stock on Base meets this brief right now, so there is nothing to buy.`
         : `${n === 1 ? 'Only 1 stock passes' : `${n} stocks pass`} (${list(passed.map((l) => l.symbol))})${costDropped.length ? `, your ${pctText(input.maxCostBp)} cost limit left out ${list(costDropped)},` : ''} and you asked to spread over at least ${input.minStocks}, so there is no basket.`;
     const suggestion = n >= BRIEF_LIMITS.minStocks ? { minStocks: n, text: `${n} passed. Spread over at least ${n}?` } : null;
-    // No basket means nothing is bought: a leg that passed its checks keeps no amount and isn't a buy, so the
-    // answer can't read as one (agents' feedback, 2026-12-03: "$100 SNDKc and $100 MUc legs with no plan link").
-    // A leg sized and then dropped (under 1% of the basket, or its share under the swap minimum) is cleared the same
-    // way, keeping only the reason it was dropped (review of #264).
-    for (const l of legs) {
-      const sizedThenDropped = l.verdict !== 'buy' && l.usd !== undefined;
-      if (l.verdict !== 'buy' && !sizedThenDropped) continue;
-      const why = sizedThenDropped ? l.decidedBy ?? 'It didn’t pass your limits.' : `It passed its checks, but there is no basket, so nothing is bought: ${shortfall}`;
-      Object.assign(l, { verdict: 'skip' as const, decidedBy: why, reasons: [...(checkedReasons.get(l.symbol) ?? []), why], usd: undefined, shares: undefined, costBp: undefined, cutBy: undefined });
-    }
+    noBasket(shortfall);
     return { ...base, picks: null, shortfall, suggestion, investedUsd: 0, cashUsd: input.budgetUsd, basket: null, assumptions: [] };
+  }
+
+  // The night check: the basket is bought as one, so it waits whole. Dropping the held stock or taking the next deepest one
+  // would let the night price change what is bought (owner, 2026-12-29: it can only turn a buy into a wait).
+  const heldLegs = legs.filter((l) => sized.some((p) => p.symbol === l.symbol) && nightHeld(l));
+  if (heldLegs.length) {
+    for (const l of heldLegs) {
+      Object.assign(l, { verdict: 'wait' as const, decidedBy: NIGHT_HOLD, heldAtNight: true, reasons: [...(checkedReasons.get(l.symbol) ?? []), NIGHT_HOLD], usd: undefined, shares: undefined, costBp: undefined, cutBy: undefined });
+      dropped.push({ symbol: l.symbol, why: NIGHT_HOLD });
+    }
+    const shortfall = `The basket waits because of ${list(heldLegs.map((l) => l.symbol))}. ${NIGHT_HOLD}`;
+    noBasket(shortfall);
+    return { ...base, picks: null, shortfall, suggestion: null, investedUsd: 0, cashUsd: input.budgetUsd, basket: null, assumptions: [] };
   }
 
   // Whole-percent weights can't hold equal thirds (34/33/33), so sizing the total as the sum of the legs
@@ -398,6 +416,7 @@ export function buildBrief(
       costBp: model ? model.estimate(legUsd).impactBp + feeBps : (l.costBp ?? 0),
       gapBp: l.gapBp,
       gapAgainst: l.gapAgainst,
+      ...(l.night ? { night: l.night } : {}),
       depthUsd: l.depthUsd ?? 0,
       depthAsOfMs: d.asOfMs!,
       depthSinceMs: d.sinceMs ?? null,

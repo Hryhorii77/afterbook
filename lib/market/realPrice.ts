@@ -2,7 +2,8 @@
 // (lib/market/chainlink.ts), which checks it while the US market is open and stands in for it at night. Pure, for the
 // server and the browser. The tape's own fields (cashLastUsd, cashPriceType, basisBp) never hold a Chainlink price: the gap
 // history, the alerts, the trade plan, agent trades and the Basis Tilt weights read those, so an approximate night price
-// can't reach them. A screen that shows the night price takes it from nightReference and marks it "about".
+// can't make a gap there. One exception reads `overnight` itself: the plan's night check, which can only turn a buy into a
+// wait (nightHeld in lib/agent/plan.ts). A screen that shows the night price takes it from nightReference and marks it "about".
 import { isNightSession, type SessionState } from './marketClock';
 import type { FeedPrice } from './chainlink';
 import type { TapeRow } from './tape';
@@ -14,14 +15,15 @@ export const MAX_SOURCE_DIFF = 0.01;
 
 /** The night price must be within a split's reach of the close (3-for-2 is the smallest common one): past it, one of them
  *  is not per the same share. The same ratio as the gap alerts'. */
-const SPLIT_RATIO = 1.4;
+export const SPLIT_RATIO = 1.4;
 
 export interface RealPriceFields {
   /** Chainlink's price for the same share; null without a feed, while it is paused, or when it couldn't be read. */
   chainlink: FeedPrice | null;
   /** While the US market is open: Yahoo and Chainlink are more than 1% apart. */
   sourcesDiffer: boolean;
-  /** At night (nightReference): Chainlink's price, when it is newer than Yahoo's. */
+  /** At night: Chainlink's price, when it is newer than Yahoo's. As read: screens take it from nightReference, which drops one
+   *  that may be a split; the plan's night check (nightHeld in lib/agent/plan.ts) doesn't, as a crash looks the same. */
   overnight: FeedPrice | null;
 }
 
@@ -31,7 +33,7 @@ export function realPriceFields(feed: FeedPrice | null, yahoo: { usd: number | n
   return {
     chainlink: feed,
     sourcesDiffer: state === 'open' && ratio != null && Math.abs(ratio - 1) > MAX_SOURCE_DIFF,
-    overnight: newer && ratio != null && ratio < SPLIT_RATIO && ratio > 1 / SPLIT_RATIO && isNightSession(now) ? feed : null,
+    overnight: newer && ratio != null && isNightSession(now) ? feed : null,
   };
 }
 
@@ -44,9 +46,11 @@ export interface NightReference extends FeedPrice {
 }
 
 /** The night price to show a stock against, or null when the row's own (Yahoo) price is the reference. */
-export function nightReference(row: Pick<TapeRow, 'overnight' | 'cashStale' | 'onchainMidUsd'> | null | undefined, state: string): NightReference | null {
+export function nightReference(row: Pick<TapeRow, 'overnight' | 'cashStale' | 'onchainMidUsd' | 'cashLastUsd'> | null | undefined, state: string): NightReference | null {
   if (!row?.overnight || row.cashStale || !state.startsWith('closed')) return null;
   const { usd, asOfMs } = row.overnight;
+  const ratio = usd / (row.cashLastUsd ?? NaN);
+  if (!(ratio < SPLIT_RATIO && ratio > 1 / SPLIT_RATIO)) return null;
   return { usd, asOfMs, bp: row.onchainMidUsd != null ? (row.onchainMidUsd / usd - 1) * 10_000 : null };
 }
 

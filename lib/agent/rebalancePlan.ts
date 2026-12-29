@@ -9,7 +9,7 @@
 import type { TapeResult } from '../market/tape';
 import type { BasketLeg } from '../build/customBasket';
 import { usd } from '../format';
-import { screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg } from './plan';
+import { NIGHT_HOLD, nightHeld, screen, sizeLegs, type CostModel, type PlanInput, type PlanLeg } from './plan';
 import { PLAN_LIMITS } from './limits';
 import { driftRows, nothingHeld, shortfallUsd, topUpLegs, wholePercentBasket, type DriftRow, type Target } from './rebalance';
 
@@ -108,7 +108,7 @@ export function planRebalance(
   }
 
   const planInput: PlanInput = { symbols: syms, budgetUsd: input.budgetUsd, maxPremiumBp: input.maxPremiumBp, maxCostBp: input.maxCostBp, earningsDays: input.earningsDays, note: '' };
-  const screened = screen(planInput, tape).filter((l) => syms.includes(l.symbol));
+  const screened = screen(planInput, tape, { nightCheck: false }).filter((l) => syms.includes(l.symbol));
   const firstOut = new Map<string, string>(); // symbol → why it isn't bought this run
   for (const l of screened) if (l.verdict !== 'buy') firstOut.set(l.symbol, l.decidedBy ?? l.reasons[0] ?? 'It didn’t pass your limits.');
   for (const sym of syms) if (!screened.some((l) => l.symbol === sym)) firstOut.set(sym, 'It isn’t on the tape right now.');
@@ -291,5 +291,15 @@ export function planRebalance(
     best = alt;
     out = tryOut;
   }
-  return best;
+  // The night check, as for a basket (brief.ts): the run waits whole rather than let the night price change what it buys.
+  const held = screened.filter((l) => best.picks?.some((p) => p.symbol === l.symbol) && nightHeld(l));
+  if (!held.length) return best;
+  const why = `This run waits because of ${held.map((l) => ticker(l.symbol)).join(', ')}. ${NIGHT_HOLD}`;
+  const legs: PlanLeg[] = screened.map((l) => {
+    if (l.verdict !== 'buy') return l;
+    const isHeld = held.includes(l);
+    const reason = isHeld ? NIGHT_HOLD : why;
+    return { ...l, verdict: isHeld ? 'wait' : 'skip', decidedBy: reason, reasons: [...l.reasons, reason], ...(isHeld ? { heldAtNight: true as const } : {}) };
+  });
+  return none(legs, why, syms.map((symbol) => ({ symbol, why: legs.find((l) => l.symbol === symbol)?.decidedBy ?? why })));
 }

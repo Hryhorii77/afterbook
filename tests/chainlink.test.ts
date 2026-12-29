@@ -128,8 +128,12 @@ describe('the two sources together', () => {
   });
   it('not on a weekend, and never a price a split away', () => {
     expect(realPriceFields(feed(97, Date.parse('2026-12-26T00:30:00Z')), { usd: 100, asOfMs: 1 }, 'closed-weekend', SATURDAY).overnight).toBeNull();
-    expect(realPriceFields(feed(800, CLOSE_MS + 1), y, 'closed-overnight', NIGHT).overnight).toBeNull();
-    expect(realPriceFields(feed(12, CLOSE_MS + 1), y, 'closed-overnight', NIGHT).overnight).toBeNull();
+    // The field keeps it (a crash looks the same, and the plan's night check must see it); no screen shows it.
+    for (const usd of [800, 12]) {
+      const { overnight } = realPriceFields(feed(usd, CLOSE_MS + 1), y, 'closed-overnight', NIGHT);
+      expect(overnight?.usd).toBe(usd);
+      expect(nightReference({ overnight, cashStale: false, onchainMidUsd: 100, cashLastUsd: 100 }, 'closed-overnight')).toBeNull();
+    }
   });
 });
 

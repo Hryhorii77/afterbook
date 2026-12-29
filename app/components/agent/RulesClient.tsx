@@ -15,6 +15,7 @@ import { base } from 'wagmi/chains';
 import type { TapeResult } from '@/lib/market/tape';
 import type { GeoInfo } from '@/lib/server/geo';
 import type { PlanLeg } from '@/lib/agent/plan';
+import { GapFigure } from './PlanLegCard';
 import {
   RULE_LIMITS,
   WEEKDAYS,
@@ -38,7 +39,7 @@ import {
 } from '@/lib/agent/rules';
 import { getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
-import { costFigure, formatNextOpen, gapFigure, usd } from '@/lib/format';
+import { costFigure, formatNextOpen, usd } from '@/lib/format';
 import { cleanAmountInput, cleanPercentInput } from '@/lib/agent/formFields';
 import { REBALANCE_LIMITS, isTargets, type Target } from '@/lib/agent/rebalance';
 import type { RebalancePlan } from '@/lib/agent/rebalancePlan';
@@ -694,10 +695,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                   <span className="plan-verdict">{VERDICT_LABEL[check.leg.verdict]}</span>
                 </div>
                 <dl className="plan-figures">
-                  <div>
-                    <dt>Gap vs cash {check.leg.gapAgainst}</dt>
-                    <dd>{gapFigure(check.leg.gapBp)}</dd>
-                  </div>
+                  <GapFigure leg={check.leg} />
                   <div>
                     <dt>Onchain price</dt>
                     <dd>{usd(check.leg.priceUsd)}</dd>

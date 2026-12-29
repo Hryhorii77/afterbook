@@ -36,7 +36,7 @@ export interface TodayReference {
 }
 
 /** What a page shows a stock's gap against: Chainlink's price at night when there is a newer one, else todayReference. For
- *  screens, cards and shared sentences only. The trade plan, agent trades and rules keep todayReference: their limits are
+ *  screens, cards and shared sentences only. The trade plan, agent trades and rules measure from todayReference (the night price can only make them wait, nightHeld in lib/agent/plan.ts): their limits are
  *  exact, and their past gaps are measured from the close (2026-12-29). */
 export function shownReference(row: TapeRow, session: Pick<TapeResult['session'], 'state'>): TodayReference {
   const night = nightReference(row, session.state);

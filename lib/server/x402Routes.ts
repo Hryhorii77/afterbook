@@ -152,7 +152,7 @@ export const X402_DISCOVERY = {
     },
     required: ['budgetUsd'],
     output: {
-      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -80 }], budgetUsd: 100, plannedUsd: 50 },
+      plan: { legs: [{ symbol: 'NVDAc', verdict: 'buy' as const, usd: 50, costBp: 3.4, gapBp: -80, gapAgainst: 'close', night: { source: 'chainlink' as const, priceUsd: 152.9, asOf: 1797670000000, gapBp: -21.4 } }], budgetUsd: 100, plannedUsd: 50 },
       estCostUsd: 0.02,
       explanation: '…',
       pastGaps: {
@@ -250,7 +250,7 @@ export const X402_DISCOVERY = {
       symbol: 'NVDAc',
       side: 'buy',
       account: '0x00000000000000000000000000000000000000a1',
-      plan: { verdict: 'buy', usd: 100, costBp: 5.2, gapBp: 3.1 },
+      plan: { verdict: 'buy', usd: 100, costBp: 5.2, gapBp: 3.1, gapAgainst: 'price', night: null },
       quote: { amountIn: '100000000', amountOut: '650000000000000000', amountInUsd: 100, amountOutUsd: 99.9, gasUsd: 0.01, feeBps: 0, venues: ['aerodrome-cl'] },
       prices: { unit: 'USD per share of the real stock', referencePriceUsd: 153.35, referenceType: 'regular', referenceStale: false, referenceSource: 'yahoo', referenceAsOf: 1764012290000, overnight: null, poolMidPriceUsd: 153.42, executionPriceUsd: 153.5, worstPriceUsd: 154.27, premiumBp: 9.8, priceImpactBp: 5.2, sharesPerToken: 1.0005 },
       minAmountOut: '646750000000000000',
