@@ -7,9 +7,9 @@ import type { TapeRow } from '@/lib/market/tape';
 import type { SwapSide } from '@/lib/swap/swap';
 import { centsText, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
 import { simpleName } from '@/lib/stocks/simpleStocks';
-import { MARK_CRESCENT } from '@/lib/brand';
 import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
+import { SymbolTile } from '../ui/SymbolTile';
 import { useTokenBalance } from '../swap/useSwapWallet';
 
 // Simple's last step (plan task 10): what was bought or sold, what is owned now, and the receipt. Shown only once the trade is
@@ -61,11 +61,13 @@ export function SimpleDone({ trade, stock, row, delayed, onAgain }: { trade: Fin
   const price = delayed ? null : sharePrice(row);
   return (
     <div className="simple-done" lang={lang}>
-      <svg width="112" height="112" viewBox="0 0 132 132" fill="none" aria-hidden="true">
-        <circle cx="66" cy="66" r="66" className="simple-done-disc" />
-        <path d={MARK_CRESCENT} transform="translate(-8.3 -2.5) scale(2.267)" fill="var(--accent)" />
-        <path d="M60 66l10 10 20-22" stroke="var(--text)" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <div className="simple-done-mark">
+        <SymbolTile cashTicker={stock.cashTicker} size="lg" letter={name[0]} />
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" />
+          <path d="M9.5 16.5l4.5 4.5 8.5-9.5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </div>
       <h2 id="simple-trade-title" ref={title} tabIndex={-1}>
         {trade.side === 'buy' ? text.yours(name) : text.sold(name)}
       </h2>

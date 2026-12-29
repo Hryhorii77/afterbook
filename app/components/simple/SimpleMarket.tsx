@@ -13,7 +13,7 @@ import { simpleName, simpleStocks } from '@/lib/stocks/simpleStocks';
 import { centsText, priceCheck, sharePrice, sharesFigure, sharesOf } from '@/lib/swap/simpleTrade';
 import { SIMPLE_STOCKS_PATH, simpleStockPath, type SimpleRegion } from '@/lib/mode';
 import type { SwapSide } from '@/lib/swap/swap';
-import type { Lang } from '@/lib/i18n/lang';
+import { LANG_INFO, type Lang } from '@/lib/i18n/lang';
 import { usd } from '@/lib/format';
 import { useLang } from '../layout/Lang';
 import { SymbolTile } from '../ui/SymbolTile';
@@ -40,7 +40,7 @@ const subscribeWide = (cb: () => void) => {
 
 /** A moment in the person's own time: "23:00", or "Mon, 16:30" ("пн, 16:30") with the day. */
 function localTime(at: Date, lang: Lang, day: boolean): string {
-  return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { ...(day ? { weekday: 'short' as const } : {}), hour: '2-digit', minute: '2-digit' }).format(at);
+  return new Intl.DateTimeFormat(LANG_INFO[lang].locale, { ...(day ? { weekday: 'short' as const } : {}), hour: '2-digit', minute: '2-digit' }).format(at);
 }
 
 export function SimpleMarket({ initialTape, symbol, list: onList, region }: { initialTape: TapeResult; symbol?: string; list: boolean; region: SimpleRegion }) {
@@ -129,7 +129,13 @@ export function SimpleMarket({ initialTape, symbol, list: onList, region }: { in
               );
             })}
           </ul>
-          <p className="geo-note">{text.proHasAll}</p>
+          <p className="geo-note">
+            {text.proHasAll}{' '}
+            <Link className="emph-link" href="/stocks">
+              {text.proList}
+            </Link>
+            .
+          </p>
           <p className="geo-note">
             {text.start.risk} {t.home.legal}{' '}
             <a className="emph-link" href="/terms">

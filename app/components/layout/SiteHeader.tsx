@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ThemeToggle } from './ThemeToggle';
-import { LangToggle, PageLangNote, useLang } from './Lang';
+import { LangMenu, PageLangNote, useLang } from './Lang';
 import { ModeSwitch, useMode } from './Mode';
 import type { Strings } from '@/lib/i18n/en';
 import { NotificationBell } from '../notifications/NotificationBell';
@@ -90,7 +90,7 @@ export function SiteHeader({ wallet, prefetch }: { wallet: React.ReactNode; pref
           <div className="site-header-actions">
             {wallet}
             <NotificationBell />
-            <LangToggle />
+            <LangMenu />
             <ThemeToggle />
           </div>
         </div>

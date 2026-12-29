@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { en } from '../lib/i18n/en';
 import { uk, ukNextOpen, ukPlural } from '../lib/i18n/uk';
-import { isTranslated, langCookie, parseLang, type Lang } from '../lib/i18n/lang';
+import { isTranslated, langCookie, LANG_INFO, LANGS, parseLang, type Lang } from '../lib/i18n/lang';
 import { LangProvider } from '../app/components/layout/Lang';
 import { ConnectPill } from '../app/components/layout/ConnectPill';
 
@@ -17,7 +17,7 @@ describe('texts', () => {
 
   it('every Ukrainian text is Ukrainian: Cyrillic, with no Russian-only letters', () => {
     for (const [key, v] of leaves(uk)) {
-      if (typeof v !== 'string' || key === 'lang.switchTo' || key === 'lang.switchLabel' || key === 'mode.pro') continue; // the switch names the other language; Pro is a name
+      if (typeof v !== 'string' || key === 'mode.pro') continue; // Pro is a name
       expect(v, key).toMatch(/[а-яіїєґ]/i);
       expect(v, key).not.toMatch(/[ыэъё]/i);
     }
@@ -53,6 +53,10 @@ describe('texts', () => {
 describe('the choice', () => {
   it('English unless Ukrainian was picked', () => {
     expect([undefined, null, '', 'ru', 'UK', 'en', 'uk'].map(parseLang)).toEqual(['en', 'en', 'en', 'en', 'en', 'en', 'uk']);
+  });
+  it('every language has its own name and a real locale for dates', () => {
+    expect(LANGS.map((l) => LANG_INFO[l].name)).toEqual(['English', 'Українська']);
+    expect(Intl.DateTimeFormat.supportedLocalesOf(LANGS.map((l) => LANG_INFO[l].locale))).toHaveLength(LANGS.length);
   });
   it('a year-long cookie, secure on the live site', () => {
     expect(langCookie('uk', true)).toBe('afterbook-lang=uk; path=/; max-age=31536000; samesite=lax; secure');

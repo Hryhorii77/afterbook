@@ -1,6 +1,6 @@
 import type { CbStock } from '@/lib/stocks/tokens';
 import type { TapeRow } from '@/lib/market/tape';
-import type { Lang } from '@/lib/i18n/lang';
+import { LANG_INFO, type Lang } from '@/lib/i18n/lang';
 import type { WalletTrade } from './profit';
 import { classifyAction, type CorporateAction } from '@/lib/stocks/multiplierActions';
 import { sharesPerToken } from './simpleTrade';
@@ -25,10 +25,10 @@ export function dayName(at: number, now: number, lang: Lang, words: { today: str
   if (day === today) return words.today;
   if (day === dayBefore(today)) return words.yesterday;
   const year = day.slice(0, 4) === today.slice(0, 4) ? {} : ({ year: 'numeric' } as const);
-  return new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { timeZone, day: 'numeric', month: 'long', ...year }).format(at);
+  return new Intl.DateTimeFormat(LANG_INFO[lang].locale, { timeZone, day: 'numeric', month: 'long', ...year }).format(at);
 }
 
-export const timeOf = (at: number, lang: Lang, timeZone?: string) => new Intl.DateTimeFormat(lang === 'uk' ? 'uk-UA' : 'en-GB', { timeZone, hour: '2-digit', minute: '2-digit' }).format(at);
+export const timeOf = (at: number, lang: Lang, timeZone?: string) => new Intl.DateTimeFormat(LANG_INFO[lang].locale, { timeZone, hour: '2-digit', minute: '2-digit' }).format(at);
 
 /** The trades the filter keeps, newest first, one group a day. */
 export function tradesByDay(trades: readonly WalletTrade[], filter: HistoryFilter, timeZone?: string): { day: string; trades: WalletTrade[] }[] {

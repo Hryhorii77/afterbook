@@ -107,7 +107,11 @@
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease;
 }
-.lang-toggle { font: inherit; font-size: 13px; font-weight: 700; }
+.lang-wrap { position: relative; display: inline-flex; }
+.lang-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; min-width: 176px; padding: 6px; background: var(--panel); border: 1px solid var(--panel-border); border-radius: 16px; box-shadow: var(--shadow-pill); }
+.lang-menu button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: 15px; font-weight: 500; color: var(--text); text-align: left; cursor: pointer; }
+.lang-menu button:is(:hover, :focus-visible) { background: var(--surface-hover); }
+.lang-menu svg { flex: none; color: var(--accent); }
 .lang-note { margin: 0; padding: 8px 16px; text-align: center; font-size: 14px; color: var(--info); border-bottom: 1px solid var(--panel-border); }
 .theme-toggle:hover { color: var(--text); border-color: var(--secondary-border-hover); }
 /* Once the page is scrolled, the full-width bar condenses into a floating,
@@ -255,8 +259,9 @@
   body { padding-bottom: calc(var(--tab-bar-h) + env(safe-area-inset-bottom)); }
 }
 /* Narrow phones: the logo, wallet and icons stay on one row (owner, 2026-10-17): the wallet drops
-   its "Base" label (the panel still says it) and the logo keeps only its mark under 421px. */
-@media (max-width: 420px) {
+   its "Base" label (the panel still says it) and the logo keeps only its mark under 521px (421px until 2026-12-29: with the
+   language button in the row, wider phones showed "Afterbo"). */
+@media (max-width: 520px) {
   .site-header .wallet-chain { display: none; }
   .site-header .site-brand-text { display: none; }
   .site-header-actions { gap: 6px; }

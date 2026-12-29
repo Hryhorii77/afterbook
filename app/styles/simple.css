@@ -74,8 +74,11 @@ main .simple-swap .simple-amount input:focus-visible { outline: none; box-shadow
 .simple-choices .preset-btn { flex: 1; min-height: 48px; padding: 6px 4px; font-size: 15px; font-weight: 700; }
 .simple-swap .eligibility { font-size: 14px; }
 .simple-done { padding-top: 16px; text-align: center; }
-.simple-done svg { display: block; margin: 0 auto 16px; }
-.simple-done-disc { fill: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
+/* The traded stock's logo with a check on its corner. */
+.simple-done-mark { position: relative; width: 96px; margin: 0 auto 20px; }
+.simple-done-mark svg { position: absolute; right: -10px; bottom: -10px; box-sizing: content-box; border: 4px solid var(--bg); border-radius: 50%; }
+.simple-done-mark circle { fill: var(--green); }
+.simple-done-mark path { stroke: var(--bg); }
 .simple-done h2 { display: block; margin: 0 0 8px; font-size: 28px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .simple-done h2:focus { outline: none; }
 .simple-done > p { margin: 0; font-size: 16px; line-height: 1.45; color: var(--text-dim); }

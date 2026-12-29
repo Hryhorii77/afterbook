@@ -27,9 +27,7 @@ const priceKind: Record<StockPriceKind, string> = {
 
 export const en = {
   lang: {
-    /** The switch shows the language it changes to. */
-    switchTo: 'УК',
-    switchLabel: 'Перемкнути на українську',
+    choose: 'Language',
     pageInEnglish: '',
   },
   header: {
@@ -49,7 +47,6 @@ export const en = {
     home: 'Home',
     stocks: 'Stocks',
     history: 'History',
-    lessThanCent: 'Less than 1 cent',
     /** /history: the wallet's trades by day, and one trade. */
     trades: {
       show: 'Show',
@@ -94,7 +91,8 @@ export const en = {
       unpriced: (names: string) => `Not in the total, because there is no price now: ${names}.`,
       ready: 'Ready to invest',
     },
-    proHasAll: 'These are the stocks with the most money behind them on Base. Pro has the full list.',
+    proHasAll: 'These are the stocks with the most money behind them on Base.',
+    proList: 'Pro has the full list',
     noPrices: 'Prices can’t be read right now. Try again in a minute.',
     back: 'Back',
     range: { day: 'Day', week: 'Week', month: 'Month' },
