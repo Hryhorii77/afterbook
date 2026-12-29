@@ -44,12 +44,16 @@ export function tradesByDay(trades: readonly WalletTrade[], filter: HistoryFilte
 /**
  * A trade's shares and the dollars per share. Null, never a guess, when the log has no tokens for it or shares per token
  * isn't known. A split since the trade counts, as on Home (one token is then several shares); a dividend since doesn't:
- * it raises shares per token a little, and would make a finished trade look bigger than it was.
+ * it raises shares per token a little, and would make a finished trade look bigger than it was. `actions` is written once a
+ * day: while it and today's shares per token are a split apart, one of them is behind, so the shares aren't known.
  */
 export function tradeShares(trade: Pick<WalletTrade, 'tokens' | 'usd' | 'at'>, stock: Pick<CbStock, 'decimals' | 'symbol'> | undefined, row: TapeRow | undefined, actions: readonly CorporateAction[]): { shares: number; perShare: number } | null {
-  if (!trade.tokens || !stock) return null;
+  const now = row ? sharesPerToken(row) : null;
+  if (!trade.tokens || !stock || !now) return null;
   const since = actions.filter((a) => a.symbol === stock.symbol && a.atMs > trade.at).sort((a, b) => a.atMs - b.atMs).map(classifyAction);
-  let per = since.length ? since[0].from : row ? sharesPerToken(row) : null;
+  const behind = since.length ? now / since[since.length - 1].to : 1;
+  if (behind >= 1.2 || behind <= 1 / 1.2) return null; // more than a dividend (classifyAction)
+  let per = since.length ? since[0].from : now;
   for (const { kind, from, to } of since) if (kind !== 'dividend') per = per && from && (per * to) / from;
   const shares = per && (Number(trade.tokens) / 10 ** stock.decimals) * per;
   return shares ? { shares, perShare: trade.usd / shares } : null;

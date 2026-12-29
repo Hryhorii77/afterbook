@@ -83,5 +83,9 @@ describe('shares and the price of one', () => {
     expect(of(150, all, 4.1)).toBeCloseTo(2.04, 10);
     expect(of(350, all, 4.1)).toBeCloseTo(2.05, 10);
     expect(of(50, [act('NVDAc', 100, null, 1.02)], 1.02)).toBeUndefined(); // the value before it is not known
+    // Hidden while a split is in only one of the two: not stored yet, or the prices are older than it.
+    expect(of(50, [dividend], 4.08)).toBeUndefined();
+    expect(of(50, all, 1.02)).toBeUndefined();
+    expect(of(50, [dividend], 1.03)).toBeCloseTo(0.5, 10); // only a dividend not stored yet
   });
 });
