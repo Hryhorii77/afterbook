@@ -18,13 +18,20 @@
 .simple-market[data-screen='stock'] :is(.simple-side, .simple-trade),
 .simple-market[data-screen='trade'] :is(.simple-side, .simple-stock) { display: none; }
 .simple-money-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.simple-market .simple-money-head h1 { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--text-dim); margin: 0; }
-.simple-eye { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--text-dim); cursor: pointer; }
+/* Home's three titles look the same (owner, 2026-12-30) and have the same space under them. The rows and the total carry
+   some empty space above their first line, so each margin makes up the difference: 22px from the letters to
+   what is under them. */
+.simple-market .simple-money :is(h1, h2) { margin: 0; font-size: 18px; line-height: 1.4; font-weight: 700; letter-spacing: 0; color: var(--text); }
+.simple-market .simple-money h2 { margin-top: 24px; }
+.simple-money h2 + ul { margin-top: 1px; }
+.simple-money h2 + ul:has(.simple-coin) { margin-top: -8px; }
+.simple-money h2 + .geo-note { margin-top: 10px; }
+.simple-eye { width: 44px; height: 44px; margin: -9px 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--text-dim); cursor: pointer; }
 .simple-eye:hover { color: var(--text); background: var(--surface-hover); }
 .simple-total { font-size: 48px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin: 0 0 4px; overflow-wrap: anywhere; }
+.simple-money-head + .simple-total { margin-top: 7px; }
 .simple-money-actions { display: flex; gap: 10px; margin: 20px 0 12px; }
 .simple-money-actions .btn { flex: 1; }
-.simple-money h2 { margin: 24px 0 4px; font-size: 18px; }
 .simple-sub { display: block; font-size: 13px; font-weight: 500; color: var(--text-dim); }
 .simple-coin { display: flex; align-items: center; gap: 12px; min-height: 60px; }
 .simple-coin + .simple-coin { border-top: 1px solid var(--panel-border); }
@@ -122,14 +129,17 @@ body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
 .simple-one .simple-facts { margin: 24px 0 8px; padding: 4px 16px; border-radius: 16px; background: var(--inset); border: 1px solid var(--panel-border); }
 .simple-one .simple-wide-btn { margin-top: 8px; white-space: nowrap; }
 /* A sale's Share (ShareSale.tsx). */
-.simple-share-box { margin: 12px 0; }
+.simple-share-box { margin: 12px 0; scroll-margin: calc(var(--site-header-h) + 12px) 0 20px; }
 .simple-share-picture { display: grid; place-items: center; aspect-ratio: 1200 / 630; overflow: hidden; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--inset); color: var(--text-dim); font-size: 14px; }
 .simple-share-picture img { display: block; width: 100%; height: auto; }
 .simple-share-dollars { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
 .simple-share-dollars input { width: 20px; height: 20px; }
-.simple-share-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-.simple-share-ways > button:first-child { grid-column: 1 / -1; }
-@media (max-width: 420px) { .simple-share-ways { grid-template-columns: 1fr; } }
+/* One row of round icons, a label under each. Never blue: the stock's button is the page's only one. */
+.simple-share-ways { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 14px 0; }
+.simple-share-ways > * { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 500; line-height: 1.3; color: var(--text); text-decoration: none; cursor: pointer; }
+.simple-share-ways svg { box-sizing: border-box; width: 56px; height: 56px; padding: 17px; border: 1px solid var(--panel-border); border-radius: 50%; background: var(--inset); }
+@media (hover: hover) { .simple-share-ways > :hover svg { background: var(--surface-hover); } }
+.simple-share-ways[aria-busy='true'] { opacity: 0.5; pointer-events: none; }
 
 /* A colour for each tab, phones only (SimpleTabs.tsx; colours in tokens.css). */
 .simple-glow { display: none; }
