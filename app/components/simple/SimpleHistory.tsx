@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { erc20Abi } from 'viem';
@@ -11,7 +11,7 @@ import type { CorporateAction } from '@/lib/stocks/multiplierActions';
 import { getStock } from '@/lib/stocks/tokens';
 import { simpleName } from '@/lib/stocks/simpleStocks';
 import { dayName, HISTORY_FILTERS, timeOf, tradesByDay, tradeShares, type HistoryFilter } from '@/lib/swap/history';
-import { shortfall, type WalletTrade } from '@/lib/swap/profit';
+import { resultClass, resultText, saleResults, shortfall, type WalletTrade } from '@/lib/swap/profit';
 import { centsText, sharesFigure, sharesPerToken } from '@/lib/swap/simpleTrade';
 import { simpleStockPath, SIMPLE_STOCKS_PATH } from '@/lib/mode';
 import { usd } from '@/lib/format';
@@ -87,7 +87,14 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   // Read again with the trades, or a buy made elsewhere would look like tokens gone.
   useEffect(() => void rereadBalances(), [trades, rereadBalances]);
   const held = new Map(traded.flatMap((stock, i) => (balances?.[i]?.status === 'success' ? [[stock.symbol, balances[i].result as bigint] as const] : [])));
-  const lately = useLately(trades ? shortfall(trades, held) : '');
+  const short = trades ? shortfall(trades, held) : '';
+  const lately = useLately(short);
+  const results = useMemo(() => new Map([...new Set(trades?.map((x) => x.symbol) ?? [])].flatMap((symbol) => [...saleResults(trades!.filter((x) => x.symbol === symbol))])), [trades]);
+  /** A sale's profit or loss. Null while any trade may be missing: one not in the list could change the average price paid. */
+  const resultOf = (trade: WalletTrade) => {
+    const missing = !complete || sending || unreported.length > 0 || (lately && short.split(',').some((s) => s.startsWith(`${trade.symbol}:`)));
+    return missing ? null : (results.get(trade.id) ?? null);
+  };
   // Shares per token are read again with the trades (a stock can split while the page is open), and every 20 s while one a trade
   // needs is missing.
   const [readLater, setReadLater] = useState<Record<string, TapeRow>>({});
@@ -165,10 +172,10 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   };
 
   const show = (s: string) => (hidden ? '••••' : s);
-  // What was paid is to the nearest cent, as on the card that was confirmed; what came in is rounded down.
+  // To the nearest cent both ways: a sale rounded down looked like a loss beside its buy.
   // A stock swapped for a meme brought in no dollars: its amount is an estimate from when it was built.
   const money = (trade: WalletTrade) => {
-    const amount = centsText((trade.side === 'buy' && Math.round(trade.usd * 100) / 100) || trade.usd);
+    const amount = centsText(Math.round(trade.usd * 100) / 100 || trade.usd);
     return trade.meme && amount.startsWith('$') ? `≈${amount}` : amount;
   };
   const about = (trade: WalletTrade) => {
@@ -179,9 +186,12 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
   if (shown) {
     const { stock, name, per } = about(shown);
     const buy = shown.side === 'buy';
+    const result = resultOf(shown);
     const facts: [string, string][] = [
       ...(per ? [[buy ? text.got : text.sold, show(t.simple.shares(sharesFigure(per.shares)))] as [string, string]] : []),
       ...(per && !shown.meme ? [[text.perShare, usd(per.perShare)] as [string, string]] : []),
+      // What the sold shares had cost, over the same number of shares, so the page's numbers add up.
+      ...(result && per ? [[text.avgPaid, usd(result.costUsd / per.shares)] as [string, string]] : []),
       // A stock swapped for a meme brought in no coin to name.
       ...(shown.meme ? [] : [[buy ? text.paidWith : text.paidIn, shown.payWith ?? 'USDC'] as [string, string]]),
       [text.fee, show(centsText(shown.feeUsd))],
@@ -191,13 +201,19 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
         <button type="button" className="simple-back" onClick={close}>
           <span aria-hidden="true">←</span> {t.simple.back}
         </button>
-        <SymbolTile cashTicker={stock?.cashTicker ?? shown.symbol} />
+        <SymbolTile cashTicker={stock?.cashTicker ?? shown.symbol} tickerFirst />
         <h1 ref={title} tabIndex={-1}>
           {shown.meme ? text.memeTitle(name) : buy ? t.simple.trade.boughtTitle(name) : t.simple.trade.soldTitle(name)}
         </h1>
         <p className="simple-total">{show(money(shown))}</p>
         <p className="simple-change">{text.at(dayName(shown.at, Date.now(), lang, text), timeOf(shown.at, lang))}</p>
         <dl className="simple-facts">
+          {result && (
+            <div>
+              <dt>{result.gainUsd < 0 ? text.loss : text.profit}</dt>
+              <dd className={resultClass(result)}>{resultText(result, hidden)}</dd>
+            </div>
+          )}
           {facts.map(([k, v]) => (
             <div key={k}>
               <dt>{k}</dt>
@@ -205,6 +221,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
             </div>
           ))}
         </dl>
+        {result && <p className="geo-note">{text.beforeFees}</p>}
         <p>
           <a href={`https://basescan.org/tx/${shown.hash}`} target="_blank" rel="noopener noreferrer" className="emph-link simple-receipt">
             {text.basescan}&nbsp;<span className="ext-arrow">↗</span>
@@ -253,6 +270,7 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
                   const { stock, name, per } = about(trade);
                   const amount = money(trade);
                   const sold = trade.side === 'sell' && !trade.meme;
+                  const result = resultOf(trade);
                   // No sign on a stock swapped for a meme, or on "<$0.000001".
                   const sign = trade.meme || !amount.startsWith('$') ? '' : sold ? '+' : '−';
                   return (
@@ -266,7 +284,8 @@ export function SimpleHistory({ rows: firstRows, actions }: { rows: TapeRow[]; a
                           </span>
                         </span>
                         <span className="simple-list-price">
-                          <span className={sold && !hidden ? 'basis-pos' : undefined}>{show(`${sign}${amount}`)}</span>
+                          <span>{show(`${sign}${amount}`)}</span>
+                          {result && <span className={resultClass(result)}>{resultText(result, hidden)}</span>}
                           {per && <span className="simple-sub">{show(t.simple.shares(sharesFigure(per.shares)))}</span>}
                         </span>
                       </button>

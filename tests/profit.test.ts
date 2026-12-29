@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shortfall, openProfit, positionOf, signedUsd, type WalletTrade } from '../lib/swap/profit';
+import { openProfit, positionOf, resultClass, resultText, saleResults, shortfall, signedPct, signedUsd, type WalletTrade } from '../lib/swap/profit';
 
 // 2026-12-28: Simple's Home. One token is 10^8 raw units here.
 const ONE = 100_000_000;
@@ -41,6 +41,54 @@ describe('profit or loss on what was bought here', () => {
   });
   it('signed dollars, never "+$0.00"', () => {
     expect([1.2, -0.35, 0.004, -0.004, 0, 1234.5].map(signedUsd)).toEqual(['+$1.20', '−$0.35', '$0.00', '$0.00', '$0.00', '+$1,234.50']);
+  });
+});
+
+describe('each sale against the average price paid', () => {
+  const withIds = (trades: WalletTrade[]) => trades.map((x, i) => ({ ...x, id: `t${i}` }));
+  const sum = (trades: WalletTrade[]) => [...saleResults(trades).values()].reduce((s, r) => s + r.gainUsd, 0);
+  it('all sales together are what Home counts as already made', () => {
+    const trades = withIds([t('buy', 100, 1), t('sell', 60, 0.5), t('buy', 200, 1), t('sell', 90, 0.7), t('sell', 95, 0.8), t('buy', 50, 1), t('sell', 41, 1)]);
+    expect(saleResults(trades).size).toBe(4);
+    expect(sum(trades)).toBeCloseTo(positionOf(trades)!.realizedUsd, 10);
+    // and with thousands of made-up trades
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let run = 0; run < 200; run++) {
+      const list: WalletTrade[] = [];
+      let have = 0;
+      for (let i = 0; i < 30; i++) {
+        const sell = have > 0 && rnd() < 0.5;
+        const n = sell ? Math.min(have, Math.max(1, Math.floor(have * rnd() * 1.3))) : 1 + Math.floor(rnd() * 1e8);
+        have += sell ? -n : n;
+        list.push(t(sell ? 'sell' : 'buy', 0.01 + rnd() * 500, n / ONE));
+      }
+      const made = withIds(list);
+      expect(saleResults(made).size).toBe(made.filter((x) => x.side === 'sell').length);
+      expect(sum(made)).toBeCloseTo(positionOf(made)!.realizedUsd, 6);
+    }
+  });
+  it('against the average, not the last buy', () => {
+    const r = saleResults(withIds([t('buy', 100, 1), t('buy', 200, 1), t('sell', 165, 1)])).get('t2')!;
+    expect([r.costUsd, r.gainUsd]).toEqual([150, 15]);
+    expect(r.gainPct).toBeCloseTo(10);
+  });
+  it('no result when it can’t be known', () => {
+    expect(saleResults(withIds([t('buy', 100, 1), t('sell', 440, 4)])).size).toBe(0); // part from elsewhere
+    expect(saleResults(withIds([t('sell', 440, 4)])).size).toBe(0);
+    expect(saleResults(withIds([t('buy', 100, 1), t('buy', 1, null), t('sell', 50, 0.5)])).size).toBe(0);
+    const meme = withIds([t('buy', 100, 2), { ...t('sell', 60, 1), meme: true as const }, t('sell', 55, 1)]);
+    expect([...saleResults(meme).keys()]).toEqual(['t2']);
+    expect(saleResults(meme).get('t2')!.gainUsd).toBeCloseTo(5);
+  });
+  it('in words', () => {
+    const r = (gainUsd: number, gainPct: number) => ({ costUsd: 1, gainUsd, gainPct });
+    expect(resultText(r(0.12, 3.14))).toBe('+$0.12 (+3.1%)');
+    expect(resultText(r(-0.05, -1.21))).toBe('−$0.05 (−1.2%)');
+    expect(resultText(r(-0.0006, -0.15))).toBe(signedPct(-0.15));
+    expect(resultText(r(0.12, 3.14), true)).toBe('+3.1%');
+    expect(resultText(r(0.3, 0.03))).toBe('+$0.30 (0.0%)');
+    expect([3, -3, 0.04, -0.04].map((p) => resultClass(r(1, p)))).toEqual(['basis-pos', 'basis-neg', undefined, undefined]);
   });
 });
 
