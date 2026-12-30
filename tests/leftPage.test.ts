@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeRoom, type Toast } from '../app/components/notifications/notify';
-import { LEFT_PAGE, LeftPageError, leftAfterApproval, leftBasketText, stopReason } from '../lib/swap/leftPage';
+import { LEFT_PAGE, LeftPageError, leftAfterApproval, leftBasketText, openInWallet, stopReason } from '../lib/swap/leftPage';
+import { WalletStopError } from '../lib/wallet/walletStop';
 
 describe('what a basket says after the person left it', () => {
   it('names what was bought, what was not, and the open approval', () => {
@@ -31,6 +32,15 @@ describe('what a basket says after the person left it', () => {
   });
   it('says the approval is open when a single swap is declined after leaving', () => {
     expect(leftAfterApproval(new Error('User rejected the request.'))).toMatch(/^You declined the swap in your wallet\. The swap wasn’t sent, but the approval you signed stays/);
+  });
+  it('never says nothing was sent when something was, nor that a request still open in the wallet has ended', () => {
+    const left = new WalletStopError('left');
+    const open = new WalletStopError('stopped', 7);
+    const at = (e: unknown, done: string[]) => leftBasketText({ side: 'buy', done, notDone: ['AAPLc', 'METAc'], open: openInWallet(e) ? 'AAPLc' : null, reason: stopReason(e, 'AAPLc'), approved: '60 USDC' });
+    expect(at(left, ['NVDAc'])).toBe('You bought NVDAc. Not bought: AAPLc, METAc. The router may still be approved to spend 60 USDC; you can revoke it on Portfolio.');
+    expect(at(open, [])).toBe('Your wallet may still show the request for AAPLc, and signing it there still sends it. Not bought: METAc. The router may still be approved to spend 60 USDC; you can revoke it on Portfolio.');
+    expect(leftAfterApproval(left)).toMatch(/^The swap wasn’t sent, but the approval you signed stays/);
+    expect(leftAfterApproval(open)).toMatch(/^Your wallet may still show the request for the swap, and signing it there still sends it\. The approval you signed stays/);
   });
   it('is not read as a decline in the wallet (useTxRun matches these words)', () => {
     expect(LEFT_PAGE).not.toMatch(/reject|denied/i);

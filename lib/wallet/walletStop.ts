@@ -10,8 +10,10 @@ export const WALLET_SETTLED = 'Nothing new was sent yet. Check the numbers and c
 
 export const WALLET_LEFT = 'You left before your wallet was asked, so nothing was sent.';
 
-export type WalletStopKind = 'left' | 'stopped' | 'reconnected' | 'settled' | 'sent-earlier' | 'expired';
-const SAID: Record<WalletStopKind, string> = { left: WALLET_LEFT, stopped: WALLET_STOPPED, reconnected: WALLET_RECONNECTED, settled: WALLET_SETTLED, 'sent-earlier': WALLET_SENT_EARLIER, expired: WALLET_EXPIRED };
+export const WALLET_HELD = 'An earlier request is still on its way to your wallet, so this one wasn’t sent. Reload the page and try again.';
+
+export type WalletStopKind = 'held' | 'left' | 'stopped' | 'reconnected' | 'settled' | 'sent-earlier' | 'expired';
+const SAID: Record<WalletStopKind, string> = { held: WALLET_HELD, left: WALLET_LEFT, stopped: WALLET_STOPPED, reconnected: WALLET_RECONNECTED, settled: WALLET_SETTLED, 'sent-earlier': WALLET_SENT_EARLIER, expired: WALLET_EXPIRED };
 
 export class WalletStopError extends Error {
   /** `requestId`: the wallet was already asked, and may still answer (whenAnswered in walletGuard.ts). */

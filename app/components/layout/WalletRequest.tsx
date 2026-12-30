@@ -36,13 +36,14 @@ export function WalletRequest() {
   const path = usePathname();
   // A panel says itself when it goes (useOnScreen); this is for a request without one.
   useEffect(() => walletGuard.leave(), [path]);
-  // A tap beside it, not a scroll; and not one that was already on its way when the sheet came up.
+  // A tap on plain page beside it: not a scroll, not a button, a link or a notification, and not one already on its way when the sheet
+  // came up. A link that leaves the page takes the sheet along by itself.
   const step0 = now?.step;
   useEffect(() => {
     if (!step0) return;
     const since = Date.now();
     let from: { x: number; y: number } | null = null;
-    const beside = (e: PointerEvent) => !!sheet.current && !sheet.current.contains(e.target as Node);
+    const beside = (e: PointerEvent) => !!sheet.current && !sheet.current.contains(e.target as Node) && !(e.target as Element).closest?.('a, button:enabled, input:enabled, select, textarea, summary, [role="button"], [role="dialog"], .toaster');
     const down = (e: PointerEvent) => void (from = beside(e) && Date.now() - since > 500 ? { x: e.clientX, y: e.clientY } : null);
     const lift = (e: PointerEvent) => {
       if (from && beside(e) && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 10) walletGuard.dismiss();

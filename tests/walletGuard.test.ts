@@ -680,6 +680,84 @@ describe('found in the second money review', () => {
     expect(walletStopOf(first.error)?.requestId ?? null).toBeNull();
     expect(r.w.asked.map((a) => a.method)).toEqual(['eth_signTypedData_v4', 'eth_sendTransaction']);
   });
+  it('sends nothing new while a left request is still not written down, however long that takes', async () => {
+    const r = setup();
+    r.w.slowNote = () => {};
+    const first = send(r);
+    await pass();
+    r.w.path = '/simple/AAPLc';
+    r.guard.leave();
+    const second = send(r);
+    await pass(UNSEEN_MS + 1);
+    expect(first.over).toBeUndefined();
+    expect(stopKind(second.error)).toBe('held');
+    const third = send(r);
+    await pass(1_000);
+    expect(r.w.asked).toHaveLength(1);
+    r.w.slowNote();
+    await pass();
+    expect(walletStopOf(first.error)?.requestId).toBe(r.w.asked[0].id);
+    expect(openRequestsOf(ACCOUNT).map((o) => o.id)).toEqual([r.w.asked[0].id]);
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(third.over).toBeUndefined();
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('counts as left for good, also when the person comes back to the page', async () => {
+    const r = setup();
+    const first = send(r); // no panel behind it: only the address tells
+    await pass(UNSEEN_MS + 1);
+    expect(r.guard.shown()?.step).toBe('unseen');
+    r.w.path = '/';
+    r.guard.leave();
+    r.w.path = '/simple/NVDAc';
+    send(r);
+    await pass();
+    expect(stopKind(first.error)).toBe('stopped');
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('keeps its sheet while the panel is there, whatever the address says', async () => {
+    const r = setup();
+    await r.connector.getProvider();
+    askingFrom(() => true);
+    const out = send(r);
+    await pass(UNSEEN_MS + 1);
+    r.w.path = '/NVDAc'; // the stock already open, picked again on /markets
+    r.guard.leave();
+    expect(r.guard.shown()?.step).toBe('unseen');
+    r.guard.choose('stop');
+    await pass();
+    expect(stopKind(out.error)).toBe('stopped');
+  });
+  it('sends nothing once the address changed, even with the panel still up while the next page loads', async () => {
+    const r = setup();
+    await r.connector.getProvider();
+    r.w.relayUp = false;
+    r.w.onRestart = () => { r.w.relayUp = true; r.w.path = '/'; };
+    askingFrom(() => true);
+    const out = send(r);
+    await pass(ACK_MS);
+    expect(stopKind(out.error)).toBe('settled');
+    expect(r.w.asked).toHaveLength(0);
+  });
+  it('lets a request that already waits behind it go on when the first one\u2019s panel goes later', async () => {
+    const r = setup();
+    let here = true;
+    await r.connector.getProvider();
+    askingFrom(() => here);
+    const first = send(r);
+    await pass();
+    askingFrom(() => true);
+    send(r);
+    await pass();
+    expect(first.over).toBeUndefined();
+    here = false;
+    r.guard.leave();
+    await pass();
+    expect(stopKind(first.error)).toBe('stopped');
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(r.w.asked).toHaveLength(1);
+  });
   it('closes on a tap beside it, and only puts away the one just sent', async () => {
     const r = setup();
     const out = send(r);

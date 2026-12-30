@@ -149,6 +149,8 @@ export function createWalletGuard(deps: GuardDeps) {
   let shown: Waiting | null = null;
   let choose: ((c: WaitChoice) => void) | null = null;
   let reconnects = 0;
+  /** Requests waiting for the one before them. */
+  let queued = 0;
   /** The request being dealt with: whether its panel is gone, whether the wallet may have it, and how to stop waiting for it. */
   let now: { gone: () => boolean; out: boolean; drop: () => void } | null = null;
   const stopped = () => new WalletStopError(now?.gone() ? 'left' : 'stopped');
@@ -471,7 +473,8 @@ export function createWalletGuard(deps: GuardDeps) {
         renew();
         throw stopped();
       }
-      if (Date.now() - askedAt > HELD_UP_MS) {
+      // The address changes at once on Back, while the old panel can stay up until the next page is ready.
+      if (deps.page.path() !== askedOn || Date.now() - askedAt > HELD_UP_MS) {
         renew();
         throw new WalletStopError('settled');
       }
@@ -554,7 +557,7 @@ export function createWalletGuard(deps: GuardDeps) {
         while (!over) {
           // The next request can't wait behind one whose panel is gone: it asks about this one first. Only once it is written down:
           // the library can take seconds to do that and sends it all the same.
-          if (dropped && !mine.answered && (mine.id !== null || next !== 'sent')) throw new WalletStopError('stopped', tracked());
+          if (dropped && !mine.answered && mine.id !== null) throw new WalletStopError('stopped', tracked());
           const changed = new Promise<void>((resolve) => (wake = resolve));
           const step = next;
           const until = Promise.race([answer, changed]);
@@ -622,17 +625,27 @@ export function createWalletGuard(deps: GuardDeps) {
       const page = again?.page ?? deps.page.path();
       const asking = takeAsking() ?? again?.asking ?? null;
       const asked = [Date.now(), page, asking] as const;
-      const me = { gone: () => asking?.here() === false || deps.page.path() !== page, out: false, drop: () => {} };
-      if (now?.out && now.gone()) now.drop();
-      const run = last
+      // The panel says itself whether it is gone; the address only speaks for a request without one (picking the stock already open on
+      // /markets changes the address and keeps the panel). Left once is left for good: coming back to the page doesn't bring its sheet back, so a new request must not wait for it.
+      let gone = false;
+      const me = { gone: () => (gone ||= asking ? !asking.here() : deps.page.path() !== page), out: false, drop: () => {} };
+      const before = last;
+      const left = now?.out && now.gone() ? now : null;
+      left?.drop();
+      // A left request that is never written down can't be asked about, and may still go out: the new one ends instead, unsent.
+      const free = left ? Promise.race([before, sleep(UNSEEN_MS).then(() => Promise.reject(new WalletStopError('held')))]) : before;
+      queued++;
+      const run = free
+        .finally(() => queued--)
         .then(() => guarded(args, rest, ...asked, (now = me)))
         .finally(() => {
           if (now === me) now = null;
         });
-      last = run.catch((error) => {
+      const over = run.catch((error) => {
         if (!(error instanceof WalletStopError)) refused = { at: Date.now(), asking, page };
         else if (args.method === 'wallet_switchEthereumChain') switchEnded = { at: Date.now(), error };
       });
+      last = Promise.all([before, over]);
       return run;
     };
 
@@ -697,7 +710,9 @@ export function createWalletGuard(deps: GuardDeps) {
     choose: (c: WaitChoice) => choose?.(c),
     /** The screen changed: the sheet goes with the panel that asked. */
     leave: () => {
-      if (!shown || !now?.gone()) return;
+      if (!now?.gone()) return;
+      if (now.out && queued) now.drop(); // another one waits behind it
+      if (!shown) return;
       if (now.out && shown.step !== 'connecting') show(null);
       else choose?.('stop');
     },

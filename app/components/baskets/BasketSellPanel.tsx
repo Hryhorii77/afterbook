@@ -12,7 +12,7 @@ import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
 import { basketSellBatchCalls } from '@/lib/swap/basketBatch';
-import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
+import { leftBasketText, LeftPageError, openInWallet, stopReason } from '@/lib/swap/leftPage';
 import { walletStopOf } from '@/lib/wallet/walletStop';
 import { useReconnects } from '../layout/WalletRequest';
 import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
@@ -184,7 +184,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         // Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], reason: stopReason(e, 'the sale') }));
+          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], open: openInWallet(e) ? 'the sale' : null, reason: stopReason(e, 'the sale') }), undefined, openInWallet(e));
           throw e;
         }
         setProgress(review.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -220,6 +220,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         let sentThis = false;
         // Signed, and not yet known to be mined or reverted: the allowance can still read 0 while it lands.
         let approvalOpen = false;
+        let approving = false;
         const approvalReverted = `The ${leg.symbol} approval reverted onchain. It was not sold; only the network fee was paid.`;
         const reverted = `${leg.symbol}'s swap reverted onchain (its price may have moved past the limit, or a step in the route failed); that stock did not move, only the network fee was paid.`;
         try {
@@ -229,10 +230,12 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           let approvalBlock: bigint | undefined;
           if ((await wallet.routerAllowance(token)) < leg.amountIn) {
             setBusy(`approve-${i}`);
+            approving = true;
             approvalBlock = await wallet.approveExact(token, leg.amountIn, approvalReverted, () => {
               approvalOpen = true;
             });
             approvalOpen = false;
+            approving = false;
             setBusy(`pause-${i}`);
             await new Promise((res) => setTimeout(res, LEG_PAUSE_MS));
           }
@@ -286,11 +289,14 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
                 side: 'sell',
                 done: status.filter((s) => s.status === 'done').map((s) => s.symbol),
                 unknown: maybe ? leg.symbol : null,
+                open: !maybe && !approving && openInWallet(e) ? leg.symbol : null,
                 notDone: legsLeft().map((l) => l.symbol),
-                reason: maybe ? null : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, leg.symbol),
+                reason: maybe ? null : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, approving ? `the ${leg.symbol} approval` : leg.symbol),
                 approved: open > BigInt(0) ? `${fmt(open, stockOf(leg.symbol).decimals)} ${leg.symbol}` : null,
                 approvalUnread: openRead === null || (approvalOpen && open === BigInt(0) && msg !== approvalReverted) ? leg.symbol : null,
               }),
+              undefined,
+              !maybe && openInWallet(e),
             );
           }
           throw e;

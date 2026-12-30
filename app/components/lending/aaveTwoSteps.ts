@@ -9,7 +9,8 @@ import { base } from 'wagmi/chains';
 import { erc20Abi, type PublicClient } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { AAVE_MAG7_SPOKE, SPOKE_ABI } from '@/lib/lending/aaveBorrow';
-import { AfterSigningError, LeftPageError, leftAaveText, nothingOpen, stopReason } from '@/lib/swap/leftPage';
+import { walletStopOf } from '@/lib/wallet/walletStop';
+import { AfterSigningError, LeftPageError, leftAaveText, nothingOpen, openInWallet, stopReason } from '@/lib/swap/leftPage';
 import { ACCOUNT_CHANGED } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
 
@@ -75,7 +76,7 @@ export async function sendAaveTwoSteps(opts: {
     if (msg === ACCOUNT_CHANGED && approval && approved === 'mined') {
       throw new Error(`Your wallet switched to another account or disconnected, so this stopped after the approval. ${opts.nothing} Your approval of ${approval.text} for Aave, from the first account, stays until that account uses or revokes it.`);
     }
-    if (!wallet.hasLeft() || msg === approvalReverted) throw e;
+    if (!(wallet.hasLeft() || walletStopOf(e)?.kind === 'left') || msg === approvalReverted) throw e;
     throw new LeftPageError(
       leftAaveText({
         reason: approved === 'sent' ? null : stopReason(e, approved === 'no' && approval ? 'the approval' : 'the transaction'),
@@ -86,6 +87,7 @@ export async function sendAaveTwoSteps(opts: {
         unsure: approved !== 'sent' && !nothingOpen(e),
       }),
       opts.href,
+      openInWallet(e),
     );
   }
 }

@@ -44,7 +44,7 @@ import { askingForRun, askingFrom, askingUnlisted, panelGone } from '@/lib/walle
 import { ifSignedLate } from '@/lib/wallet/walletRequests';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
-import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
+import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError, openInWallet } from '@/lib/swap/leftPage';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -538,7 +538,7 @@ export function useTxRun(texts: RunTexts) {
       if (!stopped || (stay && !stillOpen && (stopped.kind !== 'left' || toldLeft.current))) notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
-          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
+          : { kind: 'tx', tone: left && e.open ? 'info' : 'error', title: left && e.open && texts.leftTitle ? texts.leftTitle : typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
       );
     } finally {
       running.current = false;
@@ -767,7 +767,7 @@ export function useReviewedSwap(opts: {
       // Left after the approval, then the swap ended before it was sent (declined, the price moved): say the approval is open.
       const ended = (e: unknown) => {
         if (approvalDone && !sent && !wallet.hasLeft() && (e as Error).message === ACCOUNT_CHANGED) return new Error(ACCOUNT_CHANGED_AFTER_APPROVAL);
-        return approvalDone && !sent && (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e)) : e;
+        return approvalDone && !sent && (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e), undefined, openInWallet(e)) : e;
       };
       try {
         if (stale) tx = await rebuildAgainst(review, approvalDone);

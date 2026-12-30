@@ -8,7 +8,7 @@ import { USDC } from '@/lib/stocks/tokens';
 import type { BasketLeg } from '@/lib/build/customBasket';
 import { basketAmountProblem, legFloor, splitBasketUsdc, type BasketLegAmount } from '@/lib/swap/basketBuy';
 import { basketBatchCalls } from '@/lib/swap/basketBatch';
-import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
+import { leftBasketText, LeftPageError, openInWallet, stopReason } from '@/lib/swap/leftPage';
 import { walletStopOf } from '@/lib/wallet/walletStop';
 import { useReconnects } from '../layout/WalletRequest';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
@@ -247,7 +247,7 @@ export function BasketBuyPanel({
         // bought. Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], reason: stopReason(e, 'the basket') }));
+          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], open: openInWallet(e) ? 'the basket' : null, reason: stopReason(e, 'the basket') }), undefined, openInWallet(e));
           throw e;
         }
         setProgress(review.legs.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -304,6 +304,8 @@ export function BasketBuyPanel({
                 reason: reverted ? 'The USDC approval reverted onchain; only the network fee was paid' : stopReason(e, 'the approval'),
                 approved: approvalSigned && !reverted ? `${fmt(total, USDC.decimals, 2)} USDC` : null,
               }),
+              undefined,
+              openInWallet(e),
             );
           }
           throw e;
@@ -403,11 +405,12 @@ export function BasketBuyPanel({
               side: 'buy',
               done: status.filter((s) => s.status === 'done').map((s) => s.symbol),
               unknown: maybe ? leg.symbol : null,
+              open: !maybe && openInWallet(e) ? leg.symbol : null,
               notDone: left.map((l) => l.symbol),
               reason: maybe ? null : switched ? SWITCHED : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, leg.symbol),
               approved: open > BigInt(0) ? `${fmt(open, USDC.decimals, 2)} USDC${switched ? ' from the first account' : ''}` : null,
             });
-            throw switched ? new Error(text) : new LeftPageError(text);
+            throw switched ? new Error(text) : new LeftPageError(text, undefined, !maybe && openInWallet(e));
           }
           throw e;
         }

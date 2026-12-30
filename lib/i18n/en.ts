@@ -206,6 +206,7 @@ export const en = {
       stopped: 'You stopped waiting. If your wallet still shows the request, reject it there.',
       reconnected: 'Your wallet is connected again. Check the numbers and confirm once more.',
       settled: 'Nothing new was sent yet. Check the numbers and confirm once more.',
+      held: 'An earlier request is still on its way to your wallet, so this one wasn’t sent. Reload the page and try again.',
       sentEarlier: 'An earlier request went through in your wallet, so this one wasn’t sent. Check your balance before trying again.',
       expired: 'Your wallet didn’t answer in time. If it still shows the request, reject it there before trying again.',
       unknownTitle: 'Check your wallet',
