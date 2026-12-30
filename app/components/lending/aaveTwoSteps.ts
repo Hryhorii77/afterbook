@@ -6,9 +6,10 @@
 // Nothing new is asked of the wallet once the panel is gone (lib/swap/leftPage.ts) or the wallet switched to another account
 // (every call acts for the account it was built for): both checks sit right before each call.
 import { base } from 'wagmi/chains';
-import { erc20Abi, type PublicClient } from 'viem';
+import { encodeFunctionData, erc20Abi, type PublicClient } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { AAVE_MAG7_SPOKE, SPOKE_ABI } from '@/lib/lending/aaveBorrow';
+import { askWithPanel } from '@/lib/wallet/stillHere';
 import { walletStopOf } from '@/lib/wallet/walletStop';
 import { AfterSigningError, LeftPageError, leftAaveText, nothingOpen, openInWallet, stopReason } from '@/lib/swap/leftPage';
 import { ACCOUNT_CHANGED } from '../swap/useSwapWallet';
@@ -39,7 +40,9 @@ export async function sendAaveTwoSteps(opts: {
 }): Promise<Hash> {
   const { wallet, approval, client } = opts;
   if (!client) throw new Error('Base is not reachable right now. Try again in a moment.');
-  const send = opts.write as unknown as (call: Record<string, unknown>) => Promise<Hash>;
+  const write = opts.write as unknown as (call: Record<string, unknown>) => Promise<Hash>;
+  const send = (call: Record<string, unknown>) =>
+    askWithPanel({ kind: 'tx', to: call.address as string, data: encodeFunctionData(call as unknown as Parameters<typeof encodeFunctionData>[0]) }, () => write(call));
   let approved: 'no' | 'sent' | 'mined' = 'no';
   let sent = false;
   const approvalReverted = approval ? `The ${approval.symbol} approval reverted onchain. Nothing else was sent; only the network fee was paid.` : '';

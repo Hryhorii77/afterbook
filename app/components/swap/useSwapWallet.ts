@@ -31,7 +31,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useAccount, useCapabilities, useConfig, usePublicClient, useReadContract, useSendCalls, useSendTransaction, useSwitchChain, useWriteContract } from 'wagmi';
 import { getAccount, getPublicClient, waitForCallsStatus } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
-import { concat, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
+import { concat, encodeFunctionData, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { isEthBuy, KYBER_ROUTER, swapPaysAccount, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
 import { CARD_MAX_AGE_MS, ETH_CARD_MAX_AGE_MS, NATIVE_ETH, readEthUsd } from '@/lib/swap/ethPay';
@@ -39,8 +39,8 @@ import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAto
 import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
-import { walletStopOf } from '@/lib/wallet/walletStop';
-import { askingForRun, askingFrom, askingUnlisted, panelGone } from '@/lib/wallet/stillHere';
+import { WALLET_STILL_OPEN, walletStopOf } from '@/lib/wallet/walletStop';
+import { askWithPanel, askingForRun, askingFrom, askingUnlisted, panelGone } from '@/lib/wallet/stillHere';
 import { ifSignedLate } from '@/lib/wallet/walletRequests';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
@@ -197,7 +197,7 @@ export function useSwapWallet() {
 
   const ensureBase = async () => {
     mustBeOnScreen(); // the switch is a wallet request too
-    if (chainId !== base.id) await switchChainAsync({ chainId: base.id });
+    if (chainId !== base.id) await askWithPanel({ kind: 'switch' }, () => switchChainAsync({ chainId: base.id }));
   };
 
   /** What the router may spend of `token` from the connected wallet, read from the chain now. */
@@ -218,14 +218,17 @@ export function useSwapWallet() {
   const approveExact = async (token: `0x${string}`, amount: bigint, revertedMessage: string, onSigned?: () => void) => {
     mustBeOnScreen();
     mustBeSameAccount();
-    const hash = await writeContractAsync({
-      address: token,
-      abi: erc20Abi,
-      functionName: 'approve',
-      args: [KYBER_ROUTER, amount],
-      chainId: base.id,
-      dataSuffix: BUILDER_CODE_SUFFIX,
-    });
+    const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [KYBER_ROUTER, amount] });
+    const hash = await askWithPanel({ kind: 'tx', to: token, data }, () =>
+      writeContractAsync({
+        address: token,
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [KYBER_ROUTER, amount],
+        chainId: base.id,
+        dataSuffix: BUILDER_CODE_SUFFIX,
+      }),
+    );
     onSigned?.();
     let byBundler = false;
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
@@ -299,7 +302,7 @@ export function useSwapWallet() {
     const unlisted = !!tx.quote.meme && getAddress(tx.tokenIn) === getAddress(USDC.address);
     if (unlisted) askingUnlisted();
     if (forRun) askingForRun({ ruleId: forRun.ruleId, slot: forRun.slot, usd: Number(tx.quote.amountIn) / 10 ** USDC.decimals });
-    const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) }).catch((e) => {
+    const hash = await askWithPanel({ kind: 'tx', to: tx.to, data }, () => sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) })).catch((e) => {
       if (onLate) ifSignedLate(e, onLate);
       throw e;
     });
@@ -369,12 +372,14 @@ export function useSwapWallet() {
     // a wallet without the capability still sends the batch.
     mustBeOnScreen();
     mustBeSameAccount();
-    const { id } = await sendCallsAsync({
-      calls,
-      chainId: base.id,
-      forceAtomic: true,
-      capabilities: { dataSuffix: { value: BUILDER_CODE_SUFFIX, optional: true } },
-    });
+    const { id } = await askWithPanel({ kind: 'calls' }, () =>
+      sendCallsAsync({
+        calls,
+        chainId: base.id,
+        forceAtomic: true,
+        capabilities: { dataSuffix: { value: BUILDER_CODE_SUFFIX, optional: true } },
+      }),
+    );
     onSigned?.(id);
     let status;
     try {
@@ -533,9 +538,11 @@ export function useTxRun(texts: RunTexts) {
       setError(declined ? texts.declined : msg);
       // Ended by the person's own choice, or by what they were just shown: the line in the panel says what is next.
       // Left before the wallet was asked: nothing happened, so there is nothing to tell, unless a message promised how it ends.
-      // Left while the wallet had it, and then asked for something new: that request isn't over, and the wallet's own sheet asks about it.
-      const stillOpen = stay && stopped?.kind === 'stopped' && stopped.requestId != null;
-      if (!stopped || (stay && !stillOpen && (stopped.kind !== 'left' || toldLeft.current))) notify(
+      // Left while the wallet had it, and then asked for something new: that one isn't over. The sheet asks about it before the next
+      // transaction, but not before a signature or a network switch, so it is always told here too.
+      if (stay && stopped?.kind === 'stopped' && openInWallet(e)) {
+        notify({ kind: 'tx', tone: 'info', title: texts.leftTitle ?? 'A request may still be open', body: texts.say?.(WALLET_STILL_OPEN) ?? WALLET_STILL_OPEN, stay });
+      } else if (!stopped || (stay && (stopped.kind !== 'left' || toldLeft.current))) notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
           : { kind: 'tx', tone: left && e.open ? 'info' : 'error', title: left && e.open && texts.leftTitle ? texts.leftTitle : typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },

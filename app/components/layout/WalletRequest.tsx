@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
+import { onTap } from './useDismiss';
 import { KYBER_ROUTER } from '@/lib/swap/swapConstants';
 import { walletGuard } from '@/lib/wallet/walletRequests';
 import type { WaitChoice } from '@/lib/wallet/walletGuard';
@@ -42,7 +43,6 @@ export function WalletRequest() {
   useEffect(() => {
     if (!step0) return;
     const since = Date.now();
-    let from: { x: number; y: number } | null = null;
     // The trade's own buttons are locked while the wallet is asked, and a tap goes through a locked one to the page behind it.
     const onLocked = (e: PointerEvent) =>
       [...document.querySelectorAll(':is(button, input, select):disabled')].some((el) => {
@@ -50,20 +50,7 @@ export function WalletRequest() {
         return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
       });
     const beside = (e: PointerEvent) => !!sheet.current && !sheet.current.contains(e.target as Node) && !(e.target as Element).closest?.('a, button, input, select, textarea, summary, [role="button"], [role="dialog"], .toaster') && !onLocked(e);
-    const down = (e: PointerEvent) => void (from = beside(e) && Date.now() - since > 500 ? { x: e.clientX, y: e.clientY } : null);
-    const lift = (e: PointerEvent) => {
-      if (from && beside(e) && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 10) walletGuard.dismiss();
-      from = null;
-    };
-    const cancel = () => void (from = null);
-    document.addEventListener('pointerdown', down);
-    document.addEventListener('pointerup', lift);
-    document.addEventListener('pointercancel', cancel);
-    return () => {
-      document.removeEventListener('pointerdown', down);
-      document.removeEventListener('pointerup', lift);
-      document.removeEventListener('pointercancel', cancel);
-    };
+    return onTap((e) => Date.now() - since > 500 && beside(e), walletGuard.dismiss);
   }, [step0]);
 
   if (!now || (now.step === 'sent' && !now.canOpen)) return null;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useAccount, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from 'wagmi';
 import { base } from 'wagmi/chains';
-import { erc20Abi, formatUnits, parseUnits, type Hex } from 'viem';
+import { erc20Abi, formatUnits, parseUnits, toFunctionSelector, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { USDC } from '@/lib/stocks/tokens';
 import { deployedAccountProblem, deployedAccountStatus, depositAccountProblem } from '@/lib/baskets/depositAccount';
@@ -15,6 +15,7 @@ import { signedFailureText } from '@/lib/baskets/signedAnswer';
 import { ownerActionMessage, startMessage } from '@/lib/baskets/startAuth';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { AfterSigningError } from '@/lib/swap/leftPage';
+import { askWithPanel } from '@/lib/wallet/stillHere';
 import { useNotify } from '../notifications/notify';
 import { useOnScreen, useTxRun } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
@@ -80,6 +81,8 @@ const LEFT = 'This page was closed, or the wallet switched, before the next step
 const LEFT_PREPARED = 'This page was closed, or the wallet switched, before you signed the withdrawal, so your wallet wasn’t asked for it and it wasn’t submitted. Check your balance here before trying again.';
 
 const usd = (s: string) => `$${Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const TRANSFER = toFunctionSelector('transfer(address,uint256)');
 
 /** One panel per wallet: switching wallets closes the old one like leaving the page does (nothing new is asked of the wallet,
  *  what was signed is followed to its end and told in a notification that stays), and the new wallet starts clean: no note,
@@ -234,7 +237,7 @@ function WalletBasketPanel() {
     mustBeOnScreen(left);
     const open = openStep(address, step);
     try {
-      const answer = await request();
+      const answer = await askWithPanel(step === 'deposit' ? { kind: 'tx', to: USDC.address, data: TRANSFER } : { kind: 'sign' }, request);
       open.signed();
       return [answer, open.end];
     } catch (e) {
@@ -269,7 +272,7 @@ function WalletBasketPanel() {
       if (!review) return;
       if (ENROLLMENT_PAUSED) throw new Error(ENROLLMENT_PAUSED_MESSAGE);
       mustBeOnScreen();
-      const signature = await signMessageAsync({ message: { raw: review.message.raw } });
+      const signature = await askWithPanel({ kind: 'sign' }, () => signMessageAsync({ message: { raw: review.message.raw } }));
       await submitSigned(
         '/api/baskets/enroll',
         {
@@ -304,7 +307,7 @@ function WalletBasketPanel() {
       if (!address) throw new Error('Connect a wallet first.');
       const issuedAt = Date.now();
       mustBeOnScreen();
-      const signature = await signMessageAsync({ message: startMessage(address, issuedAt) });
+      const signature = await askWithPanel({ kind: 'sign' }, () => signMessageAsync({ message: startMessage(address, issuedAt) }));
       await submitSigned('/api/baskets/start', { owner: address, issuedAt, signature }, 'request to start automation');
       endNote('Basis Tilt', 'Automation started.');
       settled();
@@ -391,7 +394,7 @@ function WalletBasketPanel() {
         if (!address) throw new Error('Connect a wallet first.');
         const issuedAt = Date.now();
         mustBeOnScreen();
-        auth = { issuedAt, signature: await signMessageAsync({ account: address, message: ownerActionMessage('withdraw-sell', address, issuedAt) }) };
+        auth = { issuedAt, signature: await askWithPanel({ kind: 'sign' }, () => signMessageAsync({ account: address, message: ownerActionMessage('withdraw-sell', address, issuedAt) })) };
       }
       // Left after that first signature: don't even ask for the sale to be prepared.
       mustBeOnScreen();

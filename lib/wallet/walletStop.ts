@@ -12,6 +12,9 @@ export const WALLET_LEFT = 'You left before your wallet was asked, so nothing wa
 
 export const WALLET_HELD = 'An earlier request is still on its way to your wallet, so this one wasn’t sent. Reload the page and try again.';
 
+/** For a request the person left and nobody waits for here any more. */
+export const WALLET_STILL_OPEN = 'Your wallet may still show the request you left. Signing it there still sends it; decline it there if you don’t want it.';
+
 export type WalletStopKind = 'held' | 'left' | 'stopped' | 'reconnected' | 'settled' | 'sent-earlier' | 'expired';
 const SAID: Record<WalletStopKind, string> = { held: WALLET_HELD, left: WALLET_LEFT, stopped: WALLET_STOPPED, reconnected: WALLET_RECONNECTED, settled: WALLET_SETTLED, 'sent-earlier': WALLET_SENT_EARLIER, expired: WALLET_EXPIRED };
 

@@ -149,10 +149,10 @@ export function createWalletGuard(deps: GuardDeps) {
   let shown: Waiting | null = null;
   let choose: ((c: WaitChoice) => void) | null = null;
   let reconnects = 0;
-  /** Requests waiting for the one before them. */
-  let queued = 0;
+  /** Requests waiting for the one before them, each with how to start its time limit. */
+  const waitingBehind = new Set<() => void>();
   /** The request being dealt with: whether its panel is gone, whether the wallet may have it, and how to stop waiting for it. */
-  let now: { gone: () => boolean; out: boolean; drop: () => void } | null = null;
+  let now: { gone: () => boolean; out: boolean; drop: () => void; aside: () => boolean } | null = null;
   const stopped = () => new WalletStopError(now?.gone() ? 'left' : 'stopped');
   const heard = new Set<() => void>();
   const lateHeard = new Set<(late: LateAnswer) => void>();
@@ -510,7 +510,7 @@ export function createWalletGuard(deps: GuardDeps) {
         onAccepted: () => {
           if (accepted) return;
           accepted = true;
-          if (opensItself() && !deps.page.hidden()) openWallet();
+          if (opensItself() && !deps.page.hidden() && !me.gone() && deps.page.path() === askedOn) openWallet();
           to('unseen', UNSEEN_MS);
           next = 'sent';
           wake();
@@ -524,6 +524,13 @@ export function createWalletGuard(deps: GuardDeps) {
       me.drop = () => {
         dropped = true;
         wake();
+      };
+      // Not written down yet: the next transaction couldn't warn about it, so a stray tap must not let it go. The sheet comes back.
+      me.aside = () => {
+        if (mine.id !== null) return false;
+        next = 'sent';
+        to('unseen', UNSEEN_MS);
+        return true;
       };
       const onPage = () => {
         if (deps.page.hidden()) left = accepted;
@@ -623,20 +630,29 @@ export function createWalletGuard(deps: GuardDeps) {
       refused = null;
       const again = first && FOLLOW_UPS.has(args.method) && Date.now() - first.at < 1000 ? first : null;
       const page = again?.page ?? deps.page.path();
-      const asking = takeAsking() ?? again?.asking ?? null;
+      const asking = takeAsking(args, again?.asking);
       const asked = [Date.now(), page, asking] as const;
       // The panel says itself whether it is gone; the address only speaks for a request without one (picking the stock already open on
       // /markets changes the address and keeps the panel). Left once is left for good: coming back to the page doesn't bring its sheet back, so a new request must not wait for it.
       let gone = false;
-      const me = { gone: () => (gone ||= asking ? !asking.here() : deps.page.path() !== page), out: false, drop: () => {} };
+      const me = { gone: () => (gone ||= asking ? !asking.here() : deps.page.path() !== page), out: false, drop: () => {}, aside: () => false };
       const before = last;
-      const left = now?.out && now.gone() ? now : null;
-      left?.drop();
-      // A left request that is never written down can't be asked about, and may still go out: the new one ends instead, unsent.
-      const free = left ? Promise.race([before, sleep(UNSEEN_MS).then(() => Promise.reject(new WalletStopError('held')))]) : before;
-      queued++;
-      const run = free
-        .finally(() => queued--)
+      // A left request that is never written down can't be asked about, and may still go out: the new one ends instead, unsent, once
+      // that one has been in the way for this long since it was left.
+      let giveUp = () => {};
+      const tooLong = new Promise<void>((_, reject) => (giveUp = () => reject(new WalletStopError('held'))));
+      tooLong.catch(() => {});
+      const limit = () => {
+        const ahead = now;
+        void sleep(UNSEEN_MS).then(() => ahead && now === ahead && giveUp());
+      };
+      waitingBehind.add(limit);
+      if (now?.out && now.gone()) {
+        now.drop();
+        limit();
+      }
+      const run = Promise.race([before, tooLong])
+        .finally(() => waitingBehind.delete(limit))
         .then(() => guarded(args, rest, ...asked, (now = me)))
         .finally(() => {
           if (now === me) now = null;
@@ -711,14 +727,17 @@ export function createWalletGuard(deps: GuardDeps) {
     /** The screen changed: the sheet goes with the panel that asked. */
     leave: () => {
       if (!now?.gone()) return;
-      if (now.out && queued) now.drop(); // another one waits behind it
+      if (now.out && waitingBehind.size) {
+        now.drop(); // another one waits behind it
+        waitingBehind.forEach((limit) => limit());
+      }
       if (!shown) return;
       if (now.out && shown.step !== 'connecting') show(null);
       else choose?.('stop');
     },
-    /** A tap beside the sheet: "Stop waiting", except while the request was only just sent, when the sheet comes back if nothing happens. */
+    /** A tap beside the sheet: "Stop waiting", except while the request was only just sent or isn't written down yet, when the sheet comes back if nothing happens. */
     dismiss: () => {
-      if (shown?.step === 'sent') show(null);
+      if (shown?.step === 'sent' || (shown?.step !== 'connecting' && now?.aside())) show(null);
       else choose?.('stop');
     },
     /** What the wallet says about a request nobody waits for any more (WalletStopError.requestId), for the panel that asked. */
