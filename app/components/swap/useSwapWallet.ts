@@ -40,7 +40,7 @@ import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { walletStopOf } from '@/lib/wallet/walletStop';
-import { askingForRun, askingFrom, askingUnlisted } from '@/lib/wallet/stillHere';
+import { askingForRun, askingFrom, askingUnlisted, panelGone } from '@/lib/wallet/stillHere';
 import { ifSignedLate } from '@/lib/wallet/walletRequests';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
@@ -136,6 +136,7 @@ export function useOnScreen(text = LEFT_PAGE, href?: string) {
     onScreen.current = true;
     return () => {
       onScreen.current = false;
+      panelGone();
     };
   }, []);
   const hasLeft = () => !onScreen.current;
@@ -433,7 +434,7 @@ export function useSwapWallet() {
       await ensureBase();
       await approveExact(token, BigInt(0), revertedMessage, onSigned);
     } catch (e) {
-      throw e instanceof LeftPageError ? new LeftPageError(LEFT_REVOKE) : e;
+      throw e instanceof LeftPageError || walletStopOf(e)?.kind === 'left' ? new LeftPageError(LEFT_REVOKE) : e;
     }
   };
 
@@ -497,9 +498,11 @@ export function useTxRun(texts: RunTexts) {
   // True from the first tap to the end of the run. The buttons lock only once the screen has updated, so a very fast
   // second tap would otherwise start a second run, and a second wallet request.
   const running = useRef(false);
+  const toldLeft = useRef(false);
   const onLeave = useRef(() => {});
   onLeave.current = () => {
     if (texts.leftTitle && going.current && going.current !== 'review') {
+      toldLeft.current = true;
       notify({ kind: 'tx', title: texts.leftTitle, body: 'Your wallet won’t be asked for anything more. If it still shows a request, you can sign or decline that one there; a message here will say how it ended.' });
     }
   };
@@ -529,7 +532,10 @@ export function useTxRun(texts: RunTexts) {
       const declined = isDecline(e);
       setError(declined ? texts.declined : msg);
       // Ended by the person's own choice, or by what they were just shown: the line in the panel says what is next.
-      if (!stopped || stay) notify(
+      // Left before the wallet was asked: nothing happened, so there is nothing to tell, unless a message promised how it ends.
+      // Left while the wallet had it, and then asked for something new: that request isn't over, and the wallet's own sheet asks about it.
+      const stillOpen = stay && stopped?.kind === 'stopped' && stopped.requestId != null;
+      if (!stopped || (stay && !stillOpen && (stopped.kind !== 'left' || toldLeft.current))) notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
           : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
@@ -761,7 +767,7 @@ export function useReviewedSwap(opts: {
       // Left after the approval, then the swap ended before it was sent (declined, the price moved): say the approval is open.
       const ended = (e: unknown) => {
         if (approvalDone && !sent && !wallet.hasLeft() && (e as Error).message === ACCOUNT_CHANGED) return new Error(ACCOUNT_CHANGED_AFTER_APPROVAL);
-        return approvalDone && !sent && wallet.hasLeft() && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e)) : e;
+        return approvalDone && !sent && (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e)) : e;
       };
       try {
         if (stale) tx = await rebuildAgainst(review, approvalDone);

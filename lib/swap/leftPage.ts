@@ -45,6 +45,9 @@ export function isDecline(e: unknown): boolean {
   return false;
 }
 
+/** Whether the wallet certainly has nothing open from this error: a no, or an end before it was asked. */
+export const nothingOpen = (e: unknown) => e instanceof LeftPageError || isDecline(e) || walletStopOf(e)?.kind === 'left';
+
 /** For any wallet step: one transaction may already be signed (an approval), this one was never asked for. */
 export const LEFT_PAGE = 'This panel was closed before this step, so your wallet wasn’t asked for it and it wasn’t sent. Any approval you already signed stays until it is used or revoked.';
 

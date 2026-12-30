@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useDismiss } from '../layout/useDismiss';
 import { cardPath, type CardSpec } from '@/lib/share/cardUrl';
 import { useTheme } from '../layout/theme';
 
@@ -79,21 +80,7 @@ export function ShareButton({ path, card, fileName, text }: ShareButtonProps) {
     setCanNativeShare(typeof navigator.share === 'function');
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  useDismiss(wrapRef, open, () => setOpen(false));
 
   // X and Telegram cache a link's preview card by its exact URL (X for about a week), and the card
   // shows live numbers. A bare /MSTRc would keep showing whatever it looked like the first time

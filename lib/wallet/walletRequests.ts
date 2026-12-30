@@ -3,6 +3,7 @@ import type { Config } from 'wagmi';
 import { connect, disconnect, getTransactionCount } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { OPEN_REQUESTS_KEY } from './openRequests';
+import { onPanelGone } from './stillHere';
 import { walletStopOf } from './walletStop';
 import { recordLateRun } from '../agent/ruleStore';
 import { createWalletGuard, type WcConnector, type WcProvider } from './walletGuard';
@@ -39,6 +40,8 @@ export const walletGuard = createWalletGuard({
     open: (url) => void window.open(url, /^https?:/i.test(url) ? '_blank' : '_self', 'noreferrer noopener'),
   },
 });
+
+onPanelGone(walletGuard.leave);
 
 /** After a wallet request ended here while the wallet still had it: `fn` runs if it is signed after all, with its transaction
  *  hash (null for a one-signature batch), so whoever asked can still write it down. */

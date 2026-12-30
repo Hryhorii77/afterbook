@@ -247,7 +247,7 @@ export function BasketBuyPanel({
         // bought. Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], reason: stopReason(e, 'the basket') }));
+          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], reason: stopReason(e, 'the basket') }));
           throw e;
         }
         setProgress(review.legs.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -295,7 +295,7 @@ export function BasketBuyPanel({
           const reverted = (e as Error).message === approvalReverted;
           if (reverted) setApprovedFor(null);
           // The person left: the notification has to say nothing was bought, and what the router may still spend.
-          if (wallet.hasLeft()) {
+          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') {
             throw new LeftPageError(
               leftBasketText({
                 side: 'buy',
@@ -396,7 +396,7 @@ export function BasketBuyPanel({
           // The person left: the list above is gone with the page, so the notification has to say it all.
           // So has the error after an account switch: a rule run's page closes this panel for the new account.
           const switched = msg === ACCOUNT_CHANGED;
-          if (wallet.hasLeft() || switched) {
+          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left' || switched) {
             const left = legsLeft();
             const open = left.reduce((s, l) => s + l.amountIn, BigInt(0));
             const text = leftBasketText({

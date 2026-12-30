@@ -10,6 +10,11 @@ export interface Asking {
   unlisted?: true;
   run?: RunOf;
 }
+/** A panel that can ask the wallet has just gone from the screen. */
+const goneHeard = new Set<() => void>();
+export const onPanelGone = (fn: () => void) => void goneHeard.add(fn);
+export const panelGone = () => goneHeard.forEach((fn) => fn());
+
 let next: (Asking & { at: number }) | null = null;
 
 export const askingFrom = (here: () => boolean) => void (next = { here, at: Date.now() });

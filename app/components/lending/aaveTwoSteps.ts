@@ -9,7 +9,7 @@ import { base } from 'wagmi/chains';
 import { erc20Abi, type PublicClient } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { AAVE_MAG7_SPOKE, SPOKE_ABI } from '@/lib/lending/aaveBorrow';
-import { AfterSigningError, isDecline, LeftPageError, leftAaveText, stopReason } from '@/lib/swap/leftPage';
+import { AfterSigningError, LeftPageError, leftAaveText, nothingOpen, stopReason } from '@/lib/swap/leftPage';
 import { ACCOUNT_CHANGED } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
 
@@ -83,7 +83,7 @@ export async function sendAaveTwoSteps(opts: {
         approved: approval && approved !== 'no' ? approval.text : null,
         unread: approved === 'sent',
         standing: approval ? null : opts.standing,
-        unsure: approved !== 'sent' && !(e instanceof LeftPageError) && !isDecline(e),
+        unsure: approved !== 'sent' && !nothingOpen(e),
       }),
       opts.href,
     );

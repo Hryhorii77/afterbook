@@ -41,7 +41,8 @@ export const en = {
     toLight: 'Switch to light mode',
     toDark: 'Switch to dark mode',
   },
-  mode: { label: 'Simple or Pro', simple: 'Simple', pro: 'Pro' },
+  // Names, the same in every language (owner, 2026-12-30). The code still says `simple`.
+  mode: { label: 'Light or Pro', simple: 'Light', pro: 'Pro' },
   simple: {
     loading: 'Loading…',
     home: 'Home',

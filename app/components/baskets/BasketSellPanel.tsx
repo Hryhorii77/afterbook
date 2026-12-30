@@ -184,7 +184,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         // Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], reason: stopReason(e, 'the sale') }));
+          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], reason: stopReason(e, 'the sale') }));
           throw e;
         }
         setProgress(review.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -280,7 +280,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           const maybe = sentThis && msg !== reverted && msg !== SWAP_CANCELLED;
           if (maybe) setUnknownSymbol(leg.symbol);
           // The person left: the list above is gone with the page, so the notification has to say it all.
-          if (wallet.hasLeft()) {
+          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') {
             throw new LeftPageError(
               leftBasketText({
                 side: 'sell',
