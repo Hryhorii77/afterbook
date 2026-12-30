@@ -49,38 +49,73 @@ export function feedPrice(answer: bigint, updatedAt: bigint, multiplier: bigint,
  *  prices (2 s) and the paid live gaps (3 s) wait for the tape, so a hanging feed can't empty those (review, 2026-12-29). */
 const WAIT_MS = 1_000;
 
-/** Every feed's price per share, by symbol. A stock is missing when it has no feed, its feed is paused, or it couldn't be
- *  read: the tape is then exactly what it was without Chainlink. Never throws. */
+/** A price that can't be read now is the last one read, for this long: a few tape builds (one every 20 s), so one slow answer
+ *  changes nothing. Measured from when it was asked for. */
+export const KEEP_MS = 2 * 60_000;
+/** Builds in a row on this server with no price at all before it is an error in the log and not a warning. */
+const FAILS_FOR_ERROR = 3;
+
+/** Per stock, the last answer: its price, or null when the feed itself said there is none (paused, zero). */
+const last = new Map<string, { price: FeedPrice | null; at: number; read: number }>();
+let reads = 0;
+let failsInARow = 0;
+
+/** Every feed's price per share, by symbol. One that can't be read keeps its last price for KEEP_MS; an answer that comes after
+ *  WAIT_MS is kept for the next build. A stock is missing when it has no feed, its feed is paused, or it couldn't be read for longer:
+ *  the tape is then exactly what it was without Chainlink. Never throws. */
 export async function readFeedPrices(): Promise<Map<string, FeedPrice>> {
-  const out = new Map<string, FeedPrice>();
   const feeds = Object.entries(CHAINLINK_FEEDS).flatMap(([symbol, feed]) => {
     const stock = getStock(symbol);
     return stock ? [{ symbol, feed, token: stock.tokenAddress }] : [];
   });
+  const read = ++reads;
+  const at = Date.now();
+  let problem: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const read = getClient().multicall({
+  const ask = async () => {
+    const results = await getClient().multicall({
       contracts: feeds.flatMap((f) => [
         { address: f.feed, abi: FEED_ABI, functionName: 'latestRoundData' as const },
         { address: FEED_REGISTRY, abi: REGISTRY_ABI, functionName: 'getOracleParams' as const, args: [f.token] as const },
       ]),
       allowFailure: true,
     });
-    const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error('timed out')), WAIT_MS)));
-    const results = await Promise.race([read, late]);
+    let answered = 0;
     feeds.forEach((f, i) => {
       const round = results[2 * i];
       const params = results[2 * i + 1];
       if (round?.status !== 'success' || params?.status !== 'success') return;
+      answered++;
+      // A slow answer must not replace one asked for after it.
+      if ((last.get(f.symbol)?.read ?? 0) > read) return;
       const [, answer, , updatedAt] = round.result as readonly [bigint, bigint, bigint, bigint, bigint];
       const [multiplier, paused] = params.result as readonly [bigint, boolean];
-      const price = feedPrice(answer, updatedAt, multiplier, paused);
-      if (price) out.set(f.symbol, price);
+      last.set(f.symbol, { price: feedPrice(answer, updatedAt, multiplier, paused), at, read });
     });
+    // viem doesn't throw when the node is down: it marks every call as failed.
+    if (!answered) throw new Error('no feed answered');
+  };
+  try {
+    await Promise.race([ask(), new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error('timed out')), WAIT_MS)))]);
   } catch (err) {
-    console.error('[chainlink] feeds not read:', err instanceof Error ? err.message.split('\n')[0] : err);
+    problem = err instanceof Error ? err.message.split('\n')[0] : String(err);
   } finally {
     clearTimeout(timer);
+  }
+
+  const now = Date.now();
+  const out = new Map<string, FeedPrice>();
+  let known = 0;
+  for (const { symbol } of feeds) {
+    const l = last.get(symbol);
+    if (!l || now < l.at || now - l.at > KEEP_MS) continue;
+    known++;
+    if (l.price) out.set(symbol, l.price);
+  }
+  failsInARow = known ? 0 : failsInARow + 1;
+  if (problem) {
+    const lasting = failsInARow >= FAILS_FOR_ERROR;
+    console[lasting ? 'error' : 'warn'](`[chainlink] feeds not read: ${problem}${known ? '; using the last prices' : lasting ? `; none for ${failsInARow} reads in a row` : ''}`);
   }
   return out;
 }

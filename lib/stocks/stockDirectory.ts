@@ -169,7 +169,8 @@ async function fetchVolumes(addresses: string[]): Promise<Record<string, number 
     await wait(RETRY_WAIT_MS);
     failed = await pass(failed);
   }
-  if (failed.length) console.error(`[directory] 24h volume unreadable for ${failed.length} of ${addresses.length} tokens${limited ? ' (rate limited)' : ''}`);
+  // A warning: these keep their last volume. When too much is unknown to be cached, that is logged as an error (keepLastGood).
+  if (failed.length) console.warn(`[directory] 24h volume unreadable for ${failed.length} of ${addresses.length} tokens${limited ? ' (rate limited)' : ''}`);
   return out;
 }
 
