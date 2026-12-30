@@ -95,9 +95,10 @@ export function BasketBuyPanel({
   onRunSent?: (totalUsd: number, hash: Hex) => void;
   /** The run ended with at least one swap mined: what was paid (a swap sent but not known to have failed
    *  counts), every hash, and the stocks not bought. Also called after a one-signature batch succeeds. */
-  onRunDone?: (r: { paidUsd: number; hashes: Hex[]; notBought: string[] }) => void;
+  /** `late`: the last swap was signed after "Stop waiting" and isn't known to be mined; `paidUsd` counts it, `hashes` doesn't. */
+  onRunDone?: (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => void;
   /** The run's first swap was mined and reverted, or cancelled in the wallet: nothing was bought. */
-  onRunNothing?: () => void;
+  onRunNothing?: (firstSwap: Hex) => void;
   /** A swap (or the one-signature basket) was sent but its outcome couldn't be read: it may have been bought. */
   onUnknown?: () => void;
   /** A rule run is one buy: no "Review the rest" after it stops. */
@@ -344,7 +345,8 @@ export function BasketBuyPanel({
               onUnknown?.();
               onRunDone?.({
                 paidUsd: Number(paidRaw + leg.amountIn) / 1e6,
-                hashes: h ? [...minedHashes, h] : minedHashes,
+                hashes: minedHashes,
+                late: { hash: h, usd: Number(leg.amountIn) / 1e6 },
                 notBought: legsLeft().map((l) => l.symbol).filter((s) => s !== leg.symbol),
               });
             },
@@ -381,7 +383,7 @@ export function BasketBuyPanel({
               notBought: legsLeft().map((l) => l.symbol).filter((s) => !(maybe && s === leg.symbol)),
             });
           } else if (firstSent && failedForSure) {
-            onRunNothing?.();
+            onRunNothing?.(firstSent);
           }
           // The person left: the list above is gone with the page, so the notification has to say it all.
           // So has the error after an account switch: a rule run's page closes this panel for the new account.

@@ -57,8 +57,8 @@ export function RebalanceRun({
   /** 'buy': due and fresh; 'pending': its buy was sent; 'gone': no longer due; 'stale': check again. */
   mode: 'buy' | 'pending' | 'gone' | 'stale';
   onRunSent: (totalUsd: number, hash: Hex) => void;
-  onRunDone: (r: { paidUsd: number; hashes: Hex[]; notBought: string[] }) => void;
-  onRunNothing: () => void;
+  onRunDone: (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => void;
+  onRunNothing: (firstSwap: Hex) => void;
   /** The basket buy is preparing, asking the wallet or sending: the page locks everything that could unmount it. */
   onBusy: (busy: boolean) => void;
   /** A run is in progress: the eligibility box can't be unticked (that would unmount the buy mid-run). */

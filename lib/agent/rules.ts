@@ -83,8 +83,53 @@ export interface RuleRun {
   reason?: string;
   /** A rebalance run: every swap's hash (`hash` is the first, which settles a pending run). */
   hashes?: string[];
+  /** Pending on a swap signed late (`hash`, when known): what this run's other swaps, in `hashes`, already bought for sure. */
+  sureUsd?: number;
   /** Bought: anything the history should say (a rebalance run that stopped part way). */
   note?: string;
+}
+
+export const MARKED_NOTE = 'marked as bought by you';
+const total = (a = 0, b = 0) => Math.min(Math.round((a + b) * 100) / 100, RULE_LIMITS.maxCapUsd);
+/** A run's swaps other than the one it waits for; at most 3, so that one still fits (isRuleRun). */
+const others = (r: RuleRun) => [...new Set([...(r.hashes ?? []), ...(r.outcome === 'bought' && r.hash ? [r.hash] : [])])].filter((h) => r.outcome === 'bought' || h !== r.hash).slice(0, 3);
+
+/** A swap signed after "Stop waiting" joins what the slot already holds: a newer buy of the same run is never lost, or the run
+ *  would be due again. `late` is pending, with only its own swap's `usd`. */
+export function addLateSwap(was: RuleRun | undefined, late: RuleRun): RuleRun {
+  if (!was || was.outcome === 'skipped') return { ...late, sureUsd: 0 };
+  // The same swap: told before without its hash, or answered by the person already.
+  if (was.note === MARKED_NOTE || (late.hash && (was.hash === late.hash || was.hashes?.includes(late.hash)))) return was;
+  if (was.outcome === 'pending' && !was.hash) return late.hash ? { ...was, hash: late.hash } : was;
+  const note = late.note ?? was.note;
+  // Another swap is on its way: that one is followed, and this one counts as bought (the safe side).
+  if (was.outcome === 'pending') return { ...was, note, usd: total(was.usd, late.usd), sureUsd: total(was.sureUsd, late.usd), hashes: [...others(was), ...(late.hash ? [late.hash] : [])].slice(0, 3) };
+  return { ...late, note, usd: total(was.usd, late.usd), sureUsd: was.usd ?? 0, hashes: others(was) };
+}
+/** A new swap just sent, when a late one was written down while the wallet was asked: that one counts as bought. */
+export function addNewSwap(was: RuleRun | undefined, sent: RuleRun): RuleRun {
+  if (!was || was.outcome === 'skipped' || was.hash === sent.hash) return sent;
+  return { ...sent, usd: total(sent.usd, was.usd), sureUsd: was.usd ?? 0, hashes: [...others(was), ...(was.outcome === 'pending' && was.hash ? [was.hash] : [])].slice(0, 3) };
+}
+/** The run's own swaps are mined: with a late one that joined it meanwhile. */
+export function finishRun(was: RuleRun | undefined, done: RuleRun): RuleRun {
+  if (was?.outcome === 'bought' && done.hash && (was.hash === done.hash || was.hashes?.includes(done.hash))) return was;
+  if (was?.outcome !== 'pending' || !was.sureUsd) return done;
+  const hashes = [...new Set([...others(was), ...(done.hashes ?? (done.hash ? [done.hash] : []))])].slice(0, 4);
+  return { ...done, usd: total(done.usd, was.sureUsd), hashes };
+}
+/** What a pending run becomes when its swap is known not to have gone through: null (due again), or bought for what its other
+ *  swaps paid. */
+export function runWithoutLate(run: RuleRun): RuleRun | null {
+  if (!run.sureUsd) return null;
+  const { sureUsd, from: _from, nonce: _nonce, hash: _hash, ...rest } = run;
+  return { ...rest, outcome: 'bought', usd: sureUsd, ...(run.hashes?.length ? { hash: run.hashes[0] } : {}), note: 'One swap didn\u2019t go through.' };
+}
+/** And when it did. */
+export function runWithLate(run: RuleRun): RuleRun {
+  const { sureUsd: _sure, ...rest } = run;
+  const hashes = [...others(run), ...(run.hash ? [run.hash] : [])];
+  return { ...rest, outcome: 'bought', ...(hashes.length ? { hash: hashes[0], hashes } : {}) };
 }
 
 export const REBALANCE_SYMBOL = 'basket';
@@ -245,7 +290,8 @@ export function isRuleRun(v: unknown): v is RuleRun {
     isDayKey(r.slot) &&
     isNum(r.at, 0, Number.MAX_SAFE_INTEGER) &&
     (r.outcome === 'bought' || r.outcome === 'pending' || r.outcome === 'skipped') &&
-    (r.usd === undefined || isNum(r.usd, 0, RULE_LIMITS.maxRunUsd)) &&
+    (r.usd === undefined || isNum(r.usd, 0, RULE_LIMITS.maxCapUsd)) && // more than one run's limit when a swap signed late joined it
+    (r.sureUsd === undefined || isNum(r.sureUsd, 0, RULE_LIMITS.maxCapUsd)) &&
     (r.hash === undefined || (typeof r.hash === 'string' && HASH_RE.test(r.hash))) &&
     (r.from === undefined || (typeof r.from === 'string' && /^0x[0-9a-fA-F]{40}$/.test(r.from))) &&
     (r.nonce === undefined || isInt(r.nonce, 0, Number.MAX_SAFE_INTEGER)) &&
@@ -285,6 +331,7 @@ function pickRun(r: RuleRun): RuleRun {
   if (r.reason !== undefined) out.reason = r.reason;
   if (r.from !== undefined) out.from = r.from;
   if (r.nonce !== undefined) out.nonce = r.nonce;
+  if (r.sureUsd !== undefined) out.sureUsd = r.sureUsd;
   if (r.hashes !== undefined) out.hashes = [...r.hashes];
   if (r.note !== undefined) out.note = r.note;
   return out;

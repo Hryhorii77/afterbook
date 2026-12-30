@@ -12,7 +12,7 @@ const ACCOUNT = '0x1111111111111111111111111111111111111111';
 const HASH = `0x${'ab'.repeat(32)}`;
 const TX = { method: 'eth_sendTransaction', params: [{ from: ACCOUNT, to: '0x2222222222222222222222222222222222222222' }] };
 
-function setup(values: { id: number; response?: { result?: unknown } }[] = []) {
+function setup(values: { id: number; response?: { result?: unknown } }[] = [], beforeCount = () => Promise.resolve()) {
   const connection = { uid: 'u1' };
   const relay = new EventEmitter();
   const history = new EventEmitter();
@@ -78,7 +78,7 @@ function setup(values: { id: number; response?: { result?: unknown } }[] = []) {
     getChainId: async () => (provider.session ? 8453 : 1), isAuthorized: async () => true, onDisconnect: vi.fn(),
   };
   const guard = createWalletGuard({
-    chainId: 8453, connection: (uid) => (uid === connection.uid ? { accounts: [ACCOUNT], chainId: 8453 } : null), txCount: async () => w.count, connectElsewhere: async () => {},
+    chainId: 8453, connection: (uid) => (uid === connection.uid ? { accounts: [ACCOUNT], chainId: 8453 } : null), txCount: async () => (await beforeCount(), w.count), connectElsewhere: async () => {},
     page: { path: () => w.path, onOther: () => {}, hidden: () => w.hidden, onChange: (fn) => (w.change = fn), open: (url) => w.opened.push(url), onPhone: true },
   });
   const inner = connector.onDisconnect;
@@ -324,6 +324,9 @@ describe('one trade is never sent twice', () => {
     r.w.count = 8;
     r.guard.choose('declined');
     await pass();
+    expect(r.guard.shown()?.step).toBe('maybe');
+    r.guard.choose('went');
+    await pass();
     expect(stopKind(second.error)).toBe('sent-earlier');
     kept.set('afterbook-open-requests', '[]');
     const honest = await stopped();
@@ -346,6 +349,9 @@ describe('one trade is never sent twice', () => {
     const signed = setup();
     signed.w.count = 8;
     const out = send(signed);
+    await pass();
+    expect(signed.guard.shown()?.step).toBe('maybe');
+    signed.guard.choose('went');
     await pass();
     expect(stopKind(out.error)).toBe('sent-earlier');
   });
@@ -497,6 +503,9 @@ describe('found in the money review', () => {
     r.w.count = 8;
     const out = send(r, { ...TX, method: 'wallet_sendTransaction' });
     await pass();
+    expect(r.guard.shown()?.step).toBe('maybe');
+    r.guard.choose('went');
+    await pass();
     expect(stopKind(out.error)).toBe('sent-earlier');
     expect(openRequestsOf(ACCOUNT).map((o) => o.id)).toEqual([6]);
   });
@@ -523,7 +532,7 @@ describe('found in the second money review', () => {
     r.guard.whenAnswered(walletStopOf(e)!.requestId!, (l) => heard.push(l.hash));
     return heard;
   };
-  it('tells the panel when only the transaction count shows the old request went through, and again with its hash', async () => {
+  it('tells the panel when the person says the old request went through, and again with its hash', async () => {
     const r = setup();
     const first = await ask(r);
     r.guard.choose('again');
@@ -532,6 +541,10 @@ describe('found in the second money review', () => {
     const heard = listen(r, first.error);
     r.w.count = 8;
     const second = send(r);
+    await pass();
+    expect(heard).toEqual([]);
+    expect(r.guard.shown()?.step).toBe('maybe');
+    r.guard.choose('went');
     await pass();
     expect(stopKind(second.error)).toBe('sent-earlier');
     expect(heard).toEqual([null]);
@@ -604,6 +617,9 @@ describe('found in the second money review', () => {
     r.w.count = 8;
     send(r);
     await pass();
+    expect(r.guard.shown()?.step).toBe('maybe');
+    r.guard.choose('went');
+    await pass();
     expect(heard).toEqual([null]);
   });
   it('renews the relay on the way back from approving the new connection', async () => {
@@ -621,6 +637,111 @@ describe('found in the second money review', () => {
     expect(r.w.restarts).toBe(before + 1);
     approve();
     await pass();
+  });
+});
+
+describe('found in the code review', () => {
+  it('takes another transaction of the account for nothing but that, and still wants the old request settled', async () => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    const r = setup();
+    const heard: unknown[] = [];
+    r.guard.whenAnswered(5, (l) => heard.push(l));
+    r.w.count = 8; // a transfer made in the wallet
+    const out = send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('maybe');
+    r.guard.choose('other');
+    await pass();
+    expect(r.guard.shown()?.step).toBe('earlier');
+    r.guard.choose('declined');
+    await pass();
+    expect(stopKind(out.error)).toBe('settled');
+    expect([heard, r.w.asked, openRequestsOf(ACCOUNT)]).toEqual([[], [], []]);
+  });
+  it('is confirmed again when the question is settled elsewhere (another tab, a late rejection)', async () => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    const r = setup();
+    r.w.count = 8;
+    const out = send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('maybe');
+    (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id: 5, response: { error: { code: 5000, message: 'User rejected' } } });
+    await pass();
+    expect(stopKind(out.error)).toBe('settled');
+    expect(r.w.asked).toHaveLength(0);
+  });
+  it('believes the wallet over "I rejected it" when it was signed while the chain was being read', async () => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    let slow = Promise.resolve();
+    const r = setup([], () => slow);
+    const out = send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('earlier');
+    let read = () => {};
+    slow = new Promise((resolve) => (read = resolve));
+    r.guard.choose('declined');
+    await pass();
+    (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id: 5, response: { result: HASH } });
+    read();
+    await pass();
+    expect(stopKind(out.error)).toBe('sent-earlier');
+    expect(r.w.asked).toHaveLength(0);
+  });
+  it('takes every card off when an earlier one went through', async () => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7, went: true });
+    const r = setup();
+    const before = r.guard.reconnects();
+    const out = send(r);
+    await pass();
+    expect(stopKind(out.error)).toBe('sent-earlier');
+    expect(r.guard.reconnects()).toBe(before + 1);
+  });
+  it('remembers an open request when the browser refuses to save it', () => {
+    vi.stubGlobal('localStorage', { getItem: () => '[]', setItem: () => { throw new Error('QuotaExceededError'); } });
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), count: 7 });
+    expect(JSON.parse(kept.get('afterbook-open-requests')!)).toHaveLength(2);
+  });
+  it('changes nothing when the person stops at that question', async () => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    const r = setup();
+    r.w.count = 8;
+    const out = send(r);
+    await pass();
+    r.guard.choose('stop');
+    await pass();
+    expect(stopKind(out.error)).toBe('stopped');
+    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ id: 5, count: 7 }]);
+  });
+  it('isn\u2019t misled by a node that hasn\u2019t counted the approval just sent', async () => {
+    const r = setup();
+    send(r);
+    await pass();
+    r.w.asked[0].answer({ result: HASH });
+    await pass();
+    send(r); // the swap, with the count still read as 7
+    await pass(UNSEEN_MS);
+    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ count: 8 }]);
+    r.guard.choose('stop');
+    await pass();
+    r.w.count = 8;
+    send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('earlier');
+  });
+  it.each(['stop', 'again', null] as const)('hands over a signed transaction the library hasn\u2019t passed on yet (%s)', async (choice) => {
+    const r = setup();
+    r.w.accepts = false;
+    const out = send(r);
+    await pass(UNSEEN_MS);
+    // The wallet's answer is written down, but the library still waits for the relay to confirm the request.
+    (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id: r.w.asked[0].id, response: { result: HASH } });
+    if (choice) r.guard.choose(choice);
+    await pass(ACK_MS);
+    expect(out).toEqual({ value: HASH, over: true });
+    expect(r.guard.shown()).toBeNull();
   });
 });
 

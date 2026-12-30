@@ -586,9 +586,9 @@ export function useReviewedSwap(opts: {
   sameTrade: (next: SwapTx, reviewed: SwapTx) => boolean;
   texts: RunTexts & { reverted: string; approvalReverted: string };
   onSwapped: (tx: SwapTx, hash: Hex) => void;
-  /** Bookkeeping only: the wallet has sent the swap (not yet mined). No hash: signed after the person stopped waiting, and only
-   *  the account's transaction count says so. */
-  onSent?: (tx: SwapTx, hash: Hex | null) => void;
+  /** Bookkeeping only: the wallet has sent the swap (not yet mined). No hash: signed after the person stopped waiting (`late`),
+   *  and only the person says so. */
+  onSent?: (tx: SwapTx, hash: Hex | null, late?: boolean) => void;
   /** Bookkeeping only: a sent swap was mined and reverted, or cancelled in the wallet (nothing swapped). */
   onSendFailed?: (tx: SwapTx, hash: Hex) => void;
   /** Bookkeeping only, either flow: the wallet has taken the swap (two steps: sent; one signature: the batch
@@ -662,7 +662,7 @@ export function useReviewedSwap(opts: {
   /** Signed after the person stopped waiting: written down like any other (a rule's run, a plan link's lock), and its card goes. */
   const signedLate = (tx: SwapTx) => (hash: Hex | null) => {
     setReview(null);
-    opts.onSent?.(tx, hash);
+    opts.onSent?.(tx, hash, true);
     opts.onStarted?.(tx);
   };
 

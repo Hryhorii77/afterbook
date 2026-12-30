@@ -23,11 +23,13 @@ const isOpen = (r: Partial<OpenRequest> | null): r is OpenRequest =>
 
 // Also in memory: private mode must not lose the check while the page is open.
 let known: OpenRequest[] = [];
+/** The last save was refused (full or blocked storage): what is stored is older than `known`. */
+let unsaved = false;
 function all(now: number): OpenRequest[] {
   let saved: OpenRequest[] = known;
   try {
     const raw = JSON.parse(localStorage.getItem(OPEN_REQUESTS_KEY) ?? 'null') as unknown;
-    if (Array.isArray(raw)) saved = raw.filter(isOpen);
+    if (Array.isArray(raw) && !unsaved) saved = raw.filter(isOpen);
   } catch {
     // Blocked storage, or something else wrote there.
   }
@@ -37,7 +39,9 @@ function save(list: OpenRequest[]) {
   known = list;
   try {
     localStorage.setItem(OPEN_REQUESTS_KEY, JSON.stringify(list.slice(-20)));
+    unsaved = false;
   } catch {
+    unsaved = true;
     // `known` still has it.
   }
 }

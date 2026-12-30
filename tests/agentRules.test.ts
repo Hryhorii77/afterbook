@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   RULE_LIMITS,
   cadenceText,
+  addLateSwap,
+  addNewSwap,
   cleanRuns,
+  finishRun,
+  MARKED_NOTE,
+  runWithLate,
+  runWithoutLate,
   exportFile,
   importFile,
   isDayKey,
@@ -144,5 +150,52 @@ describe('rule validation and backup', () => {
     expect(importFile('{"app":"afterbook-rules","version":2}', { rules: [], runs: [] }, known)).toMatch(/newer version/);
     const many = Array.from({ length: 13 }, (_, i) => ({ ...base, id: `rule_x${i}` }));
     expect(importFile(JSON.stringify({ app: 'afterbook-rules', version: 1, rules: many, runs: [] }), { rules: [{ ...base, id: 'rule_y' }], runs: [] }, known)).toMatch(/the most is 12/);
+  });
+});
+
+describe('a swap signed after "Stop waiting"', () => {
+  const H = (c: string) => `0x${c.repeat(64)}`;
+  const base = { ruleId: 'rule_1', symbol: 'NVDAc', slot: '2026-12-30', at: 1 };
+  const late = { ...base, outcome: 'pending' as const, usd: 50, hash: H('b') };
+  const bought = { ...base, outcome: 'bought' as const, usd: 50, hash: H('a') };
+  const saved = (r: unknown) => cleanRuns([r], new Set(['rule_1']));
+
+  it('is due again when it reverts and nothing else was bought', () => expect(runWithoutLate(addLateSwap(undefined, late))).toBeNull());
+  it('never makes a run that was bought since due again, and counts both when both went through', () => {
+    const run = addLateSwap(bought, late);
+    expect(run).toMatchObject({ outcome: 'pending', usd: 100, sureUsd: 50, hash: H('b'), hashes: [H('a')] });
+    expect(saved(run)).toEqual([run]);
+    expect(runWithoutLate(run)).toMatchObject({ outcome: 'bought', usd: 50, hash: H('a') });
+    expect(runWithLate(run)).toMatchObject({ outcome: 'bought', usd: 100, hashes: [H('a'), H('b')] });
+    expect(runWithLate(run)).not.toHaveProperty('sureUsd');
+  });
+  it('joins a newer buy that is still on its way, however that one ends', () => {
+    const run = addLateSwap({ ...base, outcome: 'pending', usd: 50, hash: H('c'), hashes: [H('c')] }, late);
+    expect(run).toMatchObject({ outcome: 'pending', usd: 100, sureUsd: 50, hash: H('c'), hashes: [H('b')] });
+    expect(finishRun(run, { ...bought, hash: H('c') })).toMatchObject({ outcome: 'bought', usd: 100, hashes: [H('b'), H('c')] });
+    expect(runWithoutLate(run)).toMatchObject({ outcome: 'bought', usd: 50, hash: H('b') });
+  });
+  it('is kept when a new buy is sent right after it', () => {
+    const run = addNewSwap(addLateSwap(undefined, late), { ...base, outcome: 'pending', usd: 50, hash: H('c') });
+    expect(run).toMatchObject({ usd: 100, sureUsd: 50, hash: H('c'), hashes: [H('b')] });
+  });
+  it('counts once when it is told without its hash first, or marked by the person', () => {
+    const told = addLateSwap(undefined, { ...late, hash: undefined });
+    expect(addLateSwap(told, late)).toMatchObject({ usd: 50, hash: H('b') });
+    const marked = { ...runWithLate(told), note: MARKED_NOTE };
+    expect(addLateSwap(marked, late)).toBe(marked);
+    const run = addLateSwap(undefined, late);
+    expect(addLateSwap(run, late)).toBe(run);
+  });
+  it('isn\u2019t counted twice when the page and the chain check both settle it', () => {
+    const settled = runWithLate(addLateSwap(bought, late));
+    expect(finishRun(settled, { ...bought, hash: H('b') })).toBe(settled);
+  });
+  it('stays a valid record at the limits', () => {
+    const big = { ...bought, usd: RULE_LIMITS.maxRunUsd, hashes: ['a', 'c', 'd', 'e'].map(H) };
+    const run = addLateSwap(big, late);
+    expect(run.usd).toBe(RULE_LIMITS.maxRunUsd + 50);
+    expect(saved(run)).toHaveLength(1);
+    expect(saved(runWithLate(run))).toHaveLength(1);
   });
 });

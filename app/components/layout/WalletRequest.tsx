@@ -38,8 +38,8 @@ export function WalletRequest() {
     </button>
   );
   const { step, wallet, canOpen, canTry } = now;
-  const title = { connecting: text.connectingTitle, sent: text.sentTitle(wallet), silent: text.silentTitle, unseen: text.unseenTitle, earlier: text.earlierTitle }[step];
-  const body = { connecting: text.connectingBody, sent: text.sentBody, silent: canTry ? text.silentBody : text.endedBody, unseen: text.oldNote, earlier: text.earlierBody(wallet) }[step];
+  const title = { connecting: text.connectingTitle, sent: text.sentTitle(wallet), silent: text.silentTitle, unseen: text.unseenTitle, earlier: text.earlierTitle, maybe: text.maybeTitle }[step];
+  const body = { connecting: text.connectingBody, sent: text.sentBody, silent: canTry ? text.silentBody : text.endedBody, unseen: text.oldNote, earlier: text.earlierBody(wallet), maybe: text.maybeBody }[step];
   return (
     <section className="wallet-request" role="alertdialog" aria-labelledby="wallet-request-title" aria-describedby="wallet-request-body" lang={lang}>
       <h2 id="wallet-request-title">{title}</h2>
@@ -50,6 +50,7 @@ export function WalletRequest() {
         {step === 'silent' && [button('again', text.again, true), canTry && button('try', text.tryAnyway), button('stop', text.stop)]}
         {step === 'unseen' && [canOpen && button('open', text.openAgain, true), button('again', text.again), button('stop', text.stop)]}
         {step === 'earlier' && [canOpen && button('open', text.open(wallet), true), button('declined', text.declined), button('stop', text.stop)]}
+        {step === 'maybe' && [button('went', text.went), button('other', text.other), button('stop', text.stop)]}
       </div>
     </section>
   );

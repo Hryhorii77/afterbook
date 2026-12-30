@@ -82,8 +82,8 @@ export interface WcConnector {
   onDisconnect(error?: Error): void;
 }
 
-export type WaitStep = 'connecting' | 'sent' | 'silent' | 'unseen' | 'earlier';
-export type WaitChoice = 'open' | 'again' | 'try' | 'stop' | 'declined';
+export type WaitStep = 'connecting' | 'sent' | 'silent' | 'unseen' | 'earlier' | 'maybe';
+export type WaitChoice = 'open' | 'again' | 'try' | 'stop' | 'declined' | 'went' | 'other';
 export interface Waiting {
   step: WaitStep;
   /** The wallet's own name, '' when it gave none. */
@@ -95,8 +95,8 @@ export interface Waiting {
 }
 /** A request answered after nobody waited for it any more. */
 export interface LateAnswer extends OpenRequest {
-  /** Null for a one-signature batch (the wallet answers with its own id), and when only the account's transaction count says it
-   *  went through: after "Connect again" the old session can't bring the answer any more. */
+  /** Null for a one-signature batch (the wallet answers with its own id), and when the person says it went through: after "Connect again" the
+   *  old session can't bring the answer any more. */
   hash: string | null;
 }
 
@@ -144,8 +144,10 @@ export function createWalletGuard(deps: GuardDeps) {
   const lateKept: LateAnswer[] = [];
   const lateSeen: LateAnswer[] = [];
   const answerHeard = new Map<number, (late: LateAnswer) => void>();
-  /** Taken off the list on the chain's or the person's word: the wallet can still answer one of them. */
-  const closedHere = new Map<number, { was: OpenRequest; counted: boolean }>();
+  /** What the account's transaction count is at least, after what it sent from here: a node a block behind can answer less. */
+  const countFrom = new Map<string, number>();
+  /** Taken off the list on the person's word: the wallet can still answer one of them. */
+  const closedHere = new Map<number, { was: OpenRequest; told: boolean }>();
   /** Every card on screen was made before this: the panels build it again. */
   const renew = () => {
     reconnects++;
@@ -169,7 +171,7 @@ export function createWalletGuard(deps: GuardDeps) {
     let cancelled = false;
     let tryUntil = 0;
     /** The transaction being asked for now: its id is known once the library writes it down, just before sending. */
-    let active: { method: string; account: string; count: number | null; to?: string; id: number | null; answered: boolean; result?: unknown; onAccepted: () => void } | null = null;
+    let active: { method: string; account: string; count: number | null; to?: string; id: number | null; answered: boolean; onAnswered: (r: { value: unknown } | { error: unknown }) => void; onAccepted: () => void } | null = null;
 
     const alive = () => {
       const s = provider.session;
@@ -251,12 +253,12 @@ export function createWalletGuard(deps: GuardDeps) {
       const good = r.response.error === undefined;
       if (mine) {
         active!.answered = true;
-        active!.result = good ? r.response.result : null;
+        active!.onAnswered(good ? { value: r.response.result } : { error: r.response.error });
       }
       const closed = closedHere.get(r.id);
       closedHere.delete(r.id);
       // "I rejected it", and then signed all the same: the next transaction has to stop for it too.
-      if (!mine && good && closed && !closed.counted) noteOpen({ ...closed.was, went: true });
+      if (!mine && good && closed && !closed.told) noteOpen({ ...closed.was, went: true });
       const was = !mine && good ? (markWent(r.id) ?? closed?.was ?? null) : null;
       if (was) {
         const late = { ...was, hash: typeof r.response.result === 'string' ? r.response.result : null };
@@ -337,6 +339,7 @@ export function createWalletGuard(deps: GuardDeps) {
         const went = open.filter((r) => r.went);
         if (went.length) {
           went.forEach((r) => closeOpen(r.id));
+          renew(); // no card made before this may stay a tap away from doing it twice
           throw new WalletStopError('sent-earlier');
         }
         if (!open.length) return;
@@ -345,18 +348,6 @@ export function createWalletGuard(deps: GuardDeps) {
           const before = Math.min(...open.map((r) => r.count ?? Infinity));
           return before === Infinity ? null : (await deps.txCount(account)) - before;
         };
-        const sentEarlier = (n: number) => {
-          // No more than went out: another one may still be open.
-          for (const r of [...open].sort((x, y) => x.at - y.at).slice(0, n)) {
-            closeOpen(r.id);
-            closedHere.set(r.id, { was: r, counted: true });
-            // Whoever asked writes it down, without a hash.
-            answerHeard.get(r.id)?.({ ...r, hash: null });
-          }
-          return new WalletStopError('sent-earlier');
-        };
-        const out = await since().catch(() => null);
-        if (out && out > 0) throw sentEarlier(out);
         let check = () => {};
         const answered = new Promise<void>((resolve) => {
           check = () => {
@@ -365,6 +356,31 @@ export function createWalletGuard(deps: GuardDeps) {
           };
           openHeard.add(check);
         });
+        const sentEarlier = (n: number) => {
+          // No more than went out: another one may still be open. Read again: the list may have changed during the question.
+          for (const r of [...openRequestsOf(account)].sort((x, y) => x.at - y.at).slice(0, n)) {
+            closeOpen(r.id);
+            closedHere.set(r.id, { was: r, told: true });
+            // Whoever asked writes it down, without a hash.
+            answerHeard.get(r.id)?.({ ...r, hash: null });
+          }
+          renew();
+          return new WalletStopError('sent-earlier');
+        };
+        const out = await since().catch(() => null);
+        if (out && out > 0) {
+          // The account sent something, which can as well be a transfer made in the wallet: only the person knows.
+          const said = await ask(waiting('maybe'), answered);
+          openHeard.delete(check);
+          if (said === 'went') throw sentEarlier(out);
+          if (said === 'other') openRequestsOf(account).forEach((r) => r.count !== null && noteOpen({ ...r, count: r.count + out }));
+          else if (said !== null) throw new WalletStopError('stopped');
+          else if (!openRequestsOf(account).length) {
+            renew();
+            throw new WalletStopError('settled'); // Settled in the wallet or another tab: confirmed again, never sent after a question.
+          }
+          continue;
+        }
         const choice = await ask(waiting('earlier'), answered);
         openHeard.delete(check);
         if (choice === 'open') openWallet();
@@ -372,10 +388,13 @@ export function createWalletGuard(deps: GuardDeps) {
           // The person's word, held against the chain: when that can't be read now, it isn't taken.
           const sent = await since().catch(() => undefined);
           if (sent === undefined) continue;
-          if (sent !== null && sent > 0) throw sentEarlier(sent);
-          open.forEach((r) => {
+          if (sent !== null && sent > 0) continue;
+          // Signed while the chain was being read: that is the answer.
+          const left = openRequestsOf(account);
+          if (left.some((r) => r.went)) continue;
+          left.forEach((r) => {
             closeOpen(r.id);
-            closedHere.set(r.id, { was: r, counted: false });
+            closedHere.set(r.id, { was: r, told: false });
           });
           renew();
           throw new WalletStopError('settled');
@@ -414,7 +433,8 @@ export function createWalletGuard(deps: GuardDeps) {
         throw new WalletStopError('settled');
       }
       if (money) await settleEarlier(account);
-      const count = money ? await Promise.race([deps.txCount(account).catch(() => null), sleep(ACK_MS).then(() => null)]) : null;
+      const read = money ? await Promise.race([deps.txCount(account).catch(() => null), sleep(ACK_MS).then(() => null)]) : null;
+      const count = read === null ? null : Math.max(read, countFrom.get(account.toLowerCase()) ?? 0);
 
       // Right before sending, with nothing awaited after it. The page moved on, or this waited behind another request:
       if (!stillHere() || deps.page.path() !== askedOn || Date.now() - askedAt > HELD_UP_MS) {
@@ -444,8 +464,10 @@ export function createWalletGuard(deps: GuardDeps) {
           wake();
         }, ms);
       };
+      let heardIt = (_: { value: unknown } | { error: unknown }) => {};
+      const heardAnswer = new Promise<{ value: unknown } | { error: unknown }>((resolve) => (heardIt = resolve));
       active = {
-        method: args.method, account, count, to: params?.to, id: null, answered: false,
+        method: args.method, account, count, to: params?.to, id: null, answered: false, onAnswered: (r) => heardIt(r),
         onAccepted: () => {
           if (accepted) return;
           accepted = true;
@@ -466,10 +488,11 @@ export function createWalletGuard(deps: GuardDeps) {
       };
       pageHeard.add(onPage);
       let over = false;
-      const answer = forward(args, ...rest).then(
-        (value) => ((over = true), { value }),
-        (error: unknown) => ((over = true), { error }),
-      );
+      // The wallet's answer counts even when the library still waits for the relay to confirm its own message.
+      const answer: Promise<{ value: unknown } | { error: unknown }> = Promise.race([
+        forward(args, ...rest).then((value) => ({ value }), (error: unknown) => ({ error })),
+        heardAnswer.then((r) => sleep(ACK_MS).then(() => r)),
+      ]).then((r) => ((over = true), r));
       // Not taken by the relay at all: the same question after the same time.
       to('unseen', UNSEEN_MS);
       try {
@@ -484,12 +507,7 @@ export function createWalletGuard(deps: GuardDeps) {
           if (choice === 'stop' || choice === 'again') {
             const connected = choice === 'again' ? await connectAgain() : null;
             // The wallet's answer can come in while its old session is being ended: then it is the answer.
-            if (mine.answered && !over) await inTime(answer, ACK_MS);
-            if (mine.answered) {
-              if (over) break;
-              if (mine.result !== null) lateSeen.push({ id: mine.id!, account, at: Date.now(), count, hash: typeof mine.result === 'string' ? mine.result : null });
-              throw new WalletStopError(mine.result === null ? 'settled' : 'sent-earlier', mine.id);
-            }
+            if (mine.answered) break;
             if (connected === false && !over) {
               next = 'silent';
               continue;
@@ -507,7 +525,10 @@ export function createWalletGuard(deps: GuardDeps) {
         if (active === mine) active = null;
       }
       const got = await answer;
-      if ('value' in got) return got.value;
+      if ('value' in got) {
+        if (count !== null && args.method !== 'wallet_sendCalls') countFrom.set(account.toLowerCase(), count + 1);
+        return got.value;
+      }
       // Ended by the library, not by the wallet's answer (expired, not published, the session ended under it): it may still be
       // signed there, so whoever asked can be told.
       throw mine.id !== null && !mine.answered ? new WalletStopError('expired', mine.id) : got.error;
