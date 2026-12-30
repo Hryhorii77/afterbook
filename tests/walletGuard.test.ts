@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACK_MS, BACK_MS, createWalletGuard, RESTART_MS, UNSEEN_MS, walletLink, type LateAnswer, type WcConnector, type WcProvider } from '../lib/wallet/walletGuard';
-import { askingFrom } from '../lib/wallet/stillHere';
+import { askingForRun, askingFrom, askingUnlisted } from '../lib/wallet/stillHere';
 import { noteOpen, openRequestsOf } from '../lib/wallet/openRequests';
 import { walletStopOf, WalletStopError } from '../lib/wallet/walletStop';
 import { isDecline } from '../lib/swap/leftPage';
@@ -77,8 +77,14 @@ function setup(values: { id: number; response?: { result?: unknown } }[] = [], b
     uid: 'u1', type: 'walletConnect', getProvider: async () => provider, getAccounts: async () => (provider.session ? [ACCOUNT] : []),
     getChainId: async () => (provider.session ? 8453 : 1), isAuthorized: async () => true, onDisconnect: vi.fn(),
   };
+  const runs: LateAnswer[] = [];
+  const client2 = client as unknown as { on: (e: string, fn: (x: unknown) => void) => void };
+  const signed = new EventEmitter();
+  client2.on = (e, fn) => void signed.on(e, fn);
+  /** The wallet says which account it uses now, without updating the session. */
+  const announces = (account: string) => signed.emit('session_event', { topic: 't1', params: { event: { name: 'accountsChanged', data: [`eip155:8453:${account}`] } } });
   const guard = createWalletGuard({
-    chainId: 8453, connection: (uid) => (uid === connection.uid ? { accounts: [ACCOUNT], chainId: 8453 } : null), txCount: async () => (await beforeCount(), w.count), connectElsewhere: async () => {},
+    chainId: 8453, connection: (uid) => (uid === connection.uid ? { accounts: [ACCOUNT], chainId: 8453 } : null), txCount: async () => (await beforeCount(), w.count), connectElsewhere: async () => {}, onRun: (late) => void runs.push(late),
     page: { path: () => w.path, onOther: () => {}, hidden: () => w.hidden, onChange: (fn) => (w.change = fn), open: (url) => w.opened.push(url), onPhone: true },
   });
   const inner = connector.onDisconnect;
@@ -86,7 +92,7 @@ function setup(values: { id: number; response?: { result?: unknown } }[] = [], b
   const page = (hidden: boolean) => { w.hidden = hidden; w.change(); };
   /** The wallet ended the session: the library forgets it and its accounts. */
   const walletEnds = () => { sessions.clear(); signer.session = undefined; };
-  return { w, guard, connection, provider: provider as unknown as WcProvider, connector, inner, page, walletEnds, sessions };
+  return { w, guard, connection, provider: provider as unknown as WcProvider, connector, inner, page, walletEnds, sessions, runs, announces };
 }
 type Rig = ReturnType<typeof setup>;
 const pass = async (ms = 0) => {
@@ -121,7 +127,7 @@ describe('a healthy wallet', () => {
     await pass();
     expect(r.w.asked).toHaveLength(1);
     expect(r.w.opened).toEqual([]);
-    (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108 });
+    (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: r.w.asked[0].id } });
     await pass();
     expect(r.w.opened).toHaveLength(1);
     expect(r.w.opened[0]).toContain(`requestId=${r.w.asked[0].id}&sessionTopic=t1`);
@@ -742,6 +748,223 @@ describe('found in the code review', () => {
     await pass(ACK_MS);
     expect(out).toEqual({ value: HASH, over: true });
     expect(r.guard.shown()).toBeNull();
+  });
+});
+
+describe('found in the third code review', () => {
+  const answered = (r: Rig, id: number) => (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id, response: { result: HASH } });
+  it.each([['"I rejected it"', 'declined', true], ['"It went through"', 'went', false]] as const)('knows a request answered with %s after a reload', async (_, word, stops) => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    const before = setup();
+    if (word === 'went') before.w.count = 8;
+    send(before);
+    await pass();
+    before.guard.choose(word);
+    await pass();
+    const r = setup();
+    r.w.count = 8;
+    const late: LateAnswer[] = [];
+    r.guard.onLate((l) => late.push(l));
+    await pass();
+    answered(r, 5);
+    expect(late).toMatchObject([{ hash: HASH, account: ACCOUNT }]);
+    const out = send(r);
+    await pass();
+    expect(stopKind(out.error)).toBe(stops ? 'sent-earlier' : undefined);
+    expect(r.w.asked).toHaveLength(stops ? 0 : 1);
+  });
+  it('asks about the earlier request even when the chain doesn\u2019t answer', async () => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    const r = setup([], () => new Promise(() => {}));
+    send(r);
+    await pass(ACK_MS);
+    expect(r.guard.shown()?.step).toBe('earlier');
+    r.guard.choose('declined');
+    await pass(2 * ACK_MS);
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(r.w.asked).toHaveLength(0);
+  });
+  it('doesn\u2019t ask to add the network after the switch was stopped, but does when asked anew', async () => {
+    const r = setup();
+    r.sessions.set('t1', { ...r.sessions.get('t1')!, namespaces: { eip155: { accounts: [`eip155:1:${ACCOUNT}`] } } });
+    const add = { method: 'wallet_addEthereumChain', params: [{ chainId: '0x2105' }] };
+    const provider = r.provider;
+    let error: unknown;
+    await r.connector.getProvider();
+    // As wagmi does.
+    provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x2105' }] }).catch(() => provider.request(add)).catch((e) => (error = e));
+    await pass(UNSEEN_MS);
+    r.guard.choose('stop');
+    await pass();
+    expect(stopKind(error)).toBe('stopped');
+    expect(r.w.asked.map((a) => a.method)).toEqual(['wallet_switchEthereumChain']);
+    send(r, add);
+    await pass();
+    expect(r.w.asked).toHaveLength(2);
+  });
+  it('doesn\u2019t take a message that names no request for the transaction', async () => {
+    const r = setup();
+    r.w.accepts = false;
+    send(r);
+    await pass();
+    const relay = r.provider.signer.client.core.relayer.events as unknown as EventEmitter;
+    relay.emit('relayer_publish', { topic: 't1', tag: 1108 });
+    await pass();
+    expect(r.w.opened).toHaveLength(0);
+  });
+  it('keeps what the panel said when viem asks the same another way after a refusal', async () => {
+    const r = setup();
+    await r.connector.getProvider();
+    let here = true;
+    askingFrom(() => here);
+    askingUnlisted();
+    r.provider.request(TX).catch(() => r.provider.request({ ...TX, method: 'wallet_sendTransaction' })).catch(() => {});
+    await pass();
+    r.w.asked[0].answer({ error: { code: 4200, message: 'Method not supported' } });
+    await pass();
+    expect(r.w.asked.map((a) => a.method)).toEqual(['eth_sendTransaction', 'wallet_sendTransaction']);
+    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ unlisted: true }]);
+    const gone = setup();
+    kept.set('afterbook-open-requests', '[]');
+    await gone.connector.getProvider();
+    here = true;
+    askingFrom(() => here);
+    gone.provider.request(TX).catch(() => { here = false; return gone.provider.request({ ...TX, method: 'wallet_sendTransaction' }); }).catch(() => {});
+    await pass();
+    gone.w.asked[0].answer({ error: { code: 4200, message: 'Method not supported' } });
+    await pass();
+    expect(gone.w.asked).toHaveLength(1);
+  });
+  it('doesn\u2019t let a dropped transaction hide the next one', async () => {
+    const r = setup();
+    send(r);
+    await pass();
+    r.w.asked[0].answer({ result: HASH }); // signed, then never mined
+    await pass(61_000);
+    send(r);
+    await pass(UNSEEN_MS);
+    r.guard.choose('stop');
+    await pass();
+    r.w.count = 8;
+    send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('maybe');
+  });
+  it('shows nothing when the library passes on a network change the wallet made', async () => {
+    const r = setup();
+    r.w.relayUp = false;
+    await r.connector.getProvider();
+    void r.provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '2105' }] }).catch(() => {});
+    await pass(ACK_MS * 3);
+    expect(r.guard.shown()).toBeNull();
+  });
+  it('takes its warning back when the wallet\u2019s answer to the ping arrives after the person is back', async () => {
+    for (const at of [2_000, BACK_MS + 1_000]) {
+      const r = setup();
+      kept.set('afterbook-open-requests', '[]');
+      let pong = () => {};
+      r.provider.signer.client.ping = async () => {
+        (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1114 });
+        return new Promise<void>((resolve) => (pong = resolve));
+      };
+      send(r);
+      await pass();
+      r.page(true);
+      await pass(10_000);
+      r.page(false);
+      await pass(at);
+      expect(r.guard.shown()?.step).toBe(at > BACK_MS ? 'silent' : 'sent');
+      pong();
+      await pass();
+      expect(r.guard.shown()?.step).toBe('sent');
+      await pass(UNSEEN_MS - 1_000);
+      expect(r.guard.shown()?.step).toBe('sent');
+      await pass(1_000);
+      expect(r.guard.shown()?.step).toBe('unseen');
+      expect(r.w.asked).toHaveLength(1);
+    }
+  });
+  it('counts from the chain for every open request after "That was something else"', async () => {
+    const r = setup();
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 5 });
+    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), count: 6 });
+    send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('maybe');
+    r.guard.choose('other');
+    await pass();
+    expect(openRequestsOf(ACCOUNT).map((o) => o.count)).toEqual([7, 7]);
+  });
+  it('hands a rule\u2019s buy signed after a reload to its run, and only when nobody else writes it down', async () => {
+    const run = { ruleId: 'rule_1', slot: '2026-12-30', usd: 100 };
+    const r = setup();
+    await r.connector.getProvider();
+    askingFrom(() => true);
+    askingForRun(run);
+    r.provider.request(TX).catch(() => {});
+    await pass();
+    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ run }]);
+    const id = r.w.asked[0].id;
+    const again = setup(); // the page was loaded anew: the open request is all that is left
+    await again.connector.getProvider();
+    answered(again, id);
+    expect(again.runs).toMatchObject([{ run, hash: HASH }]);
+    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), count: null, run });
+    const told: LateAnswer[] = [];
+    again.guard.whenAnswered(6, (late) => told.push(late));
+    answered(again, 6);
+    expect([told.length, again.runs.length]).toEqual([1, 1]);
+  });
+  it('takes "It went through" when the chain can\u2019t tell', async () => {
+    const run = { ruleId: 'rule_1', slot: '2026-12-30', usd: 100 };
+    const r = setup();
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: null, run });
+    const out = send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('earlier');
+    r.guard.choose('went');
+    await pass();
+    expect(stopKind(out.error)).toBe('sent-earlier');
+    expect(r.w.asked).toHaveLength(0);
+    expect(r.runs).toMatchObject([{ run, hash: null }]);
+    expect(openRequestsOf(ACCOUNT)).toEqual([]);
+  });
+  it('never takes a batch\u2019s own id for a transaction', async () => {
+    const r = setup();
+    const heard: LateAnswer[] = [];
+    r.guard.onLate((late) => heard.push(late));
+    send(r, { method: 'wallet_sendCalls', params: [{ from: ACCOUNT }] });
+    await pass(UNSEEN_MS);
+    r.guard.choose('stop');
+    await pass();
+    answered(r, r.w.asked[0].id);
+    expect(heard).toMatchObject([{ batch: true, hash: null }]);
+  });
+  it('sends for an account the wallet switched to by itself, but not for one it never named', async () => {
+    const B = '0x3333333333333333333333333333333333333333';
+    const from = (account: string) => ({ ...TX, params: [{ from: account }] });
+    const r = setup();
+    const refused = send(r, from(B));
+    await pass();
+    expect(stopKind(refused.error)).toBe('reconnected');
+    r.announces(B);
+    send(r, from(B));
+    await pass();
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('keeps that a meme bought with USDC is never listed', async () => {
+    const r = setup();
+    await r.connector.getProvider();
+    askingFrom(() => true);
+    askingUnlisted();
+    void r.provider.request(TX);
+    await pass();
+    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ unlisted: true }]);
+    r.w.asked[0].answer({ result: HASH });
+    await pass();
+    send(r);
+    await pass();
+    expect(openRequestsOf(ACCOUNT)[0]).not.toHaveProperty('unlisted');
   });
 });
 

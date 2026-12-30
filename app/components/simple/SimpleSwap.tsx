@@ -13,7 +13,7 @@ import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, of
 import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
-import { WALLET_EXPIRED, WALLET_RECONNECTED, WALLET_SENT_EARLIER, WALLET_SETTLED, WALLET_STOPPED, walletStopOf } from '@/lib/wallet/walletStop';
+import { WALLET_EXPIRED, WALLET_RECONNECTED, WALLET_SENT_EARLIER, WALLET_SETTLED, WALLET_STOPPED } from '@/lib/wallet/walletStop';
 import { useLang } from '../layout/Lang';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash } from '../swap/swapClient';
@@ -53,9 +53,6 @@ const MIN_FEE_WEI = BigInt(10_000_000_000_000);
 /** `dollarsOf` with its $ and thousands commas. */
 const usdText = (dollars: string) => (Number(dollars) < 1 ? `$${dollars}` : usd(Number(dollars)));
 const inUsdc = (raw: string | bigint) => `${usdcFigure(raw).slice(1)} USDC`;
-
-/** This trade was never sent, though an earlier one signed late may have been. */
-const STOPS = [WALLET_STOPPED, WALLET_RECONNECTED, WALLET_SETTLED, WALLET_SENT_EARLIER, WALLET_EXPIRED];
 
 /** The swap steps' own English messages, in the person's language and Simple's words; null for any other. */
 function knownError(msg: string, text: Strings['simple']['trade'], name: string): string | null {
@@ -173,7 +170,7 @@ export function SimpleSwap({
 
   /** The wallet has sent this trade and nothing says it failed: any error from here on leaves its outcome unknown. */
   const sent = useRef(false);
-  const words = (msg: string) => (sent.current && !STOPS.includes(msg) ? text.unknown : knownError(msg, text, name));
+  const words = (msg: string) => (sent.current ? text.unknown : knownError(msg, text, name));
   const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, canBatch, hasLeft } = useReviewedSwap({
     oneSignature: true,
     build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps: SLIPPAGE_BPS, source: 'stock', ...(payEth ? { payWith: 'ETH' } : {}) }),
@@ -183,15 +180,16 @@ export function SimpleSwap({
       declinedTitle: text.declinedTitle,
       declinedBody: text.declined,
       // An approval whose outcome couldn't be read (TX_UNKNOWN) comes before the trade is sent.
-      failedTitle: (_, e) => ((sent.current && !walletStopOf(e)) || [TX_UNKNOWN, SWAP_REPLACED].includes((e as Error).message) ? text.unknownTitle : text.failedTitle),
+      failedTitle: (_, e) => (sent.current || [TX_UNKNOWN, SWAP_REPLACED].includes((e as Error).message) ? text.unknownTitle : text.failedTitle),
       say: (msg) => words(msg) ?? msg,
       leftTitle: text.leftTitle,
       approvalReverted: text.approvalReverted,
       reverted: text.reverted,
     },
     onNewCard: onReview,
-    onStarted: () => {
-      sent.current = true;
+    onStarted: (_, late) => {
+      // An earlier try signed late says nothing about this one.
+      if (!late) sent.current = true;
     },
     onStartFailed: () => {
       sent.current = false;

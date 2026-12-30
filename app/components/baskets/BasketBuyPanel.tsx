@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { formatUnits, type Hex } from 'viem';
 import { KYBER_ROUTER, type SwapTx } from '@/lib/swap/swap';
@@ -132,6 +132,10 @@ export function BasketBuyPanel({
   const [approvedFor, setApprovedFor] = useState<BasketLegAmount[] | null>(null);
   /** The one stock whose swap was sent with an outcome that couldn't be read (one swap at a time): never told as not bought. */
   const [unknownSymbol, setUnknownSymbol] = useState<string | null>(null);
+  /** Stocks signed after "Stop waiting": never offered as the rest while this panel is open, only in the whole basket. */
+  const [late, setLate] = useState<string[]>([]);
+  /** How many late answers came in: a review being prepared meanwhile is dropped. */
+  const lates = useRef(0);
   /** The account the last run was on: what it bought and approved is that account's. */
   const [runAccount, setRunAccount] = useState<string | null>(null);
   /** A swap was sent whose outcome couldn't be read (it may have bought): the run isn't "nothing bought". */
@@ -174,9 +178,11 @@ export function BasketBuyPanel({
 
   const startReview = (legsToBuy: BasketLegAmount[]) =>
     run('review', async () => {
+      const seen = lates.current;
       setProgress(null);
       const built = [];
       for (const leg of legsToBuy) built.push({ plan: leg, tx: await buildLeg(leg) });
+      if (lates.current !== seen) throw new Error('An earlier request went through in your wallet, so this review was dropped. Check your balance before you review again.');
       setReview({ legs: built, at: Date.now(), account: address! });
     });
 
@@ -223,6 +229,7 @@ export function BasketBuyPanel({
           setBusy('confirm-batch');
         }, () => {
           // Signed after "Stop waiting": it may have bought the basket, so this one isn't offered again.
+          lates.current++;
           setMaybeSent(true);
           setReview(null);
           onUnknown?.();
@@ -341,7 +348,8 @@ export function BasketBuyPanel({
             (h) => {
               setReview(null);
               setMaybeSent(true);
-              setUnknownSymbol(leg.symbol);
+              lates.current++;
+              setLate((l) => [...l, leg.symbol]);
               onUnknown?.();
               onRunDone?.({
                 paidUsd: Number(paidRaw + leg.amountIn) / 1e6,
@@ -435,8 +443,10 @@ export function BasketBuyPanel({
   })();
   // The stopped run was another account's (the wallet switched since): its leftovers aren't this account's to use.
   const ranOnOther = runAccount !== null && !!address && runAccount.toLowerCase() !== address.toLowerCase();
-  const notBought = (rest ?? []).filter((l) => l.symbol !== unknownSymbol);
-  const unknownNote = unknownSymbol ? `${unknownSymbol} was sent, but its outcome couldn’t be read: check your wallet activity before buying it again. ` : '';
+  const unread = [...new Set([...late, ...(unknownSymbol ? [unknownSymbol] : [])])];
+  const unreadSent = unread.length > 1 ? `${unread.join(', ')} were sent, but their outcome` : `${unread[0]} was sent, but its outcome`;
+  const notBought = (rest ?? []).filter((l) => !unread.includes(l.symbol));
+  const unknownNote = unread.length ? `${unreadSent} couldn’t be read: check your wallet activity before buying again. ` : '';
   const bought = progress?.filter((p) => p.status === 'done') ?? [];
   const reviewTotal = review?.legs.reduce((s, l) => s + l.plan.amountIn, BigInt(0)) ?? BigInt(0);
   const feeBps = review?.legs[0]?.tx.quote.feeBps ?? 0;
@@ -552,7 +562,7 @@ export function BasketBuyPanel({
                 </>
               ) : p.status === 'sending' ? (
                 'in progress'
-              ) : (unknownSymbol ? p.symbol === unknownSymbol : maybeSent) ? (
+              ) : (unread.length ? unread.includes(p.symbol) : maybeSent) ? (
                 'not confirmed yet'
               ) : (
                 'not bought'
@@ -562,7 +572,7 @@ export function BasketBuyPanel({
         </ul>
       )}
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
-      {ranOnOther && !review && !busy && maybeSent && !unknownSymbol && (
+      {ranOnOther && !review && !busy && maybeSent && !unread.length && (
         <p className="geo-note">
           That basket was sent from your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}, and its outcome couldn’t be read: check that account’s activity before buying again.
         </p>
@@ -570,7 +580,7 @@ export function BasketBuyPanel({
       {ranOnOther && !review && !busy && (rest?.length || approvedFor) && (
         <p className="geo-note">
           That run was on your other account, {runAccount.slice(0, 6)}…{runAccount.slice(-4)}. {bought.length > 0 ? 'It holds what was bought above. ' : ''}
-          {unknownSymbol ? `${unknownSymbol} was sent, but its outcome couldn’t be read: check that account’s activity first. ` : ''}
+          {unread.length ? `${unreadSent} couldn’t be read: check that account’s activity first. ` : ''}
           {notBought.length ? `Not bought: ${notBought.map((l) => l.symbol).join(', ')}. ` : ''}The router may still be approved to spend{' '}
           {fmt((rest?.length ? rest : approvedFor ?? []).reduce((s, l) => s + l.amountIn, BigInt(0)), USDC.decimals, 2)} USDC from it. Switch back to that account to{' '}
           {noRest || !notBought.length ? '' : 'buy the rest, or to '}revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
@@ -582,7 +592,7 @@ export function BasketBuyPanel({
           Reviewing this basket again uses it, or you can revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.
         </p>
       )}
-      {rest && rest.length > 0 && !ranOnOther && !review && noRest && (bought.length > 0 || maybeSent) && (
+      {rest && rest.length > 0 && !ranOnOther && !review && noRest && (bought.length > 0 || maybeSent || late.length > 0) && (
         <p className="geo-note">
           {bought.length > 0 ? 'You hold what was bought above. ' : ''}{unknownNote}{notBought.length > 0 ? `Not bought this run: ${notBought.map((l) => l.symbol).join(', ')}. ` : ''}A rule run is one buy, so the rest
           isn’t bought now; the next run tops up again. The router may still be approved to spend that USDC; you can revoke it on{' '}
@@ -600,7 +610,7 @@ export function BasketBuyPanel({
           )}
         </p>
       )}
-      {rest && rest.length > 0 && !ranOnOther && !review && noRest && bought.length === 0 && !maybeSent && (
+      {rest && rest.length > 0 && !ranOnOther && !review && noRest && bought.length === 0 && !maybeSent && !late.length && (
         <p className="geo-note">
           Nothing was bought, so this run is still due: press Review above to try it again, or skip the run. The router may still be approved to
           spend that USDC; reviewing again uses it, or you can revoke it on <Link href="/portfolio#approvals" className="emph-link">Portfolio</Link>.

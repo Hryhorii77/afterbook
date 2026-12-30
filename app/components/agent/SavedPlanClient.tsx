@@ -66,6 +66,8 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
   // `panelBusy`: the swap panel is preparing, approving or sending; a recheck then could replace it mid-buy.
   const [buyTaken, setBuying] = useState(false);
   const [panelBusy, setPanelBusy] = useState(false);
+  /** Stocks an earlier try bought, or may have, after the person stopped waiting for it: not offered again on this visit. */
+  const [lateOf, setLateOf] = useState<string[]>([]);
   const buying = buyTaken || panelBusy;
   // One buy per stock (and one basket) from this page: each closes once bought.
   const [bought, setBought] = useState<string[]>([]);
@@ -201,7 +203,7 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
                   </Link>
                   .
                 </p>
-                {buyTaken && !panelBusy ? (
+                {(buyTaken || lateOf.includes(selected.symbol)) && !panelBusy ? (
                   <p className="geo-note geo-note-blocked">{UNKNOWN_BUY}</p>
                 ) : gate(
                   <SwapPanel
@@ -214,7 +216,7 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
                     source={byBot ? 'telegram' : 'agent'}
                     planId={saved.id}
                     onBusy={setPanelBusy}
-                    onBuyStarted={() => setBuying(true)}
+                    onBuyStarted={(late) => (late ? setLateOf((l) => [...l, selected.symbol]) : setBuying(true))}
                     onBought={() => {
                       setBuying(false);
                       setBought((b) => [...b, selected.symbol]);
@@ -229,12 +231,13 @@ function SavedPlanView({ saved, recheck, geo, receipts = [] }: { saved: SavedPla
             {basket && recheck.basket && (
               <div className="plan-swap" id="plan-link-buy">
                 <h3>Review &amp; buy the basket</h3>
-                {basketUnknown ? (
+                {/* Not while a run is going: an earlier try signed late can end up here in the middle of a newer one. */}
+                {basketUnknown && !panelBusy ? (
                   <p className="geo-note geo-note-blocked">
                     Your wallet sent a swap for this basket, but whether it went through couldn’t be read, so the basket isn’t offered again here. Check your wallet
                     activity or Portfolio to see what was bought{basketMissed.length > 0 && ` (not bought: ${basketMissed.join(', ')})`}.
                   </p>
-                ) : basketBought ? (
+                ) : basketBought && !panelBusy ? (
                   <p className={basketMissed.length ? 'geo-note geo-note-blocked' : 'geo-note'}>
                     {basketMissed.length
                       ? `This basket stopped partway. Not bought: ${basketMissed.join(', ')}. What was bought is under Portfolio, where you can also revoke what the router may still spend.`

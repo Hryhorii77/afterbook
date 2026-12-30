@@ -25,8 +25,8 @@ export function WalletRequest() {
       walletGuard.onLate((late) => {
         notify({ kind: 'tx', tone: 'info', title: text.lateTitle, body: text.lateBody, stay: true, ...(late.hash ? { href: `https://basescan.org/tx/${late.hash}` } : {}) });
         if (!late.hash || late.to?.toLowerCase() !== KYBER_ROUTER.toLowerCase()) return;
-        swapSent({ id: late.hash, kind: 'tx', wallet: late.account, at: Date.now() });
-        void logSwapHash(late.hash, late.account);
+        swapSent({ id: late.hash, kind: 'tx', wallet: late.account, at: Date.now(), ...(late.unlisted ? { unlisted: true as const } : {}) });
+        void logSwapHash(late.hash, late.unlisted ? null : late.account);
       }),
     [notify, text],
   );
@@ -49,7 +49,7 @@ export function WalletRequest() {
         {step === 'sent' && button('open', text.open(wallet), true)}
         {step === 'silent' && [button('again', text.again, true), canTry && button('try', text.tryAnyway), button('stop', text.stop)]}
         {step === 'unseen' && [canOpen && button('open', text.openAgain, true), button('again', text.again), button('stop', text.stop)]}
-        {step === 'earlier' && [canOpen && button('open', text.open(wallet), true), button('declined', text.declined), button('stop', text.stop)]}
+        {step === 'earlier' && [canOpen && button('open', text.open(wallet), true), button('declined', text.declined), button('went', text.went), button('stop', text.stop)]}
         {step === 'maybe' && [button('went', text.went), button('other', text.other), button('stop', text.stop)]}
       </div>
     </section>

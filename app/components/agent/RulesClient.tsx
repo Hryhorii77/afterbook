@@ -20,14 +20,14 @@ import {
   RULE_LIMITS,
   WEEKDAYS,
   cadenceText,
-  cleanRules,
   addLateSwap,
   addNewSwap,
   cleanRuns,
   finishRun,
   MARKED_NOTE,
-  runWithLate,
-  runWithoutLate,
+  runWith,
+  runWithout,
+  waitsFor,
   dayText,
   isRebalance,
   ruleLabel,
@@ -43,6 +43,7 @@ import {
   type Rule,
   type RuleRun,
 } from '@/lib/agent/rules';
+import { known, liveIds, readStore, RULES_KEY, RUNS_CHANGED, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
 import { getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { costFigure, formatNextOpen, usd } from '@/lib/format';
@@ -52,39 +53,15 @@ import type { RebalancePlan } from '@/lib/agent/rebalancePlan';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { RebalanceRun, type RebalanceCheck } from './RebalanceRun';
 import { SwapPanel } from '../swap/SwapPanel';
+import { RuleRunContext } from '../swap/useSwapWallet';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { SymbolTile } from '../ui/SymbolTile';
 import { EligibilityText } from '../ui/EligibilityText';
 
-const RULES_KEY = 'afterbook-rules';
-const RUNS_KEY = 'afterbook-rule-runs';
-const known = (s: string) => !!getStock(s);
 // A pending smart-account buy whose receipt holds no operation for the connected wallet: it can only be
 // settled with the wallet that made it connected (it still counts toward the cap meanwhile).
 const UNSETTLED_NOTE = 'connect the wallet that made this buy to settle it';
 
-
-function readStore(): { rules: Rule[]; runs: RuleRun[] } {
-  try {
-    const rules = cleanRules(JSON.parse(localStorage.getItem(RULES_KEY) ?? '[]'), known);
-    return { rules, runs: cleanRuns(JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]'), liveIds(rules)) };
-  } catch {
-    return { rules: [], runs: [] };
-  }
-}
-
-/** False when the browser refused to save (private window, storage blocked or full). */
-function writeStore(rules: Rule[], runs: RuleRun[]): boolean {
-  try {
-    localStorage.setItem(RULES_KEY, JSON.stringify(rules));
-    localStorage.setItem(RUNS_KEY, JSON.stringify(runs));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const liveIds = (rules: Rule[]) => new Set(rules.map((r) => r.id));
 
 /** A pending buy whose transaction isn't found this long after it was sent can be marked as not gone
  *  through by hand (a dropped transaction); before that, or once found, only the receipt decides. */
@@ -193,13 +170,16 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     setNow(Date.now());
     setLoaded(true);
     // Another tab changed the rules or runs: take its version (it may have bought a run this tab shows).
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== RULES_KEY && e.key !== RUNS_KEY && e.key !== null) return;
+    const reread = () => {
       const next = readStore();
       setRules(next.rules);
       setRuns(next.runs);
     };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === RULES_KEY || e.key === RUNS_KEY || e.key === null) reread();
+    };
     window.addEventListener('storage', onStorage);
+    window.addEventListener(RUNS_CHANGED, reread);
     // Keep "today" right across midnight, and a check's age, while the page stays open.
     const id = setInterval(() => {
       setToday(localDayKey());
@@ -208,6 +188,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     return () => {
       clearInterval(id);
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener(RUNS_CHANGED, reread);
     };
   }, []);
 
@@ -373,7 +354,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const rbSent = (rule: Rule, slot: string) => (totalUsd: number, hash: Hex) => {
     rbActiveRef.current = `${rule.id}|${slot}`; // before the pending run is saved, so the settling effect skips it
     setRbActive(`${rule.id}|${slot}`);
-    addRun({ ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), outcome: 'pending', usd: Math.round(totalUsd * 100) / 100, hash, hashes: [hash] }, addNewSwap);
+    addRun({ ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), outcome: 'pending', usd: Math.round(totalUsd * 100) / 100, hash, hashes: [hash], whole: true }, addNewSwap);
   };
   const rbDone = (rule: Rule, slot: string) => (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => {
     const paid = Math.round(r.paidUsd * 100) / 100;
@@ -392,6 +373,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     const key = `${rule.id}|${slot}`;
     const shown = shownRb.current;
     if (!shown || `${shown.ruleId}|${shown.slot}` !== key || (rbActiveRef.current && rbActiveRef.current !== key)) return;
+    // A newer try of this very run is still buying: it goes on, and its own end joins what was just saved.
+    if (r.late && rbActiveRef.current === key) return;
     // The run is over: the basket buy leaves the screen, so it can't be reviewed a second time.
     rbActiveRef.current = null;
     setRbActive(null);
@@ -464,10 +447,10 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     },
     [save],
   );
-  /** The run's last swap is known not to have gone through. */
+  /** One of the run's swaps is known not to have gone through. */
   const notSent = useCallback(
-    (run: RuleRun) => {
-      const kept = runWithoutLate(run);
+    (run: RuleRun, hash: string | undefined) => {
+      const kept = runWithout(run, hash);
       if (kept) addRun(kept);
       else dropRun(run.ruleId, run.slot);
     },
@@ -477,7 +460,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const notSentIn = (ruleId: string, slot: string, hash: Hex) => {
     const mine = () => readStore().runs.find((r) => r.ruleId === ruleId && r.slot === slot);
     const run = mine();
-    if (run?.outcome === 'pending' && run.hash === hash) notSent(run);
+    if (run && waitsFor(run, hash)) notSent(run, hash);
     return mine() ? 'An earlier swap you signed late counts as this run’s buy.' : 'Nothing was bought. The run is due again; check it again to retry.';
   };
   const reverted = (rule: Rule, slot: string) => (hash: Hex) => {
@@ -526,10 +509,11 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
           if (outcome === 'success') {
             // The "connect the wallet" note was only for while it couldn't be settled.
             const note = run.note === UNSETTLED_NOTE ? undefined : run.note;
-            if (run.sureUsd !== undefined) addRun({ ...runWithLate(run), note });
-            else addRun({ ...run, outcome: 'bought', note, ...(readStore().rules.some((r) => r.id === run.ruleId && isRebalance(r)) && !note ? { note: 'settled from its first swap after the page closed; check your wallet for what else was bought' } : {}) });
+            const now = runWith(run, hash);
+            const late = run.swaps?.find((s) => s.hashes.includes(hash))?.late;
+            addRun({ ...now, note, ...(!late && readStore().rules.some((r) => r.id === run.ruleId && isRebalance(r)) && !note ? { note: 'settled from its first swap after the page closed; check your wallet for what else was bought' } : {}) });
           }
-          else notSent(run);
+          else notSent(run, hash);
           continue;
         } catch (e) {
           if (!(e instanceof TransactionReceiptNotFoundError)) continue; // an RPC error proves nothing
@@ -701,6 +685,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
 
           {rbCheck && rbRule && (
             <div ref={checkRef}>
+              <RuleRunContext.Provider value={rbCheck}>
               <RebalanceRun
                 check={rbCheck}
                 rule={rbRule}
@@ -714,6 +699,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                 onBusy={rbBusy(rbRule, rbCheck.slot)}
                 locked={rbActive !== null}
               />
+              </RuleRunContext.Provider>
             </div>
           )}
 
@@ -791,6 +777,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                         <EligibilityText />
                       </label>
                       {eligible ? (
+                        <RuleRunContext.Provider value={check}>
                         <SwapPanel
                           key={`${check.ruleId}-${check.slot}`}
                           stock={checkedStock}
@@ -805,6 +792,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                           // A run is saved as pending under its swap's hash before it is mined; a batch has none yet.
                           oneSignature={false}
                         />
+                        </RuleRunContext.Provider>
                       ) : (
                         <p className="geo-note">Tick the box above to review the buy.</p>
                       )}
@@ -884,12 +872,12 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                   )}
                   <div className="basket-row">
                     {pendingRun && !pendingRun.hash && (
-                      <button type="button" className="btn btn-secondary" onClick={() => addRun({ ...runWithLate(pendingRun), note: MARKED_NOTE })}>
+                      <button type="button" className="btn btn-secondary" onClick={() => addRun({ ...runWith(pendingRun, undefined), note: MARKED_NOTE })}>
                         It was bought
                       </button>
                     )}
                     {pendingRun && (!pendingRun.hash || (unknownToNode.has(pendingRun.hash) && now - pendingRun.at > PENDING_GIVE_UP_MS)) && (
-                      <button type="button" className="btn btn-secondary" onClick={() => notSent(pendingRun)}>
+                      <button type="button" className="btn btn-secondary" onClick={() => notSent(pendingRun, pendingRun.hash)}>
                         It didn’t go through
                       </button>
                     )}

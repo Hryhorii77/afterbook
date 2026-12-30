@@ -7,8 +7,9 @@ import {
   cleanRuns,
   finishRun,
   MARKED_NOTE,
-  runWithLate,
-  runWithoutLate,
+  runWith,
+  runWithout,
+  waitsFor,
   exportFile,
   importFile,
   isDayKey,
@@ -160,42 +161,74 @@ describe('a swap signed after "Stop waiting"', () => {
   const bought = { ...base, outcome: 'bought' as const, usd: 50, hash: H('a') };
   const saved = (r: unknown) => cleanRuns([r], new Set(['rule_1']));
 
-  it('is due again when it reverts and nothing else was bought', () => expect(runWithoutLate(addLateSwap(undefined, late))).toBeNull());
+  const own = (usd: number, h = 'a', outcome: 'pending' | 'bought' = 'pending') => ({ ...base, outcome, usd, hash: H(h), hashes: [H(h)] });
+
+  it('is due again when it reverts and nothing else was bought', () => expect(runWithout(addLateSwap(undefined, late), H('b'))).toBeNull());
   it('never makes a run that was bought since due again, and counts both when both went through', () => {
     const run = addLateSwap(bought, late);
-    expect(run).toMatchObject({ outcome: 'pending', usd: 100, sureUsd: 50, hash: H('b'), hashes: [H('a')] });
+    expect(run).toMatchObject({ outcome: 'pending', usd: 100, hash: H('b') });
     expect(saved(run)).toEqual([run]);
-    expect(runWithoutLate(run)).toMatchObject({ outcome: 'bought', usd: 50, hash: H('a') });
-    expect(runWithLate(run)).toMatchObject({ outcome: 'bought', usd: 100, hashes: [H('a'), H('b')] });
-    expect(runWithLate(run)).not.toHaveProperty('sureUsd');
+    expect(runWithout(run, H('b'))).toMatchObject({ outcome: 'bought', usd: 50, hash: H('a') });
+    expect(runWith(run, H('b'))).toMatchObject({ outcome: 'bought', usd: 100, hashes: [H('a'), H('b')] });
   });
-  it('joins a newer buy that is still on its way, however that one ends', () => {
-    const run = addLateSwap({ ...base, outcome: 'pending', usd: 50, hash: H('c'), hashes: [H('c')] }, late);
-    expect(run).toMatchObject({ outcome: 'pending', usd: 100, sureUsd: 50, hash: H('c'), hashes: [H('b')] });
-    expect(finishRun(run, { ...bought, hash: H('c') })).toMatchObject({ outcome: 'bought', usd: 100, hashes: [H('b'), H('c')] });
-    expect(runWithoutLate(run)).toMatchObject({ outcome: 'bought', usd: 50, hash: H('b') });
+  it('joins a newer buy that is still on its way: each is waited for, and only what failed is taken off', () => {
+    const run = addLateSwap(own(50, 'c'), late);
+    expect(run).toMatchObject({ outcome: 'pending', usd: 100, hash: H('c') });
+    expect(finishRun(run, own(50, 'c', 'bought'))).toMatchObject({ outcome: 'pending', usd: 100, hash: H('b') });
+    const left = runWithout(run, H('c'))!;
+    expect(left).toMatchObject({ outcome: 'pending', usd: 50, hash: H('b') });
+    expect([waitsFor(left, H('b')), waitsFor(left, H('c'))]).toEqual([true, false]);
+    expect(runWithout(left, H('b'))).toBeNull();
   });
   it('is kept when a new buy is sent right after it', () => {
-    const run = addNewSwap(addLateSwap(undefined, late), { ...base, outcome: 'pending', usd: 50, hash: H('c') });
-    expect(run).toMatchObject({ usd: 100, sureUsd: 50, hash: H('c'), hashes: [H('b')] });
+    const run = addNewSwap(addLateSwap(undefined, late), own(50, 'c'));
+    expect(run).toMatchObject({ outcome: 'pending', usd: 100, hash: H('b') });
+    expect(finishRun(run, own(50, 'c', 'bought'))).toMatchObject({ outcome: 'pending', usd: 100 });
   });
   it('counts once when it is told without its hash first, or marked by the person', () => {
     const told = addLateSwap(undefined, { ...late, hash: undefined });
-    expect(addLateSwap(told, late)).toMatchObject({ usd: 50, hash: H('b') });
-    const marked = { ...runWithLate(told), note: MARKED_NOTE };
-    expect(addLateSwap(marked, late)).toBe(marked);
+    expect(told.hash).toBeUndefined();
+    expect(addLateSwap(told, late)).toMatchObject({ outcome: 'pending', usd: 50, hash: H('b') });
+    const marked = { ...runWith(told, undefined), note: MARKED_NOTE };
+    expect(addLateSwap(saved(marked)[0], late)).toMatchObject({ outcome: 'bought', usd: 50, hash: H('b') });
     const run = addLateSwap(undefined, late);
     expect(addLateSwap(run, late)).toBe(run);
   });
-  it('isn\u2019t counted twice when the page and the chain check both settle it', () => {
-    const settled = runWithLate(addLateSwap(bought, late));
-    expect(finishRun(settled, { ...bought, hash: H('b') })).toBe(settled);
+  // Every order in which the page, the chain check and a late swap can come in has to end with the same money: the basket paid
+  // $100 (written down as $300 until its end is known) and the late swap $50.
+  it('ends with the same total and every hash in any order', () => {
+    const steps: Record<string, (r: RuleRun) => RuleRun> = {
+      late: (r) => addLateSwap(r, late),
+      page: (r) => finishRun(r, own(100, 'a', 'bought')),
+      chainOwn: (r) => (waitsFor(r, H('a')) ? runWith(r, H('a')) : r),
+      chainLate: (r) => (waitsFor(r, H('b')) ? runWith(r, H('b')) : r),
+    };
+    const orders = (l: string[]): string[][] => (l.length < 2 ? [l] : l.flatMap((x) => orders(l.filter((y) => y !== x)).map((o) => [x, ...o])));
+    for (const order of orders(Object.keys(steps))) {
+      const end = [...order, 'chainLate'].reduce((r, k) => saved(steps[k](r))[0], own(300) as RuleRun);
+      expect([order.join(), end.outcome, end.usd, [...end.hashes!].sort()]).toEqual([order.join(), 'bought', 150, [H('a'), H('b')]]);
+    }
+  });
+  it('waits for the person when the late swap has no hash, whatever else ends', () => {
+    const run = finishRun(addLateSwap(own(300, 'a', 'bought'), { ...late, hash: undefined }), own(100, 'a', 'bought'));
+    expect(run).toMatchObject({ outcome: 'pending', usd: 150 });
+    expect(run.hash).toBeUndefined();
+    expect(runWithout(run, undefined)).toMatchObject({ outcome: 'bought', usd: 100, hash: H('a') });
+  });
+  it('gives way to the exact end of a basket the chain check settled early from its first swap', () => {
+    const done = own(100, 'a', 'bought');
+    expect(finishRun({ ...own(400, 'a', 'bought'), note: 'settled from its first swap' }, done)).toBe(done);
+  });
+  it('knows its own buy again under the hash of a "Speed up"', () => {
+    const run = addLateSwap(own(50, 'c'), late);
+    expect(finishRun(run, own(50, 'd', 'bought'))).toMatchObject({ outcome: 'pending', usd: 100, hash: H('b') });
   });
   it('stays a valid record at the limits', () => {
     const big = { ...bought, usd: RULE_LIMITS.maxRunUsd, hashes: ['a', 'c', 'd', 'e'].map(H) };
     const run = addLateSwap(big, late);
     expect(run.usd).toBe(RULE_LIMITS.maxRunUsd + 50);
     expect(saved(run)).toHaveLength(1);
-    expect(saved(runWithLate(run))).toHaveLength(1);
+    expect(saved(runWith(run, H('b')))).toHaveLength(1);
+    expect(saved({ ...run, swaps: [{ usd: -1, hashes: [], state: 'sent' }] })).toHaveLength(0);
   });
 });

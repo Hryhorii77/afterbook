@@ -1,12 +1,22 @@
-// The panel's own "still on screen" check, handed to the WalletConnect guard: it can hold a request for some seconds while it
-// checks the connection, and asks again just before sending. `mustBeOnScreen` (useSwapWallet.ts) sets it right before each
-// wallet call, so it is good for the one request that follows at once, and for nothing later.
+// What the panel tells the WalletConnect guard about the request it makes next: its own "still on screen" check (the guard can
+// hold a request for some seconds while it checks the connection, and asks again just before sending), and whether it is a trade
+// the wallet's list never shows. `mustBeOnScreen` (useSwapWallet.ts) sets it right before each wallet call, so it is good for
+// the one request that follows at once, and for nothing later.
+import type { RunOf } from '@/lib/agent/ruleStore';
+
 const FOLLOWS_MS = 5_000;
-let next: { here: () => boolean; at: number } | null = null;
+export interface Asking {
+  here: () => boolean;
+  unlisted?: true;
+  run?: RunOf;
+}
+let next: (Asking & { at: number }) | null = null;
 
 export const askingFrom = (here: () => boolean) => void (next = { here, at: Date.now() });
-export function takeStillHere(): () => boolean {
+export const askingUnlisted = () => void (next && (next.unlisted = true));
+export const askingForRun = (run: RunOf) => void (next && (next.run = run));
+export function takeAsking(): Asking | null {
   const was = next;
   next = null;
-  return was && Date.now() - was.at < FOLLOWS_MS ? was.here : () => true;
+  return was && Date.now() - was.at < FOLLOWS_MS ? was : null;
 }

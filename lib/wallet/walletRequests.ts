@@ -4,6 +4,7 @@ import { connect, disconnect, getTransactionCount } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { OPEN_REQUESTS_KEY } from './openRequests';
 import { walletStopOf } from './walletStop';
+import { recordLateRun } from '../agent/ruleStore';
 import { createWalletGuard, type WcConnector, type WcProvider } from './walletGuard';
 
 let config: Config | null = null;
@@ -22,6 +23,7 @@ export const walletGuard = createWalletGuard({
     }
     throw new Error('WalletConnect is not available.');
   },
+  onRun: (late) => recordLateRun(late.run, late.hash),
   page: {
     onPhone: typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent),
     path: () => window.location.pathname,

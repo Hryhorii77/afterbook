@@ -9,6 +9,7 @@ import { USDC } from '@/lib/stocks/tokens';
 import { deployedAccountProblem, deployedAccountStatus, depositAccountProblem } from '@/lib/baskets/depositAccount';
 import { ENROLLMENT_PAUSED, ENROLLMENT_PAUSED_MESSAGE } from '@/lib/baskets/enrollPause';
 import { askedStepOf, dismissAsked, onOpenSteps, openStep, signedStepOf, type Step } from '@/lib/baskets/openSteps';
+import { ifSignedLate } from '@/lib/wallet/walletRequests';
 import { withdrawalProblem } from '@/lib/baskets/withdrawCheck';
 import { signedFailureText } from '@/lib/baskets/signedAnswer';
 import { ownerActionMessage, startMessage } from '@/lib/baskets/startAuth';
@@ -224,8 +225,9 @@ function WalletBasketPanel() {
     return txRun(label, fn);
   };
   /** Asks the wallet for a deposit or a withdrawal: only while this panel is on screen and no other step this wallet signed is
-   *  still going on. Returns the answer and what to call when the step is over. */
-  const askWallet = async <T,>(step: Step, request: () => Promise<T>, left?: string): Promise<[T, () => void]> => {
+   *  still going on. Returns the answer and what to call when the step is over. `onLate`: a transaction signed after "Stop
+   *  waiting" is followed like any other (a withdrawal's signature isn't: it is never submitted then, so nothing moves). */
+  const askWallet = async <T,>(step: Step, request: () => Promise<T>, left?: string, onLate?: (hash: Hex) => Promise<void>): Promise<[T, () => void]> => {
     if (!address) throw new Error('Connect a wallet first.');
     const other = signedStepOf(address);
     if (other) throw new Error(`A ${other} you signed with this wallet is still being confirmed, so your wallet wasn\u2019t asked for this one.`);
@@ -237,6 +239,14 @@ function WalletBasketPanel() {
       return [answer, open.end];
     } catch (e) {
       open.end();
+      if (onLate) {
+        ifSignedLate(e, (hash) => {
+          if (!hash) return;
+          const late = openStep(address, step);
+          late.signed();
+          void onLate(hash).finally(late.end);
+        });
+      }
       throw e;
     }
   };
@@ -316,11 +326,24 @@ function WalletBasketPanel() {
         (deposit?.accountId.split(':')[2]?.toLowerCase() !== to.toLowerCase() ? 'the address changed.' : null) ??
         (address && publicClient ? await deployedAccountProblem(publicClient, address, to as Hex) : 'Connect a wallet first.');
       if (problem || !publicClient) throw new Error(`Refused: ${problem ?? 'Base is not reachable right now.'} Nothing was sent.`);
-      const [hash, ended] = await askWallet('deposit', () => writeContractAsync({ account: address, address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX }));
-      setDepositSent(true);
-      setAmount('');
       const sent = formatUnits(value, USDC.decimals);
       const link = (h: string) => `https://basescan.org/tx/${h}`;
+      const REVERTED = 'The transfer didn\u2019t go through (it reverted or was cancelled), so your USDC didn\u2019t move; only the network fee was paid.';
+      const confirmed = `Your transfer of ${sent} USDC to your Basis Tilt account confirmed. Your balance there updates once Glider has counted it.`;
+      const [hash, ended] = await askWallet('deposit', () => writeContractAsync({ account: address, address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX }), undefined, async (late) => {
+        // What Glider counts is read again once it has ended (the effect on `signedStep`).
+        try {
+          const mined = await waitOk(publicClient, address, late, REVERTED);
+          notify({ kind: 'tx', tone: 'success', title: 'USDC deposited', body: confirmed, stay: true, href: link(mined) });
+        } catch (e) {
+          notify({ kind: 'tx', tone: 'error', title: 'Deposit not confirmed', body: `Deposit of ${sent} USDC: ${(e as Error).message}`, stay: true, href: link(late) });
+        } finally {
+          void refetchUsdc();
+          void refetchAccountUsdc();
+        }
+      });
+      setDepositSent(true);
+      setAmount('');
       const note = (h: string, text: string) =>
         setNotice(
           <>
@@ -331,9 +354,9 @@ function WalletBasketPanel() {
       note(hash, ' Waiting for it to confirm on Base.');
       notify({ kind: 'tx', tone: 'info', title: 'USDC sent', body: 'Waiting for it to confirm on Base.', href: link(hash) });
       try {
-        const mined = await waitOk(publicClient, address, hash, 'The transfer didn\u2019t go through (it reverted or was cancelled), so your USDC didn\u2019t move; only the network fee was paid.');
+        const mined = await waitOk(publicClient, address, hash, REVERTED);
         note(mined, ' It shows below as USDC in your account, and in your Balance once Glider has counted it.');
-        notify({ kind: 'tx', tone: 'success', title: 'USDC deposited', body: `Your transfer of ${sent} USDC to your Basis Tilt account confirmed. Your balance there updates once Glider has counted it.`, stay: hasLeft(), href: link(mined) });
+        notify({ kind: 'tx', tone: 'success', title: 'USDC deposited', body: confirmed, stay: hasLeft(), href: link(mined) });
         settled();
       } catch (e) {
         // The error line and the notification say how much and how it ended (the amount box is empty by now); "sent" would be
