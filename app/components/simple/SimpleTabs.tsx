@@ -22,6 +22,8 @@ export function SimpleTabs() {
         {SIMPLE_TABS.map(({ key }) => (
           <span key={key} data-tab={key} data-on={key === current} />
         ))}
+        {/* What iPhone Safari takes the colour behind the clock from. A new one for each tab: it can miss a change of colour. */}
+        <i key={current} data-tab={current} />
       </div>
       <nav className="tab-bar simple-tabs" aria-label={t.header.main} lang={lang}>
         {SIMPLE_TABS.map(({ href, key }) => (

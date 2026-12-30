@@ -146,13 +146,23 @@ body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
 @media (max-width: 900px) {
   /* Behind the header and the page, and scrolls away with them. */
   .simple-glow { display: block; }
-  .simple-glow span { position: absolute; z-index: -1; top: 0; left: 0; right: 0; height: 250px; pointer-events: none; background: linear-gradient(180deg, var(--top), transparent); opacity: 0; transition: opacity 0.25s ease; }
-  .simple-glow [data-tab='home'] { --top: var(--tab-home-top); height: 420px; }
+  .simple-glow span { position: absolute; z-index: -1; top: 0; left: 0; right: 0; height: var(--tall); pointer-events: none; background: linear-gradient(180deg, var(--top) 12px, transparent); opacity: 0; transition: opacity 0.25s ease; }
+  .simple-glow { --tall: 250px; }
+  .simple-glow [data-tab='home'] { --top: var(--tab-home-top); --tall: 420px; }
   .simple-glow [data-tab='stocks'] { --top: var(--tab-stocks-top); }
   .simple-glow [data-tab='history'] { --top: var(--tab-history-top); }
   /* Not on the sign-up screen, nor while buying or selling and on the Done screen. */
   body:has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) .simple-glow [data-on='true'] { opacity: 1; }
   body:has(.simple-glow):has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) :is(.site-header, .mode-bar) { background: transparent; border-color: transparent; }
+
+  /* iPhone Safari (26 and newer) paints the strip behind the clock, and the space above a page pulled down, in the background-color
+     of a fixed element at the top edge; it ignores theme-color. So: 12px of the gradient's own colour at this scroll, gone once the
+     gradient is (then the strip is the page's background again). A solid colour, full width and over 10px, or Safari skips it. The animation doesn't run on a page too short to
+     scroll, so the colour is also set directly. */
+  .simple-glow i { display: none; }
+  @supports (-webkit-touch-callout: none) and (animation-timeline: scroll()) {
+    body:has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) .simple-glow i { display: block; position: fixed; z-index: 39; top: 0; left: 0; right: 0; height: 12px; pointer-events: none; background-color: var(--top); animation: simple-strip linear both; animation-timeline: scroll(root); animation-range: 0px var(--tall); }
+  }
 
   /* Text on the tab's colour, and "Fair price now" on its green: a little darker in the light theme, to stay readable (4.5:1). */
   :root[data-theme='light'] :is(.simple-change, .simple-check h3) { --green: #166534; --red: #b91c1c; }
@@ -178,5 +188,9 @@ body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
   body:has(.simple-start, .simple-one, .simple-market:is([data-screen='stock'], [data-screen='trade'])) .simple-tabs { display: none; }
   /* The room kept under the page and under a notification: this bar stands 20px up. */
   :root:has(.simple-tabs):not(:has(.simple-start, .simple-one, .simple-market:is([data-screen='stock'], [data-screen='trade']))) { --tab-bar-h: 88px; }
+}
+@keyframes simple-strip {
+  from { background-color: var(--top); visibility: visible; }
+  to { background-color: var(--bg); visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) { .simple-glow span, .simple-tabs a { transition: none; } }
