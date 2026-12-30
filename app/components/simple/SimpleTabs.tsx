@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { SIMPLE_TABS, simpleTabOf, type SimpleTab } from '@/lib/mode';
 import { useLang } from '../layout/Lang';
 import { useMode } from '../layout/Mode';
+import { useTheme } from '../layout/theme';
 
 const ICONS: Record<SimpleTab, string> = { home: 'M4 11l8-7 8 7v9H4z', stocks: 'M4 17l5-6 4 3 7-8', history: 'M5 6h14M5 12h14M5 18h9' };
 
@@ -14,6 +15,7 @@ const ICONS: Record<SimpleTab, string> = { home: 'M4 11l8-7 8 7v9H4z', stocks: '
 export function SimpleTabs() {
   const { lang, t } = useLang();
   const { shown } = useMode();
+  const theme = useTheme();
   const current = simpleTabOf(usePathname() ?? '/');
   if (shown !== 'simple') return null;
   return (
@@ -22,8 +24,8 @@ export function SimpleTabs() {
         {SIMPLE_TABS.map(({ key }) => (
           <span key={key} data-tab={key} data-on={key === current} />
         ))}
-        {/* What iPhone Safari takes the colour behind the clock from. A new one for each tab: it can miss a change of colour. */}
-        <i key={current} data-tab={current} />
+        {/* What iPhone Safari takes the colour behind the clock from. A new one for each tab and theme: it can miss a change of colour. */}
+        <i key={`${current}-${theme}`} data-tab={current} />
       </div>
       <nav className="tab-bar simple-tabs" aria-label={t.header.main} lang={lang}>
         {SIMPLE_TABS.map(({ href, key }) => (
