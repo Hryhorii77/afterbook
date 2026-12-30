@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACK_MS, BACK_MS, createWalletGuard, RESTART_MS, UNSEEN_MS, walletLink, type LateAnswer, type WcConnector, type WcProvider } from '../lib/wallet/walletGuard';
-import { askWithPanel, askingForRun, askingFrom, askingUnlisted, takeAsking } from '../lib/wallet/stillHere';
+import { createWalletClient, custom, encodeFunctionData, erc20Abi, stringToHex } from 'viem';
+import { base } from 'viem/chains';
+import { BUILDER_CODE_SUFFIX } from '../lib/wallet/builderCode';
+import { askWithPanel, askingForRun, askingFrom, askingUnlisted, carryOnlyWhen, signs, signsTyped, takeAsking } from '../lib/wallet/stillHere';
 import { noteOpen, openRequestsOf } from '../lib/wallet/openRequests';
 import { walletStopOf, WalletStopError } from '../lib/wallet/walletStop';
 import { isDecline } from '../lib/swap/leftPage';
@@ -794,6 +797,18 @@ describe('found in the second money review', () => {
     await pass();
     expect(stopKind(out.error)).toBe('stopped');
   });
+  it('opens the wallet for a panel still there when only the address changed', async () => {
+    const r = setup();
+    r.w.accepts = false;
+    await r.connector.getProvider();
+    askingFrom(() => true);
+    send(r);
+    await pass();
+    r.w.path = '/NVDAc'; // the stock already open, picked again on /markets
+    (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: r.w.asked[0].id } });
+    await pass();
+    expect(r.w.opened).toHaveLength(1);
+  });
   it('doesn\u2019t open the wallet for a panel that is gone', async () => {
     const r = setup();
     r.w.accepts = false;
@@ -823,8 +838,8 @@ describe('found in the second money review', () => {
     expect(stopKind(await slow)).toBe('left');
     expect(r.w.asked).toHaveLength(0);
     askingFrom(() => false);
-    await askWithPanel({ kind: 'sign' }, () => Promise.reject(new Error('refused before the wallet'))).catch(() => {});
-    expect(takeAsking({ method: 'personal_sign' })).toBeNull();
+    await askWithPanel(signs('hello'), () => Promise.reject(new Error('refused before the wallet'))).catch(() => {});
+    expect(takeAsking({ method: 'personal_sign', params: [stringToHex('hello'), ACCOUNT] })).toBeNull();
   });
   it('knows whose the network question is that the library asks on the way to a trade', async () => {
     let here = true;
@@ -842,6 +857,40 @@ describe('found in the second money review', () => {
     const refused = { here: () => true };
     expect(takeAsking({ method: 'wallet_sendTransaction', params: [{ to, data: '0xcc80' }] }, refused)).toBe(refused);
     end();
+  });
+  it('matches what viem really sends: a message, typed data, an approval and a batch, each with its Builder Code', async () => {
+    const got: { method: string; params?: unknown }[] = [];
+    const client = createWalletClient({ account: ACCOUNT, chain: base, transport: custom({ request: async (a: { method: string; params?: unknown }) => {
+      if (a.method === 'eth_chainId') return '0x2105';
+      got.push(a);
+      return HASH;
+    } }) });
+    const token = TX.params[0].to as `0x${string}`;
+    const typed = { domain: { name: 'Withdrawal', version: '1', chainId: 8453, verifyingContract: token }, primaryType: 'W' as const, types: { W: [{ name: 'to', type: 'address' }, { name: 'n', type: 'uint256' }] }, message: { to: token, n: '5' } };
+    const approve = { abi: erc20Abi, functionName: 'approve' as const, args: [token, BigInt(5)] as const };
+    const call = { to: token, data: encodeFunctionData(approve) };
+    const each: [Parameters<typeof askWithPanel>[0], () => Promise<unknown>][] = [
+      [signs('hello'), () => client.signMessage({ message: 'hello' })],
+      [signs({ raw: '0xABcd' }), () => client.signMessage({ message: { raw: '0xABcd' } })],
+      [signsTyped(typed), () => client.signTypedData(typed as never)],
+      [{ kind: 'tx', ...call }, () => client.writeContract({ address: token, ...approve, dataSuffix: BUILDER_CODE_SUFFIX })],
+      [{ kind: 'calls', calls: [call] }, () => client.sendCalls({ calls: [call], forceAtomic: true })],
+    ];
+    for (const [about, ask] of each) {
+      await ask();
+      const sent = got.at(-1)!;
+      askingFrom(() => false);
+      void askWithPanel(about, () => new Promise<void>(() => {}));
+      expect(takeAsking({ method: sent.method, params: sent.method === 'personal_sign' ? ['0x99', ACCOUNT] : [{ to: token, data: '0x99', calls: [{ to: token, data: '0x99' }] }] }), sent.method).toBeNull();
+      expect(takeAsking(sent)?.here(), sent.method).toBe(false);
+    }
+  });
+  it('keeps nothing for a wallet the guard never sees', async () => {
+    carryOnlyWhen(() => false);
+    askingFrom(() => false);
+    void askWithPanel({ kind: 'switch' }, () => new Promise<void>(() => {}));
+    carryOnlyWhen(() => true);
+    expect(takeAsking({ method: 'wallet_switchEthereumChain' })).toBeNull();
   });
   it('finds the panel by what is asked for, never by the order', async () => {
     const never = () => new Promise<void>(() => {});

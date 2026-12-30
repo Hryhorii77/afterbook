@@ -372,7 +372,7 @@ export function useSwapWallet() {
     // a wallet without the capability still sends the batch.
     mustBeOnScreen();
     mustBeSameAccount();
-    const { id } = await askWithPanel({ kind: 'calls' }, () =>
+    const { id } = await askWithPanel({ kind: 'calls', calls }, () =>
       sendCallsAsync({
         calls,
         chainId: base.id,

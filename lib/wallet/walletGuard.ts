@@ -510,7 +510,7 @@ export function createWalletGuard(deps: GuardDeps) {
         onAccepted: () => {
           if (accepted) return;
           accepted = true;
-          if (opensItself() && !deps.page.hidden() && !me.gone() && deps.page.path() === askedOn) openWallet();
+          if (opensItself() && !deps.page.hidden() && !me.gone()) openWallet();
           to('unseen', UNSEEN_MS);
           next = 'sent';
           wake();

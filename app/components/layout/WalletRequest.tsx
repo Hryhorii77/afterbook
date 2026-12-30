@@ -43,11 +43,20 @@ export function WalletRequest() {
   useEffect(() => {
     if (!step0) return;
     const since = Date.now();
-    // The trade's own buttons are locked while the wallet is asked, and a tap goes through a locked one to the page behind it.
+    // The trade's own buttons are locked while the wallet is asked, and a tap goes through a locked one to what is behind it. Only one
+    // the person can see counts: not a hidden one, one under something else, or one scrolled out of its box.
     const onLocked = (e: PointerEvent) =>
-      [...document.querySelectorAll(':is(button, input, select):disabled')].some((el) => {
-        const r = el.getBoundingClientRect();
-        return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      [...document.querySelectorAll<HTMLElement>(':is(button, input, select):disabled')].some((el) => {
+        const holds = (box: Element) => {
+          const r = box.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        };
+        if (!(e.target as Node).contains(el) || !holds(el) || getComputedStyle(el).visibility !== 'visible') return false;
+        for (let box: HTMLElement | null = el; box && box !== document.body; box = box.parentElement) {
+          const style = getComputedStyle(box);
+          if (style.opacity === '0' || (style.overflow !== 'visible' && !holds(box))) return false;
+        }
+        return true;
       });
     const beside = (e: PointerEvent) => !!sheet.current && !sheet.current.contains(e.target as Node) && !(e.target as Element).closest?.('a, button, input, select, textarea, summary, [role="button"], [role="dialog"], .toaster') && !onLocked(e);
     return onTap((e) => Date.now() - since > 500 && beside(e), walletGuard.dismiss);

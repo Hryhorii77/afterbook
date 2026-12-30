@@ -3,6 +3,7 @@
 // the wallet's list never shows. `mustBeOnScreen` (useSwapWallet.ts) sets it right before each wallet call, so it is good for
 // the one request that follows at once, and for nothing later. `askWithPanel` around that call keeps the two together however long
 // it takes.
+import { getTypesForEIP712Domain, serializeTypedData, stringToHex } from 'viem';
 import type { RunOf } from '@/lib/agent/ruleStore';
 
 const FOLLOWS_MS = 5_000;
@@ -24,20 +25,34 @@ export const askingForRun = (run: RunOf) => void (next && (next.run = run));
 /** Requests on their way to the wallet with the panel that made them: wagmi and viem can take many seconds before the wallet's
  *  provider hears of one, and the panel may be gone by then. Found again by what is asked for, never by the order: another wallet's
  *  unanswered request, or a switch the library makes by itself, never reaches the guard and must not speak for a later one. */
-type About = { kind: 'calls' | 'sign' | 'switch' } | { kind: 'tx'; to: string; data: string };
+type Call = { to: string; data: string };
+type About = { kind: 'switch' } | { kind: 'sign'; said: string } | { kind: 'calls'; calls: Call[] } | ({ kind: 'tx' } & Call);
+/** A message or typed data to sign, written as viem sends it. */
+export const signs = (message: string | { raw: string }): About => ({ kind: 'sign', said: typeof message === 'string' ? stringToHex(message) : message.raw });
+export const signsTyped = ({ domain, types, primaryType, message }: { domain: object; types: object; primaryType: string; message: unknown }): About => ({
+  kind: 'sign',
+  said: serializeTypedData({ domain, message, primaryType, types: { EIP712Domain: getTypesForEIP712Domain({ domain }), ...types } } as unknown as Parameters<typeof serializeTypedData>[0]),
+});
+/** Only WalletConnect requests reach the guard: any other wallet's would never be taken from the list (walletRequests.ts sets it). */
+let guarded = () => true;
+export const carryOnlyWhen = (fn: () => boolean) => void (guarded = fn);
 const carried: { asking: Asking; about: About }[] = [];
 const KINDS: Record<string, About['kind']> = { eth_sendTransaction: 'tx', wallet_sendTransaction: 'tx', wallet_sendCalls: 'calls', wallet_switchEthereumChain: 'switch', wallet_addEthereumChain: 'switch' };
 const matches = (about: About, args: { method: string; params?: unknown }) => {
   if (about.kind !== (KINDS[args.method] ?? 'sign')) return false;
-  if (about.kind !== 'tx') return true;
-  const tx = (args.params as { to?: string; data?: string }[] | undefined)?.[0];
-  // The start of it: the Builder Code comes after.
-  return tx?.to?.toLowerCase() === about.to.toLowerCase() && !!tx.data?.toLowerCase().startsWith(about.data.toLowerCase());
+  if (about.kind === 'switch') return true;
+  const params = Array.isArray(args.params) ? (args.params as unknown[]) : [];
+  if (about.kind === 'sign') return params.some((p) => typeof p === 'string' && p.toLowerCase() === about.said.toLowerCase());
+  // The start of the data: the Builder Code comes after.
+  const same = (call: Partial<Call> | undefined, want: Call) => call?.to?.toLowerCase() === want.to.toLowerCase() && !!call.data?.toLowerCase().startsWith(want.data.toLowerCase());
+  if (about.kind === 'tx') return same(params[0] as Partial<Call>, about);
+  const sent = (params[0] as { calls?: Partial<Call>[] } | undefined)?.calls ?? [];
+  return sent.length === about.calls.length && about.calls.every((c, i) => same(sent[i], c));
 };
 export async function askWithPanel<T>(about: About, request: () => Promise<T>): Promise<T> {
   const mine = next;
   next = null;
-  if (!mine) return request();
+  if (!mine || !guarded()) return request();
   const entry = { asking: mine, about };
   carried.push(entry);
   try {
@@ -50,12 +65,14 @@ export async function askWithPanel<T>(about: About, request: () => Promise<T>): 
 /** Who asks for this. `refused`: whose request the wallet just refused, when this is the library asking the same in another way. */
 export function takeAsking(args: { method: string; params?: unknown }, refused: Asking | null = null): Asking | null {
   if (refused && args.method === 'wallet_addEthereumChain') return refused;
-  const at = carried.findLastIndex((c) => matches(c.about, args));
+  const network = KINDS[args.method] === 'switch';
+  // A network question belongs to the newest one waiting, whatever that asks for (below); a switch that hung must not answer it.
+  const at = network ? (carried.at(-1)?.about.kind === 'switch' ? carried.length - 1 : -1) : carried.findLastIndex((c) => matches(c.about, args));
   if (at >= 0) return carried.splice(at, 1)[0].asking;
   if (refused) return refused;
   // The library asks for the network by itself on the way to a trade (when the wallet's session has ended): it is that panel's, whose
   // own request is still to come.
-  if (KINDS[args.method] === 'switch' && carried.length) return { here: carried[carried.length - 1].asking.here };
+  if (network && carried.length) return { here: carried[carried.length - 1].asking.here };
   const was = next;
   next = null;
   return was && Date.now() - was.at < FOLLOWS_MS ? was : null;
