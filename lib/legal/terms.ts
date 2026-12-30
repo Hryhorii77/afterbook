@@ -4,7 +4,7 @@ export const TERMS_PATH = '/terms';
 /** Published on /terms for legal, privacy and abuse requests: Afterbook's own mailbox (owner, 2026-12-11; it replaced
  *  the owner's personal address, which stays in git history and older deploys). */
 export const CONTACT_EMAIL = 'afterbook77@gmail.com';
-export const TERMS_UPDATED = '2026-12-30';
+export const TERMS_UPDATED = '2026-12-31';
 export const TERMS_VERSIONS: { date: string; what: string }[] = [
   { date: '2026-12-09', what: 'First version.' },
   { date: '2026-12-09', what: 'Every trade, borrow and lend box says the same sentence, covering each condition in “Who may use it”, and links here.' },
@@ -16,4 +16,5 @@ export const TERMS_VERSIONS: { date: string; what: string }[] = [
   { date: '2026-12-29', what: 'A swap you just sent is kept in your browser, with your address, until it is saved in your history.' },
   { date: '2026-12-30', what: 'You can share a sale from Simple’s History: what is kept for its picture is listed.' },
   { date: '2026-12-30', what: 'Simple is now called Light. Nothing else changed.' },
+  { date: '2026-12-31', what: 'Light is now called Lite. Nothing else changed.' },
 ];

@@ -50,7 +50,7 @@ export const uk: Strings = {
     toLight: 'Увімкнути світлу тему',
     toDark: 'Увімкнути темну тему',
   },
-  mode: { label: 'Light або Pro', simple: 'Light', pro: 'Pro' },
+  mode: { label: 'Lite або Pro', simple: 'Lite', pro: 'Pro' },
   simple: {
     loading: 'Завантаження…',
     home: 'Головна',

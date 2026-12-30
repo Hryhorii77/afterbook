@@ -17,7 +17,7 @@ describe('texts', () => {
 
   it('every Ukrainian text is Ukrainian: Cyrillic, with no Russian-only letters', () => {
     for (const [key, v] of leaves(uk)) {
-      if (typeof v !== 'string' || key === 'mode.pro' || key === 'mode.simple') continue; // Pro and Light are names
+      if (typeof v !== 'string' || key === 'mode.pro' || key === 'mode.simple') continue; // Pro and Lite are names
       expect(v, key).toMatch(/[а-яіїєґ]/i);
       expect(v, key).not.toMatch(/[ыэъё]/i);
     }
