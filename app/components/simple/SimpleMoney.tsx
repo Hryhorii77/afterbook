@@ -118,15 +118,16 @@ export function SimpleMoney({ rows, shown, beside, delayed, region }: { rows: Ta
       {delayed && <p className="geo-note">{t.simple.delayed}</p>}
       {unpriced.length > 0 && <p className="geo-note">{text.unpriced(unpriced.join(', '))}</p>}
 
+      {/* The solid button is the one in use: "Add money" while its box is open (owner, 2026-12-30). */}
       <div className="simple-money-actions">
         {!beside && (
-          <Link href={SIMPLE_STOCKS_PATH} className="btn">
+          <Link href={SIMPLE_STOCKS_PATH} className={adding ? 'btn btn-secondary' : 'btn'}>
             {t.simple.trade.buy}
           </Link>
         )}
         {/* Not where trading is off: the money couldn't be used here. */}
         {region === 'ok' && (
-          <button type="button" className="btn btn-secondary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          <button type="button" className={adding ? 'btn' : 'btn btn-secondary'} aria-expanded={adding} onClick={() => setAdding(!adding)}>
             {text.add}
           </button>
         )}

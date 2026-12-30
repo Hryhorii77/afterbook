@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACK_MS, BACK_MS, createWalletGuard, RESTART_MS, UNSEEN_MS, walletLink, type LateAnswer, type WcConnector, type WcProvider } from '../lib/wallet/walletGuard';
-import { askingForRun, askingFrom, askingUnlisted } from '../lib/wallet/stillHere';
+import { createWalletClient, custom, encodeFunctionData, erc20Abi, stringToHex } from 'viem';
+import { base } from 'viem/chains';
+import { BUILDER_CODE_SUFFIX } from '../lib/wallet/builderCode';
+import { askWithPanel, askingForRun, askingFrom, askingUnlisted, carryOnlyWhen, signs, signsTyped, takeAsking } from '../lib/wallet/stillHere';
 import { noteOpen, openRequestsOf } from '../lib/wallet/openRequests';
 import { walletStopOf, WalletStopError } from '../lib/wallet/walletStop';
 import { isDecline } from '../lib/swap/leftPage';
@@ -20,7 +23,7 @@ function setup(values: { id: number; response?: { result?: unknown } }[] = [], b
     relayUp: true, pongs: true, hidden: false, path: '/simple/NVDAc', count: 7, stuckDelete: false, onDisconnect: () => {}, nextAccount: ACCOUNT, ids: 100,
     asked: [] as { id: number; method: string; answer: (r: { result?: unknown; error?: { code: number; message: string } }) => void; fail: (e: Error) => void }[],
     opened: [] as string[], restarts: 0, connects: 0, disconnects: 0, accepts: true,
-    connectWorks: true, onRestart: () => {}, change: () => {},
+    slowNote: null as (() => void) | null, connectWorks: true, onRestart: () => {}, change: () => {},
   };
   const newSession = (topic: string, account = ACCOUNT) => ({ topic, namespaces: { eip155: { accounts: [`eip155:8453:${account}`] } }, expiry: Date.now() / 1000 + 86_400, peer: { metadata: { name: 'Rabby', redirect: { native: 'rabby://' } } } });
   const sessions = new Map<string, ReturnType<typeof newSession> & { sessionConfig?: object }>([['t1', newSession('t1')]]);
@@ -39,8 +42,12 @@ function setup(values: { id: number; response?: { result?: unknown } }[] = [], b
         });
       });
       done.catch(() => {});
-      history.emit('history_created', { id, request: { method: 'wc_sessionRequest', params: { request: { method } } } });
-      if (w.relayUp && w.accepts) relay.emit('relayer_publish', { topic: args.topic, tag: 1108, tvf: { correlationId: id } });
+      const noted = () => {
+        history.emit('history_created', { id, request: { method: 'wc_sessionRequest', params: { request: { method } } } });
+        if (w.relayUp && w.accepts) relay.emit('relayer_publish', { topic: args.topic, tag: 1108, tvf: { correlationId: id } });
+      };
+      if (w.slowNote) w.slowNote = noted;
+      else noted();
       return done;
     },
     async ping({ topic }: { topic: string }) {
@@ -431,7 +438,7 @@ describe('found in the money review', () => {
     r.w.onRestart = () => { r.w.relayUp = true; r.w.path = '/simple/AAPLc'; };
     const left = send(r);
     await pass(ACK_MS);
-    expect(stopKind(left.error)).toBe('settled');
+    expect(stopKind(left.error)).toBe('left');
     const q = setup();
     send(q);
     const queued = send(q);
@@ -593,6 +600,328 @@ describe('found in the second money review', () => {
     expect([r.w.disconnects, r.w.connects]).toEqual([0, 0]);
     expect(r.guard.shown()?.step).toBe('earlier');
   });
+  it('takes the sheet away with the panel that asked, when nothing reached the wallet', async () => {
+    const r = setup();
+    let here = true;
+    r.walletEnds();
+    await r.connector.getProvider();
+    askingFrom(() => here);
+    const out = send(r);
+    await pass(RESTART_MS + ACK_MS);
+    expect(r.guard.shown()?.step).toBe('silent');
+    r.guard.leave(); // still there: nothing changes
+    expect(r.guard.shown()?.step).toBe('silent');
+    here = false;
+    r.guard.leave();
+    await pass();
+    expect(r.guard.shown()).toBeNull();
+    expect(stopKind(out.error)).toBe('left');
+    expect(r.w.asked).toHaveLength(0);
+  });
+  it('still follows a request the wallet has once its panel is gone, without the sheet', async () => {
+    const r = setup();
+    const out = send(r);
+    await pass();
+    expect(r.guard.shown()?.step).toBe('sent');
+    r.w.path = '/';
+    r.guard.leave();
+    expect(r.guard.shown()).toBeNull();
+    await pass(UNSEEN_MS + 1);
+    expect(r.guard.shown()).toBeNull();
+    expect(out.over).toBeUndefined();
+    r.w.asked[0].answer({ result: HASH });
+    await pass();
+    expect(out.value).toBe(HASH);
+    expect(openRequestsOf(ACCOUNT)).toEqual([]);
+  });
+  it('asks about a left request before a new one, which never waits behind it', async () => {
+    const r = setup();
+    const first = send(r);
+    await pass();
+    r.w.path = '/simple/AAPLc';
+    r.guard.leave();
+    const second = send(r);
+    await pass();
+    expect(stopKind(first.error)).toBe('stopped');
+    expect(walletStopOf(first.error)?.requestId).toBe(r.w.asked[0].id);
+    expect(r.w.asked).toHaveLength(1);
+    expect(r.guard.shown()?.step).toBe('earlier');
+    r.guard.dismiss();
+    await pass();
+    expect(stopKind(second.error)).toBe('stopped');
+    expect(r.w.asked).toHaveLength(1);
+    expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
+  });
+  it('never gives up a left request before the library wrote it down, which it can take seconds to do', async () => {
+    const r = setup();
+    r.w.slowNote = () => {};
+    const first = send(r);
+    await pass();
+    r.w.path = '/simple/AAPLc';
+    r.guard.leave();
+    const second = send(r);
+    await pass(3_000);
+    expect(first.over).toBeUndefined();
+    expect(r.w.asked).toHaveLength(1);
+    r.w.slowNote();
+    await pass();
+    expect(walletStopOf(first.error)?.requestId).toBe(r.w.asked[0].id);
+    expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(second.over).toBeUndefined();
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('names no request for a left signature, so its own panel tells how it ended', async () => {
+    const r = setup();
+    const first = send(r, { method: 'eth_signTypedData_v4', params: [ACCOUNT, '{}'] });
+    await pass();
+    r.w.path = '/';
+    r.guard.leave();
+    send(r);
+    await pass();
+    expect(stopKind(first.error)).toBe('stopped');
+    expect(walletStopOf(first.error)?.requestId ?? null).toBeNull();
+    expect(r.w.asked.map((a) => a.method)).toEqual(['eth_signTypedData_v4', 'eth_sendTransaction']);
+  });
+  it('sends nothing new while a left request is still not written down, however long that takes', async () => {
+    const r = setup();
+    r.w.slowNote = () => {};
+    const first = send(r);
+    await pass();
+    r.w.path = '/simple/AAPLc';
+    r.guard.leave();
+    const second = send(r);
+    await pass(UNSEEN_MS + 1);
+    expect(first.over).toBeUndefined();
+    expect(stopKind(second.error)).toBe('held');
+    const third = send(r);
+    await pass(1_000);
+    expect(r.w.asked).toHaveLength(1);
+    r.w.slowNote();
+    await pass();
+    expect(walletStopOf(first.error)?.requestId).toBe(r.w.asked[0].id);
+    expect(openRequestsOf(ACCOUNT).map((o) => o.id)).toEqual([r.w.asked[0].id]);
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(third.over).toBeUndefined();
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('counts as left for good, also when the person comes back to the page', async () => {
+    const r = setup();
+    const first = send(r); // no panel behind it: only the address tells
+    await pass(UNSEEN_MS + 1);
+    expect(r.guard.shown()?.step).toBe('unseen');
+    r.w.path = '/';
+    r.guard.leave();
+    r.w.path = '/simple/NVDAc';
+    send(r);
+    await pass();
+    expect(stopKind(first.error)).toBe('stopped');
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('keeps its sheet while the panel is there, whatever the address says', async () => {
+    const r = setup();
+    await r.connector.getProvider();
+    askingFrom(() => true);
+    const out = send(r);
+    await pass(UNSEEN_MS + 1);
+    r.w.path = '/NVDAc'; // the stock already open, picked again on /markets
+    r.guard.leave();
+    expect(r.guard.shown()?.step).toBe('unseen');
+    r.guard.choose('stop');
+    await pass();
+    expect(stopKind(out.error)).toBe('stopped');
+  });
+  it('sends nothing once the address changed, even with the panel still up while the next page loads', async () => {
+    const r = setup();
+    await r.connector.getProvider();
+    r.w.relayUp = false;
+    r.w.onRestart = () => { r.w.relayUp = true; r.w.path = '/'; };
+    askingFrom(() => true);
+    const out = send(r);
+    await pass(ACK_MS);
+    expect(stopKind(out.error)).toBe('settled');
+    expect(r.w.asked).toHaveLength(0);
+  });
+  it('lets a request that already waits behind it go on when the first one\u2019s panel goes later', async () => {
+    const r = setup();
+    let here = true;
+    await r.connector.getProvider();
+    askingFrom(() => here);
+    const first = send(r);
+    await pass();
+    askingFrom(() => true);
+    send(r);
+    await pass();
+    expect(first.over).toBeUndefined();
+    here = false;
+    r.guard.leave();
+    await pass();
+    expect(stopKind(first.error)).toBe('stopped');
+    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('ends a waiting request too when the one ahead is left later and never written down', async () => {
+    const r = setup();
+    r.w.slowNote = () => {};
+    let here = true;
+    await r.connector.getProvider();
+    askingFrom(() => here);
+    const first = send(r);
+    await pass();
+    askingFrom(() => true);
+    const second = send(r);
+    await pass(5_000);
+    here = false;
+    r.guard.leave();
+    await pass(UNSEEN_MS - 100);
+    expect(second.over).toBeUndefined();
+    await pass(200);
+    expect(stopKind(second.error)).toBe('held');
+    expect(first.over).toBeUndefined();
+    expect(r.w.asked).toHaveLength(1);
+  });
+  it('puts the sheet away, and keeps the request, on a tap before the library wrote it down', async () => {
+    const r = setup();
+    r.w.slowNote = () => {};
+    const out = send(r);
+    await pass(UNSEEN_MS + 1);
+    expect(r.guard.shown()?.step).toBe('unseen');
+    r.guard.dismiss();
+    await pass();
+    expect(r.guard.shown()).toBeNull();
+    expect(out.over).toBeUndefined();
+    await pass(UNSEEN_MS + 1);
+    expect(r.guard.shown()?.step).toBe('unseen');
+    r.guard.choose('stop');
+    await pass();
+    expect(stopKind(out.error)).toBe('stopped');
+  });
+  it('opens the wallet for a panel still there when only the address changed', async () => {
+    const r = setup();
+    r.w.accepts = false;
+    await r.connector.getProvider();
+    askingFrom(() => true);
+    send(r);
+    await pass();
+    r.w.path = '/NVDAc'; // the stock already open, picked again on /markets
+    (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: r.w.asked[0].id } });
+    await pass();
+    expect(r.w.opened).toHaveLength(1);
+  });
+  it('doesn\u2019t open the wallet for a panel that is gone', async () => {
+    const r = setup();
+    r.w.accepts = false;
+    let here = true;
+    await r.connector.getProvider();
+    askingFrom(() => here);
+    send(r);
+    await pass();
+    here = false;
+    r.guard.leave();
+    (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: r.w.asked[0].id } });
+    await pass();
+    expect(r.w.opened).toEqual([]);
+  });
+  it('knows its panel however long the request takes to get here, and lets go of one that never comes', async () => {
+    const r = setup();
+    let here = true;
+    await r.connector.getProvider();
+    askingFrom(() => here);
+    const slow = askWithPanel({ kind: 'tx', to: TX.params[0].to, data: '0x' }, async () => {
+      await new Promise((go) => setTimeout(go, 9_000));
+      return (r.provider as unknown as WcProvider).request({ ...TX, params: [{ ...TX.params[0], data: '0x12' }] });
+    }).catch((e) => e);
+    await pass(8_000);
+    here = false;
+    await pass(2_000);
+    expect(stopKind(await slow)).toBe('left');
+    expect(r.w.asked).toHaveLength(0);
+    askingFrom(() => false);
+    await askWithPanel(signs('hello'), () => Promise.reject(new Error('refused before the wallet'))).catch(() => {});
+    expect(takeAsking({ method: 'personal_sign', params: [stringToHex('hello'), ACCOUNT] })).toBeNull();
+  });
+  it('knows whose the network question is that the library asks on the way to a trade', async () => {
+    let here = true;
+    const to = TX.params[0].to;
+    askingFrom(() => here);
+    askingForRun({ ruleId: 'r2', slot: 's2', usd: 5 } as never);
+    let end = () => {};
+    void askWithPanel({ kind: 'tx', to, data: '0xcc' }, () => new Promise<void>((done) => (end = done)));
+    const network = takeAsking({ method: 'wallet_addEthereumChain' });
+    expect(network?.here()).toBe(true);
+    expect(network?.run).toBeUndefined();
+    here = false;
+    expect(network?.here()).toBe(false);
+    expect(takeAsking({ method: 'eth_sendTransaction', params: [{ to, data: '0xcc80' }] })?.run).toMatchObject({ ruleId: 'r2' });
+    const refused = { here: () => true };
+    expect(takeAsking({ method: 'wallet_sendTransaction', params: [{ to, data: '0xcc80' }] }, refused)).toBe(refused);
+    end();
+  });
+  it('matches what viem really sends: a message, typed data, an approval and a batch, each with its Builder Code', async () => {
+    const got: { method: string; params?: unknown }[] = [];
+    const client = createWalletClient({ account: ACCOUNT, chain: base, transport: custom({ request: async (a: { method: string; params?: unknown }) => {
+      if (a.method === 'eth_chainId') return '0x2105';
+      got.push(a);
+      return HASH;
+    } }) });
+    const token = TX.params[0].to as `0x${string}`;
+    const typed = { domain: { name: 'Withdrawal', version: '1', chainId: 8453, verifyingContract: token }, primaryType: 'W' as const, types: { W: [{ name: 'to', type: 'address' }, { name: 'n', type: 'uint256' }] }, message: { to: token, n: '5' } };
+    const approve = { abi: erc20Abi, functionName: 'approve' as const, args: [token, BigInt(5)] as const };
+    const call = { to: token, data: encodeFunctionData(approve) };
+    const each: [Parameters<typeof askWithPanel>[0], () => Promise<unknown>][] = [
+      [signs('hello'), () => client.signMessage({ message: 'hello' })],
+      [signs({ raw: '0xABcd' }), () => client.signMessage({ message: { raw: '0xABcd' } })],
+      [signsTyped(typed), () => client.signTypedData(typed as never)],
+      [{ kind: 'tx', ...call }, () => client.writeContract({ address: token, ...approve, dataSuffix: BUILDER_CODE_SUFFIX })],
+      [{ kind: 'calls', calls: [call] }, () => client.sendCalls({ calls: [call], forceAtomic: true })],
+    ];
+    for (const [about, ask] of each) {
+      await ask();
+      const sent = got.at(-1)!;
+      askingFrom(() => false);
+      void askWithPanel(about, () => new Promise<void>(() => {}));
+      expect(takeAsking({ method: sent.method, params: sent.method === 'personal_sign' ? ['0x99', ACCOUNT] : [{ to: token, data: '0x99', calls: [{ to: token, data: '0x99' }] }] }), sent.method).toBeNull();
+      expect(takeAsking(sent)?.here(), sent.method).toBe(false);
+    }
+  });
+  it('keeps nothing for a wallet the guard never sees', async () => {
+    carryOnlyWhen(() => false);
+    askingFrom(() => false);
+    void askWithPanel({ kind: 'switch' }, () => new Promise<void>(() => {}));
+    carryOnlyWhen(() => true);
+    expect(takeAsking({ method: 'wallet_switchEthereumChain' })).toBeNull();
+  });
+  it('finds the panel by what is asked for, never by the order', async () => {
+    const never = () => new Promise<void>(() => {});
+    const run = { ruleId: 'r1', slot: 's1', usd: 20 };
+    const to = TX.params[0].to;
+    askingFrom(() => true);
+    askingForRun(run as never);
+    void askWithPanel({ kind: 'tx', to, data: '0xaa' }, never);
+    askingFrom(() => false);
+    void askWithPanel({ kind: 'switch' }, never);
+    expect(takeAsking({ method: 'eth_sendTransaction', params: [{ to, data: '0xbb' }] })).toBeNull();
+    expect(takeAsking({ method: 'eth_signTypedData_v4', params: [ACCOUNT, '{}'] })).toBeNull();
+    expect(takeAsking({ method: 'eth_sendTransaction', params: [{ to: to.toUpperCase().replace('0X', '0x'), data: '0xAA8021' }] })?.run).toEqual(run);
+    expect(takeAsking({ method: 'wallet_switchEthereumChain' })?.here()).toBe(false);
+    expect(takeAsking({ method: 'eth_sendTransaction', params: [{ to, data: '0xaa8021' }] })).toBeNull();
+  });
+  it('closes on a tap beside it, and only puts away the one just sent', async () => {
+    const r = setup();
+    const out = send(r);
+    await pass();
+    r.guard.dismiss();
+    expect(r.guard.shown()).toBeNull();
+    await pass(UNSEEN_MS + 1);
+    expect(r.guard.shown()?.step).toBe('unseen');
+    expect(out.over).toBeUndefined();
+    r.guard.dismiss();
+    await pass();
+    expect(r.guard.shown()).toBeNull();
+    expect(stopKind(out.error)).toBe('stopped');
+    expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
+  });
   it('sends nothing when the panel went away without the page changing', async () => {
     const r = setup();
     let here = true;
@@ -602,7 +931,7 @@ describe('found in the second money review', () => {
     askingFrom(() => here);
     const out = send(r);
     await pass(ACK_MS);
-    expect(stopKind(out.error)).toBe('settled');
+    expect(stopKind(out.error)).toBe('left');
     expect(r.w.asked).toHaveLength(0);
   });
   it('is connected again even when the library gave up on the old request meanwhile', async () => {

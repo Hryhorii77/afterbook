@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { useDismiss } from './useDismiss';
 import { en, type Strings } from '@/lib/i18n/en';
 import { uk } from '@/lib/i18n/uk';
 import { isTranslated, langCookie, LANG_INFO, LANGS, type Lang } from '@/lib/i18n/lang';
@@ -38,12 +39,8 @@ export function LangMenu() {
   useEffect(() => {
     if (!open) return;
     wrap.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
+  useDismiss(wrap, open, () => setOpen(false));
 
   const close = () => {
     setOpen(false);

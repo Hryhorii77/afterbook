@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { SIMPLE_TABS, simpleTabOf, type SimpleTab } from '@/lib/mode';
@@ -11,8 +11,9 @@ import { PAGE_BG, mixHex, setTopColor, useTheme, type Theme } from '../layout/th
 const ICONS: Record<SimpleTab, string> = { home: 'M4 11l8-7 8 7v9H4z', stocks: 'M4 17l5-6 4 3 7-8', history: 'M5 6h14M5 12h14M5 18h9' };
 
 /** The same colour for the strip behind the clock where a phone takes it from theme-color (Android, iPhones before iOS 26):
- *  the gradient's own at this scroll. simple.css decides which screens are lit, so the page is read again when it changes. */
-function useTopColor(glow: React.RefObject<HTMLDivElement | null>, on: boolean, tab: SimpleTab, theme: Theme) {
+ *  the gradient's own at this scroll. Returns the lit screen's colour. simple.css decides which screens are lit, so the page is read again when it changes. */
+function useTopColor(glow: React.RefObject<HTMLDivElement | null>, on: boolean, tab: SimpleTab, theme: Theme): string {
+  const [lit, setLit] = useState('');
   useEffect(() => {
     if (!on) return;
     let frame = 0;
@@ -21,6 +22,7 @@ function useTopColor(glow: React.RefObject<HTMLDivElement | null>, on: boolean, 
       const now = glow.current?.querySelector('[data-on="true"]');
       const css = now && getComputedStyle(now);
       const top = css?.getPropertyValue('--lit').trim() ? css.getPropertyValue('--top').trim() : '';
+      setLit(top);
       setTopColor(top ? mixHex(top, PAGE_BG[theme], window.scrollY / parseFloat(css!.getPropertyValue('--tall'))) : PAGE_BG[theme]);
     };
     const later = () => {
@@ -39,6 +41,7 @@ function useTopColor(glow: React.RefObject<HTMLDivElement | null>, on: boolean, 
       setTopColor(PAGE_BG[theme]);
     };
   }, [glow, on, tab, theme]);
+  return lit;
 }
 
 /** Simple on a phone: the floating bar at the bottom, and the current tab's colour at the top of the page (owner, 2026-12-30). In the
@@ -50,7 +53,7 @@ export function SimpleTabs() {
   const theme = useTheme();
   const current = simpleTabOf(usePathname() ?? '/');
   const glow = useRef<HTMLDivElement>(null);
-  useTopColor(glow, shown === 'simple', current, theme);
+  const lit = useTopColor(glow, shown === 'simple', current, theme);
   if (shown !== 'simple') return null;
   return (
     <>
@@ -58,8 +61,9 @@ export function SimpleTabs() {
         {SIMPLE_TABS.map(({ key }) => (
           <span key={key} data-tab={key} data-on={key === current} />
         ))}
-        {/* What iPhone Safari takes the colour behind the clock from. A new one for each tab and theme: it can miss a change of colour. */}
-        <i key={`${current}-${theme}`} data-tab={current} />
+        {/* What iPhone Safari takes the colour behind the clock from. A new one for each tab, theme and colour
+            (the sign-up screen has Home's on every tab): it can miss a change of colour. */}
+        <i key={`${current}-${theme}-${lit}`} data-tab={current} />
       </div>
       <nav className="tab-bar simple-tabs" aria-label={t.header.main} lang={lang}>
         {SIMPLE_TABS.map(({ href, key }) => (

@@ -13,7 +13,7 @@ import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, of
 import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
-import { WALLET_EXPIRED, WALLET_RECONNECTED, WALLET_SENT_EARLIER, WALLET_SETTLED, WALLET_STOPPED } from '@/lib/wallet/walletStop';
+import { WALLET_EXPIRED, WALLET_HELD, WALLET_RECONNECTED, WALLET_SENT_EARLIER, WALLET_SETTLED, WALLET_STILL_OPEN, WALLET_STOPPED } from '@/lib/wallet/walletStop';
 import { useLang } from '../layout/Lang';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash } from '../swap/swapClient';
@@ -62,6 +62,8 @@ function knownError(msg: string, text: Strings['simple']['trade'], name: string)
   if (msg === WALLET_STOPPED) return text.stopped;
   if (msg === WALLET_RECONNECTED) return text.reconnected;
   if (msg === WALLET_SETTLED) return text.settled;
+  if (msg === WALLET_HELD) return text.held;
+  if (msg === WALLET_STILL_OPEN) return text.stillOpen;
   if (msg === WALLET_SENT_EARLIER) return text.sentEarlier;
   if (msg === WALLET_EXPIRED) return text.expired;
   if (msg === TX_UNKNOWN || msg === SWAP_REPLACED) return text.unknown;

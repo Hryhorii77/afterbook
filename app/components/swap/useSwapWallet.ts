@@ -31,7 +31,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useAccount, useCapabilities, useConfig, usePublicClient, useReadContract, useSendCalls, useSendTransaction, useSwitchChain, useWriteContract } from 'wagmi';
 import { getAccount, getPublicClient, waitForCallsStatus } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
-import { concat, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
+import { concat, encodeFunctionData, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { isEthBuy, KYBER_ROUTER, swapPaysAccount, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
 import { CARD_MAX_AGE_MS, ETH_CARD_MAX_AGE_MS, NATIVE_ETH, readEthUsd } from '@/lib/swap/ethPay';
@@ -39,12 +39,12 @@ import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAto
 import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
-import { walletStopOf } from '@/lib/wallet/walletStop';
-import { askingForRun, askingFrom, askingUnlisted } from '@/lib/wallet/stillHere';
+import { WALLET_STILL_OPEN, walletStopOf } from '@/lib/wallet/walletStop';
+import { askWithPanel, askingForRun, askingFrom, askingUnlisted, panelGone } from '@/lib/wallet/stillHere';
 import { ifSignedLate } from '@/lib/wallet/walletRequests';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
-import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
+import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError, openInWallet } from '@/lib/swap/leftPage';
 import { readPoolState } from '@/lib/market/quote';
 import { getLiquidityDistribution } from '@/lib/market/depth';
 import { useNotify } from '../notifications/notify';
@@ -136,6 +136,7 @@ export function useOnScreen(text = LEFT_PAGE, href?: string) {
     onScreen.current = true;
     return () => {
       onScreen.current = false;
+      panelGone();
     };
   }, []);
   const hasLeft = () => !onScreen.current;
@@ -196,7 +197,7 @@ export function useSwapWallet() {
 
   const ensureBase = async () => {
     mustBeOnScreen(); // the switch is a wallet request too
-    if (chainId !== base.id) await switchChainAsync({ chainId: base.id });
+    if (chainId !== base.id) await askWithPanel({ kind: 'switch' }, () => switchChainAsync({ chainId: base.id }));
   };
 
   /** What the router may spend of `token` from the connected wallet, read from the chain now. */
@@ -217,14 +218,17 @@ export function useSwapWallet() {
   const approveExact = async (token: `0x${string}`, amount: bigint, revertedMessage: string, onSigned?: () => void) => {
     mustBeOnScreen();
     mustBeSameAccount();
-    const hash = await writeContractAsync({
-      address: token,
-      abi: erc20Abi,
-      functionName: 'approve',
-      args: [KYBER_ROUTER, amount],
-      chainId: base.id,
-      dataSuffix: BUILDER_CODE_SUFFIX,
-    });
+    const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [KYBER_ROUTER, amount] });
+    const hash = await askWithPanel({ kind: 'tx', to: token, data }, () =>
+      writeContractAsync({
+        address: token,
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [KYBER_ROUTER, amount],
+        chainId: base.id,
+        dataSuffix: BUILDER_CODE_SUFFIX,
+      }),
+    );
     onSigned?.();
     let byBundler = false;
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
@@ -298,7 +302,7 @@ export function useSwapWallet() {
     const unlisted = !!tx.quote.meme && getAddress(tx.tokenIn) === getAddress(USDC.address);
     if (unlisted) askingUnlisted();
     if (forRun) askingForRun({ ruleId: forRun.ruleId, slot: forRun.slot, usd: Number(tx.quote.amountIn) / 10 ** USDC.decimals });
-    const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) }).catch((e) => {
+    const hash = await askWithPanel({ kind: 'tx', to: tx.to, data }, () => sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) })).catch((e) => {
       if (onLate) ifSignedLate(e, onLate);
       throw e;
     });
@@ -368,12 +372,14 @@ export function useSwapWallet() {
     // a wallet without the capability still sends the batch.
     mustBeOnScreen();
     mustBeSameAccount();
-    const { id } = await sendCallsAsync({
-      calls,
-      chainId: base.id,
-      forceAtomic: true,
-      capabilities: { dataSuffix: { value: BUILDER_CODE_SUFFIX, optional: true } },
-    });
+    const { id } = await askWithPanel({ kind: 'calls', calls }, () =>
+      sendCallsAsync({
+        calls,
+        chainId: base.id,
+        forceAtomic: true,
+        capabilities: { dataSuffix: { value: BUILDER_CODE_SUFFIX, optional: true } },
+      }),
+    );
     onSigned?.(id);
     let status;
     try {
@@ -433,7 +439,7 @@ export function useSwapWallet() {
       await ensureBase();
       await approveExact(token, BigInt(0), revertedMessage, onSigned);
     } catch (e) {
-      throw e instanceof LeftPageError ? new LeftPageError(LEFT_REVOKE) : e;
+      throw e instanceof LeftPageError || walletStopOf(e)?.kind === 'left' ? new LeftPageError(LEFT_REVOKE) : e;
     }
   };
 
@@ -497,9 +503,11 @@ export function useTxRun(texts: RunTexts) {
   // True from the first tap to the end of the run. The buttons lock only once the screen has updated, so a very fast
   // second tap would otherwise start a second run, and a second wallet request.
   const running = useRef(false);
+  const toldLeft = useRef(false);
   const onLeave = useRef(() => {});
   onLeave.current = () => {
     if (texts.leftTitle && going.current && going.current !== 'review') {
+      toldLeft.current = true;
       notify({ kind: 'tx', title: texts.leftTitle, body: 'Your wallet won’t be asked for anything more. If it still shows a request, you can sign or decline that one there; a message here will say how it ended.' });
     }
   };
@@ -529,10 +537,15 @@ export function useTxRun(texts: RunTexts) {
       const declined = isDecline(e);
       setError(declined ? texts.declined : msg);
       // Ended by the person's own choice, or by what they were just shown: the line in the panel says what is next.
-      if (!stopped || stay) notify(
+      // Left before the wallet was asked: nothing happened, so there is nothing to tell, unless a message promised how it ends.
+      // Left while the wallet had it, and then asked for something new: that one isn't over. The sheet asks about it before the next
+      // transaction, but not before a signature or a network switch, so it is always told here too.
+      if (stay && stopped?.kind === 'stopped' && openInWallet(e)) {
+        notify({ kind: 'tx', tone: 'info', title: texts.leftTitle ?? 'A request may still be open', body: texts.say?.(WALLET_STILL_OPEN) ?? WALLET_STILL_OPEN, stay });
+      } else if (!stopped || (stay && (stopped.kind !== 'left' || toldLeft.current))) notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
-          : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
+          : { kind: 'tx', tone: left && e.open ? 'info' : 'error', title: left && e.open && texts.leftTitle ? texts.leftTitle : typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
       );
     } finally {
       running.current = false;
@@ -761,7 +774,7 @@ export function useReviewedSwap(opts: {
       // Left after the approval, then the swap ended before it was sent (declined, the price moved): say the approval is open.
       const ended = (e: unknown) => {
         if (approvalDone && !sent && !wallet.hasLeft() && (e as Error).message === ACCOUNT_CHANGED) return new Error(ACCOUNT_CHANGED_AFTER_APPROVAL);
-        return approvalDone && !sent && wallet.hasLeft() && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e)) : e;
+        return approvalDone && !sent && (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e), undefined, openInWallet(e)) : e;
       };
       try {
         if (stale) tx = await rebuildAgainst(review, approvalDone);

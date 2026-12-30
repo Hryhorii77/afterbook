@@ -1,9 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useDismiss } from './useDismiss';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { askingFrom, askWithPanel } from '@/lib/wallet/stillHere';
 import { forgetWallet } from '@/lib/wallet/savedConnection';
 import { ConnectPill } from './ConnectPill';
 import { useLang } from './Lang';
@@ -54,7 +56,7 @@ const ExitIcon = () => (
 export function WalletConnectButton() {
   const { address, chainId, connector } = useAccount();
   const { disconnect } = useDisconnect();
-  const { switchChain, isPending: switching, error: switchError } = useSwitchChain();
+  const { switchChainAsync, isPending: switching, error: switchError } = useSwitchChain();
   const { openConnectModal } = useConnectModal();
   const { shown } = useMode();
 
@@ -72,6 +74,13 @@ export function WalletConnectButton() {
     disconnect();
   };
 
+  // The header stays between pages, so this question belongs to the page it was asked on. A failure shows on the button (`switchError`).
+  const handleSwitch = () => {
+    const page = window.location.pathname;
+    askingFrom(() => window.location.pathname === page);
+    askWithPanel({ kind: 'switch' }, () => switchChainAsync({ chainId: base.id })).catch(() => {});
+  };
+
   // Simple's start screen has its own two buttons (StartScreen.tsx); a third in the header would only confuse.
   if (shown === 'simple' && !address) return null;
 
@@ -82,7 +91,7 @@ export function WalletConnectButton() {
       connectorName={connector?.name}
       onConnect={handleConnect}
       onDisconnect={handleDisconnect}
-      onSwitch={() => switchChain({ chainId: base.id })}
+      onSwitch={handleSwitch}
       switching={switching}
       switchFailed={!!switchError}
     />
@@ -118,21 +127,7 @@ export function WalletButtonView({
   const [copied, setCopied] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  useDismiss(wrapRef, open, () => setOpen(false));
 
   const handleDisconnect = () => {
     onDisconnect();

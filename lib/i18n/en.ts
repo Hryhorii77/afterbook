@@ -38,10 +38,11 @@ export const en = {
     borrow: 'Borrow',
     portfolio: 'Portfolio',
     more: 'More',
-    toLight: 'Switch to light mode',
-    toDark: 'Switch to dark mode',
+    toLight: 'Switch to light theme',
+    toDark: 'Switch to dark theme',
   },
-  mode: { label: 'Simple or Pro', simple: 'Simple', pro: 'Pro' },
+  // Names, the same in every language (owner, 2026-12-30). The code still says `simple`.
+  mode: { label: 'Light or Pro', simple: 'Light', pro: 'Pro' },
   simple: {
     loading: 'Loading…',
     home: 'Home',
@@ -205,6 +206,8 @@ export const en = {
       stopped: 'You stopped waiting. If your wallet still shows the request, reject it there.',
       reconnected: 'Your wallet is connected again. Check the numbers and confirm once more.',
       settled: 'Nothing new was sent yet. Check the numbers and confirm once more.',
+      stillOpen: 'Your wallet may still show the request you left. Signing it there still sends it; reject it there if you don’t want it.',
+      held: 'An earlier request is still on its way to your wallet, so this one wasn’t sent. Reload the page and try again.',
       sentEarlier: 'An earlier request went through in your wallet, so this one wasn’t sent. Check your balance before trying again.',
       expired: 'Your wallet didn’t answer in time. If it still shows the request, reject it there before trying again.',
       unknownTitle: 'Check your wallet',

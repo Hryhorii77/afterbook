@@ -15,4 +15,5 @@ export const TERMS_VERSIONS: { date: string; what: string }[] = [
   { date: '2026-12-28', what: 'Swap records also hold the number of tokens and can be read by wallet address, for the profit or loss on Simple’s Home; what the site keeps in your browser is listed.' },
   { date: '2026-12-29', what: 'A swap you just sent is kept in your browser, with your address, until it is saved in your history.' },
   { date: '2026-12-30', what: 'You can share a sale from Simple’s History: what is kept for its picture is listed.' },
+  { date: '2026-12-30', what: 'Simple is now called Light. Nothing else changed.' },
 ];

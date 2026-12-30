@@ -6,7 +6,8 @@
 // revert is the panel's own `reverted` text (the approval was undone too), an unreadable outcome TX_UNKNOWN, and
 // anything thrown before the wallet took the batch passes through (nothing was sent).
 import { aaveBatchCalls, aaveBatchProblem } from '@/lib/lending/aaveBatch';
-import { isDecline, LeftPageError, leftAaveText, stopReason } from '@/lib/swap/leftPage';
+import { walletStopOf } from '@/lib/wallet/walletStop';
+import { LeftPageError, leftAaveText, nothingOpen, openInWallet, stopReason } from '@/lib/swap/leftPage';
 import { BATCH_FAILED, BATCH_UNKNOWN, TX_UNKNOWN, type useSwapWallet } from '../swap/useSwapWallet';
 
 export async function sendAaveOneSignature(opts: {
@@ -28,7 +29,7 @@ export async function sendAaveOneSignature(opts: {
   const calls = aaveBatchCalls(opts.spokeData, opts.approval);
   // Before the wallet takes the batch nothing is approved or sent; a person who left is told that in the panel's own terms.
   const unsent = (e: unknown, unsure = false) =>
-    opts.wallet.hasLeft() ? new LeftPageError(leftAaveText({ reason: stopReason(e, 'it'), nothing: opts.nothing, approved: null, unread: false, unsure, standing: opts.approval ? null : opts.standing }), opts.href) : e;
+    opts.wallet.hasLeft() || walletStopOf(e)?.kind === 'left' ? new LeftPageError(leftAaveText({ reason: stopReason(e, 'it'), nothing: opts.nothing, approved: null, unread: false, unsure, standing: opts.approval ? null : opts.standing }), opts.href, openInWallet(e)) : e;
   // Dry run on Base first (as single swaps do): a batch that would revert isn't sent, so it costs no fee. A
   // node that can't simulate never blocks.
   opts.setBusy('simulate');
@@ -43,7 +44,7 @@ export async function sendAaveOneSignature(opts: {
     return hashes[hashes.length - 1];
   } catch (e) {
     const msg = (e as Error).message;
-    if (!signed) throw unsent(e, !(e instanceof LeftPageError) && !isDecline(e));
+    if (!signed) throw unsent(e, !nothingOpen(e));
     if (msg === BATCH_FAILED) throw new Error(opts.reverted);
     if (msg === BATCH_UNKNOWN) throw new Error(TX_UNKNOWN);
     throw e;
