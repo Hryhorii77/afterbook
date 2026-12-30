@@ -152,7 +152,7 @@ body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
   .simple-glow [data-tab='stocks'] { --top: var(--tab-stocks-top); }
   .simple-glow [data-tab='history'] { --top: var(--tab-history-top); }
   /* Not on the sign-up screen, nor while buying or selling and on the Done screen. */
-  body:has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) .simple-glow [data-on='true'] { opacity: 1; }
+  body:has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) .simple-glow [data-on='true'] { opacity: 1; --lit: 1; }
   body:has(.simple-glow):has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) :is(.site-header, .mode-bar) { background: transparent; border-color: transparent; }
 
   /* iPhone Safari (26 and newer) paints the strip behind the clock, and the space above a page pulled down, in the background-color
@@ -163,6 +163,10 @@ body:has(.simple-start:not(.simple-wait)) .site-nav { display: none; }
   @supports (-webkit-touch-callout: none) and (animation-timeline: scroll()) {
     body:has(.simple-market:not([data-screen='trade']), .simple-history, .simple-wait) .simple-glow i { display: block; position: fixed; z-index: 39; top: 0; left: 0; right: 0; height: 12px; pointer-events: none; background-color: var(--top); animation: simple-strip linear both; animation-timeline: scroll(root); animation-range: 0px var(--tall); }
   }
+
+  /* WalletConnect's window stays on the page once closed: see-through, full screen and over everything, with a grey background that
+     Safari then took for the strip (owner's iPhone, 2026-12-30). Closed, it is gone; it opens by getting its `open` class. */
+  w3m-modal:not(.open) { display: none !important; }
 
   /* Text on the tab's colour, and "Fair price now" on its green: a little darker in the light theme, to stay readable (4.5:1). */
   :root[data-theme='light'] :is(.simple-change, .simple-check h3) { --green: #166534; --red: #b91c1c; }

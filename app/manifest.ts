@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { BRAND_BLUE, BRAND_INK } from '@/lib/brand';
+import { BRAND_INK } from '@/lib/brand';
 
 // Apps that bookmark or install the site (the Base app's Discover tiles, Android's
 // "Add to Home screen") read their icon from here or from a PNG <link rel="icon">.
@@ -17,7 +17,8 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: '/',
     display: 'standalone',
     background_color: BRAND_INK,
-    theme_color: BRAND_BLUE,
+    // While the app opens, and over a wallet's or Basescan's window opened from it (Android). Blue stood out over the dark page.
+    theme_color: BRAND_INK,
     icons: [
       { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
