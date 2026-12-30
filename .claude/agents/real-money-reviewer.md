@@ -199,6 +199,7 @@ check passes, say so in one short line; do not pad.
   its own "Cancel" means nothing happened, and another replacement is unknown.
 - `sendSwap` refuses a swap whose decoded recipient isn't the account connected at that moment (`mustPayAccount`), and approvals and batches refuse once the account has changed since the run began (`mustBeSameAccount`): both right before the wallet call.
 - `useTxRun` (`useSwapWallet.ts`, every money panel) ignores a second run while one is going (`running`): two taps before the button locks must never ask the wallet twice.
+- Requests to a WalletConnect wallet pass `lib/wallet/walletGuard.ts` (on the provider, so no panel can skip it): it never changes a request's params, never repeats a sent request by itself, asks about an unanswered transaction (`openRequests.ts`, 25 minutes) before a new one, never disconnects without the person's tap, never sends after a question or from a page that was left (`settled`), never sends into another account's session, and passes a late signature to the panel that asked (`ifSignedLate`).
 - `useReviewedSwap` (`useSwapWallet.ts`, used by SwapPanel, SimpleSwap and MemeBuyPanel)
   sends a rebuilt swap without a new review only if it is the same trade (each
   panel's `sameTrade`) with a minimum >= the reviewed one; approvals use the reviewed

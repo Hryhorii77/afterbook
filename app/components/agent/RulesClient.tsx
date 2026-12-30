@@ -359,6 +359,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     }
   };
 
+  const shownRb = useRef(rbCheck);
+  shownRb.current = rbCheck;
   // A rebalance run's bookkeeping (the basket buy's callbacks): pending at the first signed swap, then
   // bought with what was paid, or due again if that first swap reverted or was cancelled.
   const rbSent = (rule: Rule, slot: string) => (totalUsd: number, hash: Hex) => {
@@ -373,18 +375,22 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
       symbol: runSymbol(rule),
       slot,
       at: Date.now(),
-      outcome: 'bought',
+      // No transaction known (signed late): held until the person says what became of it.
+      outcome: r.hashes.length ? 'bought' : 'pending',
       usd: paid,
-      hash: r.hashes[0],
-      hashes: r.hashes,
+      ...(r.hashes.length ? { hash: r.hashes[0], hashes: r.hashes } : {}),
       ...(r.notBought.length ? { note: `Stopped part way: ${r.notBought.map((x) => x.replace(/c$/, '')).join(', ')} not bought this run.` } : {}),
     });
+    // A late signature can end a run while another one is on screen: that one stays.
+    const key = `${rule.id}|${slot}`;
+    const shown = shownRb.current;
+    if ((shown && `${shown.ruleId}|${shown.slot}` !== key) || (rbActiveRef.current && rbActiveRef.current !== key)) return;
     // The run is over: the basket buy leaves the screen, so it can't be reviewed a second time.
     rbActiveRef.current = null;
     setRbActive(null);
     setRbCheck(null);
     setEligible(false);
-    setJustBought({
+    if (r.hashes.length) setJustBought({
       symbol: runSymbol(rule),
       usd: paid,
       hash: r.hashes[0],
@@ -436,8 +442,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   // One buy per run. The run is saved as pending the moment the wallet sends the swap (a closed tab then
   // can't make it look due again), becomes bought once mined, and the check closes so it can't be bought
   // twice; a mined revert puts the run back to due.
-  const sent = (rule: Rule, slot: string) => (paid: number, hash: Hex) => {
-    addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'pending', usd: Math.round(paid * 100) / 100, hash });
+  const sent = (rule: Rule, slot: string) => (paid: number, hash: Hex | null) => {
+    addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'pending', usd: Math.round(paid * 100) / 100, ...(hash ? { hash } : {}) });
   };
   const bought = (rule: Rule, slot: string) => (paid: number, hash: Hex) => {
     addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'bought', usd: Math.round(paid * 100) / 100, hash });
@@ -831,7 +837,13 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                     {rule.capUsd != null && ` of a ${usd(rule.capUsd, 0)} cap`}
                     {rule.capUsd != null && runBudget(rule, runs) > 0 && runBudget(rule, runs) < rule.usd && ` · the last run is ${usd(runBudget(rule, runs), 2)}`}
                   </p>
-                  {pendingRun && (
+                  {pendingRun && !pendingRun.hash && (
+                    <p className="plan-hint">
+                      Your wallet sent something after you stopped waiting for this run’s buy, so the run is held and counts toward the cap. Check your
+                      wallet’s activity, then say what happened.
+                    </p>
+                  )}
+                  {pendingRun?.hash && (
                     <p className="plan-hint">
                       Your wallet sent this run’s buy; it counts toward the cap until it confirms.
                       {unknownToNode.has(pendingRun.hash ?? '') && now - pendingRun.at > PENDING_GIVE_UP_MS
@@ -843,7 +855,12 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                     </p>
                   )}
                   <div className="basket-row">
-                    {pendingRun && unknownToNode.has(pendingRun.hash ?? '') && now - pendingRun.at > PENDING_GIVE_UP_MS && (
+                    {pendingRun && !pendingRun.hash && (
+                      <button type="button" className="btn btn-secondary" onClick={() => addRun({ ...pendingRun, outcome: 'bought', note: 'marked as bought by you' })}>
+                        It was bought
+                      </button>
+                    )}
+                    {pendingRun && (!pendingRun.hash || (unknownToNode.has(pendingRun.hash) && now - pendingRun.at > PENDING_GIVE_UP_MS)) && (
                       <button type="button" className="btn btn-secondary" onClick={() => dropRun(pendingRun.ruleId, pendingRun.slot)}>
                         It didn’t go through
                       </button>

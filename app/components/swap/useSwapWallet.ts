@@ -39,6 +39,9 @@ import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAto
 import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
+import { walletStopOf } from '@/lib/wallet/walletStop';
+import { askingFrom } from '@/lib/wallet/stillHere';
+import { ifSignedLate } from '@/lib/wallet/walletRequests';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
 import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError } from '@/lib/swap/leftPage';
@@ -138,6 +141,7 @@ export function useOnScreen(text = LEFT_PAGE, href?: string) {
   const hasLeft = () => !onScreen.current;
   const mustBeOnScreen = (said = text) => {
     if (hasLeft()) throw new LeftPageError(said, href);
+    askingFrom(() => !hasLeft());
   };
   return { hasLeft, mustBeOnScreen };
 }
@@ -277,7 +281,7 @@ export function useSwapWallet() {
    *  was mined (a wallet's "Speed up" mines the same swap under a new hash). `onSigned` runs once the
    *  wallet has sent it. A wallet "Cancel" is a failure (SWAP_CANCELLED), not a swap; another replacement
    *  is reported as SWAP_REPLACED, since what it did is unknown. */
-  const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint): Promise<Hex> => {
+  const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint, onLate?: (hash: Hex | null) => void): Promise<Hex> => {
     if (getAddress(tx.to) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
     const data = concat([tx.data, BUILDER_CODE_SUFFIX]);
     // Exactly the ETH a buy paid with ETH spends (checked against its calldata), else none.
@@ -285,7 +289,10 @@ export function useSwapWallet() {
     const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas), value);
     mustBeOnScreen();
     mustPayAccount(tx);
-    const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) });
+    const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) }).catch((e) => {
+      if (onLate) ifSignedLate(e, onLate);
+      throw e;
+    });
     // Before the wait: the phone may drop this page any time from here.
     if (address) swapSent({ id: hash, kind: 'tx', wallet: address, at: Date.now(), ...(tx.quote.meme && getAddress(tx.tokenIn) === getAddress(USDC.address) ? { unlisted: true as const } : {}) });
     onSigned?.(hash);
@@ -320,7 +327,7 @@ export function useSwapWallet() {
    *  Returns the mined transaction hashes. `onSigned` runs once the wallet has accepted it. A batch that
    *  failed is BATCH_FAILED when the wallet confirms it was atomic (nothing happened), otherwise
    *  BATCH_UNKNOWN; so is one whose outcome can't be read in time (it may still go through). */
-  const sendBatch = async (calls: BatchCall[], onSigned?: (id: string) => void): Promise<Hex[]> => {
+  const sendBatch = async (calls: BatchCall[], onSigned?: (id: string) => void, onLate?: () => void): Promise<Hex[]> => {
     // Every call checked again: every swap pays this account, every approval is exactly what the batch's swaps spend of that token.
     if (!address) throw new Error('Connect a wallet first.');
     let batch: string | null = null;
@@ -334,6 +341,7 @@ export function useSwapWallet() {
       return hashes;
     } catch (e) {
       if (batch && (e as Error).message === BATCH_FAILED) forgetSent(batch);
+      if (!batch && onLate) ifSignedLate(e, onLate);
       throw e;
     }
   };
@@ -504,13 +512,15 @@ export function useTxRun(texts: RunTexts) {
     try {
       await fn();
     } catch (e) {
-      const msg = (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? 'failed';
+      const stopped = walletStopOf(e);
+      const msg = stopped?.message ?? (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? 'failed';
       const left = e instanceof LeftPageError;
       // The error line went with the panel: this notification is all the person has, so it waits for them.
       const stay = gone.current && label !== 'review';
       const declined = isDecline(e);
       setError(declined ? texts.declined : msg);
-      notify(
+      // Ended by the person's own choice, or by what they were just shown: the line in the panel says what is next.
+      if (!stopped || stay) notify(
         declined
           ? { kind: 'tx', tone: 'info', title: texts.declinedTitle, body: texts.declinedBody, stay }
           : { kind: 'tx', tone: 'error', title: typeof texts.failedTitle === 'string' ? texts.failedTitle : texts.failedTitle(label, e), body: left ? msg : (texts.say?.(msg) ?? msg), stay, ...(left || e instanceof AfterSigningError ? { href: e.href } : {}) },
@@ -576,8 +586,9 @@ export function useReviewedSwap(opts: {
   sameTrade: (next: SwapTx, reviewed: SwapTx) => boolean;
   texts: RunTexts & { reverted: string; approvalReverted: string };
   onSwapped: (tx: SwapTx, hash: Hex) => void;
-  /** Bookkeeping only: the wallet has sent the swap (not yet mined). */
-  onSent?: (tx: SwapTx, hash: Hex) => void;
+  /** Bookkeeping only: the wallet has sent the swap (not yet mined). No hash: signed after the person stopped waiting, and only
+   *  the account's transaction count says so. */
+  onSent?: (tx: SwapTx, hash: Hex | null) => void;
   /** Bookkeeping only: a sent swap was mined and reverted, or cancelled in the wallet (nothing swapped). */
   onSendFailed?: (tx: SwapTx, hash: Hex) => void;
   /** Bookkeeping only, either flow: the wallet has taken the swap (two steps: sent; one signature: the batch
@@ -588,6 +599,8 @@ export function useReviewedSwap(opts: {
    *  needed, and the swap as one signature (lib/swap/basketBatch.ts). False for a /rules run, whose pending
    *  record needs a transaction hash before the swap is mined (onSent), which a batch doesn't have. */
   oneSignature?: boolean;
+  /** A new card is shown without the person asking for a review. */
+  onNewCard?: () => void;
 }) {
   const wallet = useSwapWallet();
   const { busy, setBusy, error, setError, run } = useTxRun(opts.texts);
@@ -646,6 +659,13 @@ export function useReviewedSwap(opts: {
     return next;
   };
 
+  /** Signed after the person stopped waiting: written down like any other (a rule's run, a plan link's lock), and its card goes. */
+  const signedLate = (tx: SwapTx) => (hash: Hex | null) => {
+    setReview(null);
+    opts.onSent?.(tx, hash);
+    opts.onStarted?.(tx);
+  };
+
   const confirmOneSignature = async (reviewed: SwapTx) => {
     let tx = Date.now() - reviewedAt > maxCardAge(reviewed) ? await rebuildAgainst(reviewed, false) : reviewed;
     const approve = await wallet.needsApproval(reviewed);
@@ -660,7 +680,7 @@ export function useReviewedSwap(opts: {
         setReview(null);
         setBusy('confirming');
         opts.onStarted?.(tx);
-      });
+      }, () => signedLate(tx)(null));
     } catch (e) {
       const msg = (e as Error).message;
       // Declined or refused before the wallet took it: nothing was sent, the card stays.
@@ -676,8 +696,26 @@ export function useReviewedSwap(opts: {
     opts.onSwapped(tx, hashes[hashes.length - 1]);
   };
 
+  /** Connected again, or held up by a question, in the middle of a trade: the same trade at the price now, for the person to confirm once more. */
+  const cardAgain = async (e: unknown) => {
+    const kind = walletStopOf(e)?.kind;
+    // The earlier one is told; a tap on the same card must not repeat it.
+    if (kind === 'sent-earlier') setReview(null);
+    if ((kind !== 'reconnected' && kind !== 'settled') || wallet.hasLeft()) throw e;
+    setReview(null);
+    setBusy('review');
+    const next = await opts.build();
+    wallet.mustPayAccount(next);
+    setReview(next);
+    setReviewedAt(Date.now());
+    opts.onNewCard?.();
+    throw e;
+  };
+
+  const runCard = (label: string, fn: () => Promise<void>) => run(label, () => fn().catch(cardAgain));
+
   const confirm = () =>
-    run('swap', async () => {
+    runCard('swap', async () => {
       if (!wallet.address || !review) return;
       try {
         wallet.mustPayAccount(review);
@@ -737,6 +775,7 @@ export function useReviewedSwap(opts: {
             opts.onStarted?.(tx);
           },
           approvalBlock,
+          signedLate(tx),
         );
       } catch (e) {
         // Only a mined revert or a wallet cancel is a failure; a receipt that couldn't be read, or an unknown

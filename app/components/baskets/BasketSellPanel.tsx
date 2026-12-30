@@ -13,6 +13,8 @@ import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
 import { basketSellBatchCalls } from '@/lib/swap/basketBatch';
 import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
+import { walletStopOf } from '@/lib/wallet/walletStop';
+import { useReconnects } from '../layout/WalletRequest';
 import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
@@ -80,7 +82,9 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   // A review is only valid for the slippage limit it was built with.
   useEffect(() => setReview(null), [slippageBps]);
   // Nor for another account: switching accounts drops it (a reused swap would pay the old one).
-  useEffect(() => setReview(null), [address]);
+  // ...and not once the wallet was connected again in the middle: the prices are checked again first.
+  const reconnects = useReconnects();
+  useEffect(() => setReview(null), [address, reconnects]);
   const oneSignature = wallet.canBatch;
 
   const stockOf = (symbol: string) => stocks.find((s) => s.symbol === symbol)!;
@@ -156,6 +160,10 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         const hashes = await wallet.sendBatch(calls, () => {
           signed = true;
           setBusy('confirm-batch');
+        }, () => {
+          // Signed after "Stop waiting": it may be sold.
+          setMaybeSent(true);
+          setReview(null);
         });
         review.forEach(({ plan: leg }, i) => {
           status[i] = { symbol: leg.symbol, status: 'done', hash: hashes[hashes.length - 1], text: `${fmt(leg.amountIn, stockOf(leg.symbol).decimals)} ${leg.symbol} for about ${fmt(fresh[i].quote.amountOut, USDC.decimals, 2)} USDC` };
@@ -163,7 +171,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         setProgress([...status]);
         for (const h of hashes) void logSwapHash(h, address);
       } catch (e) {
-        const msg = (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? '';
+        const msg = walletStopOf(e)?.message ?? (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? '';
         // Refused before the wallet accepted it (declined, or the wallet couldn't take the batch): nothing
         // was sent, so the review stays. Accepted, then an atomic failure: nothing sold or approved.
         // Accepted, anything else: it may have gone through.
@@ -236,6 +244,11 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
               setBusy(`confirm-${i}`);
             },
             approvalBlock,
+            // Signed after "Stop waiting": it may be sold, so it isn't offered again.
+            () => {
+              setReview(null);
+              setUnknownSymbol(leg.symbol);
+            },
           );
           status[i] = { symbol: leg.symbol, status: 'done', hash, text: `${fmt(leg.amountIn, stockOf(leg.symbol).decimals)} ${leg.symbol} for about ${fmt(tx.quote.amountOut, USDC.decimals, 2)} USDC` };
           setProgress([...status]);

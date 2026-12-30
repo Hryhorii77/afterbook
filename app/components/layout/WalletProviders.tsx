@@ -3,6 +3,7 @@
 import { WagmiProvider } from 'wagmi';
 import { RainbowKitProvider, darkTheme, lightTheme } from '@rainbow-me/rainbowkit';
 import { useTheme } from './theme';
+import { WalletRequest } from './WalletRequest';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 
 // Wallet code (wagmi, RainbowKit, WalletConnect, Coinbase's SDK: about 495 KB compressed, 2026-12-16) loads only where it
@@ -22,7 +23,10 @@ export function WalletProviders({ children }: { children: React.ReactNode }) {
   const theme = useTheme();
   return (
     <WagmiProvider config={wagmiConfig}>
-      <RainbowKitProvider theme={rainbowKitThemes[theme]} modalSize="compact">{children}</RainbowKitProvider>
+      <RainbowKitProvider theme={rainbowKitThemes[theme]} modalSize="compact">
+        {children}
+        <WalletRequest />
+      </RainbowKitProvider>
     </WagmiProvider>
   );
 }

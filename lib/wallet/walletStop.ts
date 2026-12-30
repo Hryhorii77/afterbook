@@ -1,0 +1,29 @@
+// A WalletConnect request that ended here, not in the wallet (lib/wallet/walletGuard.ts). viem wraps whatever a wallet request
+// throws ("An unknown RPC error occurred."), so the panels look for this inside.
+
+export const WALLET_STOPPED = 'You stopped waiting, so nothing more was sent. If your wallet still shows this request, decline it there.';
+export const WALLET_RECONNECTED = 'Your wallet is connected again. Check the numbers and confirm once more.';
+export const WALLET_SENT_EARLIER = 'An earlier request from Afterbook went through in your wallet, so this one wasn’t sent. Check your balance before trying again.';
+export const WALLET_EXPIRED = 'Your wallet didn’t answer in time. If it still shows this request, decline it there before trying again.';
+
+export const WALLET_SETTLED = 'Nothing new was sent yet. Check the numbers and confirm once more.';
+
+export type WalletStopKind = 'stopped' | 'reconnected' | 'settled' | 'sent-earlier' | 'expired';
+const SAID: Record<WalletStopKind, string> = { stopped: WALLET_STOPPED, reconnected: WALLET_RECONNECTED, settled: WALLET_SETTLED, 'sent-earlier': WALLET_SENT_EARLIER, expired: WALLET_EXPIRED };
+
+export class WalletStopError extends Error {
+  /** `requestId`: the wallet was already asked, and may still answer (whenAnswered in walletGuard.ts). */
+  constructor(readonly kind: WalletStopKind, readonly requestId: number | null = null) {
+    super(SAID[kind]);
+    this.name = 'WalletStopError';
+  }
+}
+
+export function walletStopOf(e: unknown): WalletStopError | null {
+  let at = e as { cause?: unknown } | null | undefined;
+  for (let depth = 0; at && typeof at === 'object' && depth < 10; depth++) {
+    if (at instanceof WalletStopError) return at;
+    at = at.cause as typeof at;
+  }
+  return null;
+}

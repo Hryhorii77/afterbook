@@ -9,6 +9,8 @@ import type { BasketLeg } from '@/lib/build/customBasket';
 import { basketAmountProblem, legFloor, splitBasketUsdc, type BasketLegAmount } from '@/lib/swap/basketBuy';
 import { basketBatchCalls } from '@/lib/swap/basketBatch';
 import { leftBasketText, LeftPageError, stopReason } from '@/lib/swap/leftPage';
+import { walletStopOf } from '@/lib/wallet/walletStop';
+import { useReconnects } from '../layout/WalletRequest';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
@@ -138,7 +140,9 @@ export function BasketBuyPanel({
   // A review is only valid for the slippage limit it was built with.
   useEffect(() => setReview(null), [slippageBps]);
   // ...and for the account it was built for (each swap pays that account).
-  useEffect(() => setReview(null), [address]);
+  // ...and not once the wallet was connected again in the middle: the prices are checked again first.
+  const reconnects = useReconnects();
+  useEffect(() => setReview(null), [address, reconnects]);
   // A card reviewed before one of its stocks lost its market must not be signed: the first legs would be bought, the rest refused.
   const hasEmpty = (l: BasketLegAmount[]) => l.some((x) => emptySymbols.includes(x.symbol));
   const reviewOff = busy === null && !!review && hasEmpty(review.legs.map((l) => l.plan));
@@ -216,6 +220,11 @@ export function BasketBuyPanel({
         hashes = await wallet.sendBatch(calls, () => {
           signed = true;
           setBusy('confirm-batch');
+        }, () => {
+          // Signed after "Stop waiting": it may have bought the basket, so this one isn't offered again.
+          setMaybeSent(true);
+          setReview(null);
+          onUnknown?.();
         });
         review.legs.forEach(({ plan: leg }, i) => {
           status[i] = { symbol: leg.symbol, status: 'done', hash: hashes[hashes.length - 1], text: `${fmt(fresh[i].quote.amountOut, decimalsOf(leg.symbol))} ${leg.symbol} for ${fmt(leg.amountIn, USDC.decimals, 2)} USDC` };
@@ -224,7 +233,7 @@ export function BasketBuyPanel({
         for (const h of hashes) void logSwapHash(h, address);
       } catch (e) {
         // Declined, or reverted as one atomic batch: nothing was bought or approved. Anything else may have gone through.
-        const msg = (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? '';
+        const msg = walletStopOf(e)?.message ?? (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? '';
         // Refused before the wallet accepted it (declined, or the wallet couldn't take the batch): nothing was
         // sent, so the review stays and Buy can be pressed again. Accepted, then an atomic failure: nothing
         // bought. Accepted, anything else: it may have gone through.
@@ -327,6 +336,18 @@ export function BasketBuyPanel({
               }
             },
             approvalBlock,
+            // Signed after "Stop waiting": counted as bought, as any swap whose outcome isn't known.
+            (h) => {
+              setReview(null);
+              setMaybeSent(true);
+              setUnknownSymbol(leg.symbol);
+              onUnknown?.();
+              onRunDone?.({
+                paidUsd: Number(paidRaw + leg.amountIn) / 1e6,
+                hashes: h ? [...minedHashes, h] : minedHashes,
+                notBought: legsLeft().map((l) => l.symbol).filter((s) => s !== leg.symbol),
+              });
+            },
           );
           minedHashes.push(hash);
           paidRaw += leg.amountIn;

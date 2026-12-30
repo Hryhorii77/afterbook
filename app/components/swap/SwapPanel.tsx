@@ -53,7 +53,7 @@ export function SwapPanel({
   maxUsd?: number;
   /** Names what `maxUsd` caps in the over-cap note: a rule's run, or an agent's plan link. */
   maxLabel?: string;
-  onBuySent?: (usd: number, hash: Hex) => void;
+  onBuySent?: (usd: number, hash: Hex | null) => void;
   onBought?: (usd: number, hash: Hex) => void;
   onBuyReverted?: (hash: Hex) => void;
   /** Hash-less bookkeeping for either flow (a plan link's "buying" lock): the wallet took the buy, and it is known
