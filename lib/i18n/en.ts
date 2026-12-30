@@ -42,7 +42,7 @@ export const en = {
     toDark: 'Switch to dark theme',
   },
   // Names, the same in every language (owner, 2026-12-30). The code still says `simple`.
-  mode: { label: 'Light or Pro', simple: 'Light', pro: 'Pro' },
+  mode: { label: 'Lite or Pro', simple: 'Lite', pro: 'Pro' },
   simple: {
     loading: 'Loading…',
     home: 'Home',
