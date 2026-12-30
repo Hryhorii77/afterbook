@@ -134,6 +134,17 @@ describe('a slow or failed read', () => {
     fx.fail = true;
     expect((await readFeedPrices()).size).toBe(0);
   });
+  it.each([
+    ['paused, with its price unread', 'latestRoundData', { paused: true }, 100],
+    ['zero, with its pause unread', 'getOracleParams', {}, 0],
+  ])('%s: the kept price goes too', async (_, unread, over, usd) => {
+    fx.answer = answers(100, 1000);
+    await readFeedPrices();
+    later(20);
+    const now = answers(usd, 1020, over);
+    fx.answer = (c) => (c.functionName === unread ? null : now(c));
+    expect((await readFeedPrices()).size).toBe(0);
+  });
   it('an answer after the wait is there for the next build, but never replaces a newer one', async () => {
     const slow: ((v: unknown) => void)[] = [];
     fx.slow = slow;

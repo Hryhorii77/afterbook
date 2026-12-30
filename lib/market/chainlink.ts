@@ -82,15 +82,15 @@ export async function readFeedPrices(): Promise<Map<string, FeedPrice>> {
     });
     let answered = 0;
     feeds.forEach((f, i) => {
-      const round = results[2 * i];
-      const params = results[2 * i + 1];
-      if (round?.status !== 'success' || params?.status !== 'success') return;
+      const round = results[2 * i]?.status === 'success' ? (results[2 * i].result as readonly [bigint, bigint, bigint, bigint, bigint]) : null;
+      const params = results[2 * i + 1]?.status === 'success' ? (results[2 * i + 1].result as readonly [bigint, boolean]) : null;
+      // Either one alone can say there is no price (paused, zero): that must drop the kept one even when the other wasn't read.
+      const none = params?.[1] === true || (params != null && params[0] <= BigInt(0)) || (round != null && round[1] <= BigInt(0));
+      if (!none && !(round && params)) return;
       answered++;
       // A slow answer must not replace one asked for after it.
       if ((last.get(f.symbol)?.read ?? 0) > read) return;
-      const [, answer, , updatedAt] = round.result as readonly [bigint, bigint, bigint, bigint, bigint];
-      const [multiplier, paused] = params.result as readonly [bigint, boolean];
-      last.set(f.symbol, { price: feedPrice(answer, updatedAt, multiplier, paused), at, read });
+      last.set(f.symbol, { price: round && params ? feedPrice(round[1], round[3], params[0], params[1]) : null, at, read });
     });
     // viem doesn't throw when the node is down: it marks every call as failed.
     if (!answered) throw new Error('no feed answered');
