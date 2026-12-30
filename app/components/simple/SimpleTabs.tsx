@@ -1,13 +1,45 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { SIMPLE_TABS, simpleTabOf, type SimpleTab } from '@/lib/mode';
 import { useLang } from '../layout/Lang';
 import { useMode } from '../layout/Mode';
-import { useTheme } from '../layout/theme';
+import { PAGE_BG, mixHex, setTopColor, useTheme, type Theme } from '../layout/theme';
 
 const ICONS: Record<SimpleTab, string> = { home: 'M4 11l8-7 8 7v9H4z', stocks: 'M4 17l5-6 4 3 7-8', history: 'M5 6h14M5 12h14M5 18h9' };
+
+/** The same colour for the strip behind the clock where a phone takes it from theme-color (Android, iPhones before iOS 26):
+ *  the gradient's own at this scroll. simple.css decides which screens are lit, so the page is read again when it changes. */
+function useTopColor(glow: React.RefObject<HTMLDivElement | null>, on: boolean, tab: SimpleTab, theme: Theme) {
+  useEffect(() => {
+    if (!on) return;
+    let frame = 0;
+    const paint = () => {
+      frame = 0;
+      const now = glow.current?.querySelector('[data-on="true"]');
+      const css = now && getComputedStyle(now);
+      const top = css?.getPropertyValue('--lit').trim() ? css.getPropertyValue('--top').trim() : '';
+      setTopColor(top ? mixHex(top, PAGE_BG[theme], window.scrollY / parseFloat(css!.getPropertyValue('--tall'))) : PAGE_BG[theme]);
+    };
+    const later = () => {
+      frame ||= requestAnimationFrame(paint);
+    };
+    paint();
+    const page = new MutationObserver(later);
+    page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-screen'] });
+    window.addEventListener('scroll', later, { passive: true });
+    window.addEventListener('resize', later);
+    return () => {
+      cancelAnimationFrame(frame);
+      page.disconnect();
+      window.removeEventListener('scroll', later);
+      window.removeEventListener('resize', later);
+      setTopColor(PAGE_BG[theme]);
+    };
+  }, [glow, on, tab, theme]);
+}
 
 /** Simple on a phone: the floating bar at the bottom, and the current tab's colour at the top of the page (owner, 2026-12-30). In the
  *  layout, not in each page, so both stay put between pages and the colours can fade. Which screens show them is decided in
@@ -17,10 +49,12 @@ export function SimpleTabs() {
   const { shown } = useMode();
   const theme = useTheme();
   const current = simpleTabOf(usePathname() ?? '/');
+  const glow = useRef<HTMLDivElement>(null);
+  useTopColor(glow, shown === 'simple', current, theme);
   if (shown !== 'simple') return null;
   return (
     <>
-      <div className="simple-glow" aria-hidden="true">
+      <div ref={glow} className="simple-glow" aria-hidden="true">
         {SIMPLE_TABS.map(({ key }) => (
           <span key={key} data-tab={key} data-on={key === current} />
         ))}

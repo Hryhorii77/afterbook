@@ -41,14 +41,10 @@ export const metadata: Metadata = {
 // (checkbox, select, number input spinner) and the mobile browser chrome
 // (status bar / address bar) in light colors on top of our near-black page.
 // colorScheme forces the browser's native UI to the dark variant regardless
-// of the OS preference; themeColor matches the mobile browser chrome to the
-// page background instead of leaving it white.
+// of the OS preference. The colour of the browser's own strip (theme-color) follows
+// the site's theme, not the phone's, so theme.ts sets it.
 export const viewport: Viewport = {
   colorScheme: 'dark light',
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#fafaf9' },
-    { media: '(prefers-color-scheme: dark)', color: '#121214' },
-  ],
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
