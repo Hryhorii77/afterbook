@@ -20,8 +20,14 @@ import {
   RULE_LIMITS,
   WEEKDAYS,
   cadenceText,
-  cleanRules,
+  addLateSwap,
+  addNewSwap,
   cleanRuns,
+  finishRun,
+  MARKED_NOTE,
+  runWith,
+  runWithout,
+  waitsFor,
   dayText,
   isRebalance,
   ruleLabel,
@@ -37,6 +43,7 @@ import {
   type Rule,
   type RuleRun,
 } from '@/lib/agent/rules';
+import { known, liveIds, readStore, RULES_KEY, RUNS_CHANGED, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
 import { getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { costFigure, formatNextOpen, usd } from '@/lib/format';
@@ -46,39 +53,15 @@ import type { RebalancePlan } from '@/lib/agent/rebalancePlan';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { RebalanceRun, type RebalanceCheck } from './RebalanceRun';
 import { SwapPanel } from '../swap/SwapPanel';
+import { RuleRunContext } from '../swap/useSwapWallet';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { SymbolTile } from '../ui/SymbolTile';
 import { EligibilityText } from '../ui/EligibilityText';
 
-const RULES_KEY = 'afterbook-rules';
-const RUNS_KEY = 'afterbook-rule-runs';
-const known = (s: string) => !!getStock(s);
 // A pending smart-account buy whose receipt holds no operation for the connected wallet: it can only be
 // settled with the wallet that made it connected (it still counts toward the cap meanwhile).
 const UNSETTLED_NOTE = 'connect the wallet that made this buy to settle it';
 
-
-function readStore(): { rules: Rule[]; runs: RuleRun[] } {
-  try {
-    const rules = cleanRules(JSON.parse(localStorage.getItem(RULES_KEY) ?? '[]'), known);
-    return { rules, runs: cleanRuns(JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]'), liveIds(rules)) };
-  } catch {
-    return { rules: [], runs: [] };
-  }
-}
-
-/** False when the browser refused to save (private window, storage blocked or full). */
-function writeStore(rules: Rule[], runs: RuleRun[]): boolean {
-  try {
-    localStorage.setItem(RULES_KEY, JSON.stringify(rules));
-    localStorage.setItem(RUNS_KEY, JSON.stringify(runs));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const liveIds = (rules: Rule[]) => new Set(rules.map((r) => r.id));
 
 /** A pending buy whose transaction isn't found this long after it was sent can be marked as not gone
  *  through by hand (a dropped transaction); before that, or once found, only the receipt decides. */
@@ -187,13 +170,16 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     setNow(Date.now());
     setLoaded(true);
     // Another tab changed the rules or runs: take its version (it may have bought a run this tab shows).
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== RULES_KEY && e.key !== RUNS_KEY && e.key !== null) return;
+    const reread = () => {
       const next = readStore();
       setRules(next.rules);
       setRuns(next.runs);
     };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === RULES_KEY || e.key === RUNS_KEY || e.key === null) reread();
+    };
     window.addEventListener('storage', onStorage);
+    window.addEventListener(RUNS_CHANGED, reread);
     // Keep "today" right across midnight, and a check's age, while the page stays open.
     const id = setInterval(() => {
       setToday(localDayKey());
@@ -202,6 +188,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     return () => {
       clearInterval(id);
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener(RUNS_CHANGED, reread);
     };
   }, []);
 
@@ -212,9 +199,10 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   }, []);
 
   const addRun = useCallback(
-    (run: RuleRun) => {
+    (run: RuleRun, join?: (was: RuleRun | undefined, next: RuleRun) => RuleRun) => {
       // Read back first: another tab may have changed the store since this one loaded it.
       const s = readStore();
+      if (join) run = join(s.runs.find((r) => r.ruleId === run.ruleId && r.slot === run.slot), run);
       const others = s.runs.filter((r) => !(r.ruleId === run.ruleId && r.slot === run.slot));
       save(s.rules, cleanRuns([run, ...others], liveIds(s.rules)));
     },
@@ -359,32 +347,40 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     }
   };
 
+  const shownRb = useRef(rbCheck);
+  shownRb.current = rbCheck;
   // A rebalance run's bookkeeping (the basket buy's callbacks): pending at the first signed swap, then
   // bought with what was paid, or due again if that first swap reverted or was cancelled.
   const rbSent = (rule: Rule, slot: string) => (totalUsd: number, hash: Hex) => {
     rbActiveRef.current = `${rule.id}|${slot}`; // before the pending run is saved, so the settling effect skips it
     setRbActive(`${rule.id}|${slot}`);
-    addRun({ ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), outcome: 'pending', usd: Math.round(totalUsd * 100) / 100, hash, hashes: [hash] });
+    addRun({ ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), outcome: 'pending', usd: Math.round(totalUsd * 100) / 100, hash, hashes: [hash], whole: true }, addNewSwap);
   };
-  const rbDone = (rule: Rule, slot: string) => (r: { paidUsd: number; hashes: Hex[]; notBought: string[] }) => {
+  const rbDone = (rule: Rule, slot: string) => (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => {
     const paid = Math.round(r.paidUsd * 100) / 100;
     addRun({
       ruleId: rule.id,
       symbol: runSymbol(rule),
       slot,
       at: Date.now(),
-      outcome: 'bought',
-      usd: paid,
-      hash: r.hashes[0],
-      hashes: r.hashes,
+      // Signed late: held until the chain, or with no transaction known the person, says what became of it.
+      outcome: r.late ? 'pending' : 'bought',
+      usd: r.late ? r.late.usd : paid,
+      ...(r.late ? (r.late.hash ? { hash: r.late.hash } : {}) : { hash: r.hashes[0], hashes: r.hashes }),
       ...(r.notBought.length ? { note: `Stopped part way: ${r.notBought.map((x) => x.replace(/c$/, '')).join(', ')} not bought this run.` } : {}),
-    });
+    }, r.late ? addLateSwap : finishRun);
+    // A late signature can end a run while another one, or a single stock's swap, is on screen: that one stays.
+    const key = `${rule.id}|${slot}`;
+    const shown = shownRb.current;
+    if (!shown || `${shown.ruleId}|${shown.slot}` !== key || (rbActiveRef.current && rbActiveRef.current !== key)) return;
+    // A newer try of this very run is still buying: it goes on, and its own end joins what was just saved.
+    if (r.late && rbActiveRef.current === key) return;
     // The run is over: the basket buy leaves the screen, so it can't be reviewed a second time.
     rbActiveRef.current = null;
     setRbActive(null);
     setRbCheck(null);
     setEligible(false);
-    setJustBought({
+    if (!r.late) setJustBought({
       symbol: runSymbol(rule),
       usd: paid,
       hash: r.hashes[0],
@@ -406,13 +402,13 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     }
   };
 
-  const rbNothing = (rule: Rule, slot: string) => () => {
+  const rbNothing = (rule: Rule, slot: string) => (hash: Hex) => {
     rbActiveRef.current = null;
     setRbActive(null);
-    dropRun(rule.id, slot);
+    const now = notSentIn(rule.id, slot, hash);
     setRbCheck(null);
     setEligible(false);
-    setRevertNote(`The first swap of the ${runSymbol(rule)} run reverted onchain or was cancelled in your wallet, so nothing was bought. The run is due again; check it again to retry.`);
+    setRevertNote(`The first swap of the ${runSymbol(rule)} run reverted onchain or was cancelled in your wallet. ${now}`);
   };
 
   const skip = (rule: Rule, slot: string) => {
@@ -436,11 +432,11 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   // One buy per run. The run is saved as pending the moment the wallet sends the swap (a closed tab then
   // can't make it look due again), becomes bought once mined, and the check closes so it can't be bought
   // twice; a mined revert puts the run back to due.
-  const sent = (rule: Rule, slot: string) => (paid: number, hash: Hex) => {
-    addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'pending', usd: Math.round(paid * 100) / 100, hash });
+  const sent = (rule: Rule, slot: string) => (paid: number, hash: Hex | null, late?: boolean) => {
+    addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'pending', usd: Math.round(paid * 100) / 100, ...(hash ? { hash } : {}) }, late ? addLateSwap : addNewSwap);
   };
   const bought = (rule: Rule, slot: string) => (paid: number, hash: Hex) => {
-    addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'bought', usd: Math.round(paid * 100) / 100, hash });
+    addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'bought', usd: Math.round(paid * 100) / 100, hash }, finishRun);
     closeCheck(rule, slot);
     setJustBought({ symbol: rule.symbol, usd: Math.round(paid * 100) / 100, hash });
   };
@@ -451,10 +447,26 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     },
     [save],
   );
-  const reverted = (rule: Rule, slot: string) => () => {
-    dropRun(rule.id, slot);
+  /** One of the run's swaps is known not to have gone through. */
+  const notSent = useCallback(
+    (run: RuleRun, hash: string | undefined) => {
+      const kept = runWithout(run, hash);
+      if (kept) addRun(kept);
+      else dropRun(run.ruleId, run.slot);
+    },
+    [addRun, dropRun],
+  );
+  /** Only while the run still waits for that very swap; says what became of the run. */
+  const notSentIn = (ruleId: string, slot: string, hash: Hex) => {
+    const mine = () => readStore().runs.find((r) => r.ruleId === ruleId && r.slot === slot);
+    const run = mine();
+    if (run && waitsFor(run, hash)) notSent(run, hash);
+    return mine() ? 'An earlier swap you signed late counts as this run’s buy.' : 'Nothing was bought. The run is due again; check it again to retry.';
+  };
+  const reverted = (rule: Rule, slot: string) => (hash: Hex) => {
+    const now = notSentIn(rule.id, slot, hash);
     closeCheck(rule, slot);
-    setRevertNote(`The ${rule.symbol} buy reverted onchain or was cancelled in your wallet, so nothing was bought. The run is due again; check it again to retry.`);
+    setRevertNote(`The ${rule.symbol} buy reverted onchain or was cancelled in your wallet. ${now}`);
   };
 
   // Settle pending buys from the chain:
@@ -472,16 +484,19 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     void (async () => {
       const unknown = new Set<string>();
       // Write only if the stored run is still this pending hash: the tab's own `bought` (or another tab)
-      // may have settled it while these reads were in flight.
+      // may have settled it while these reads were in flight. The stored copy is the one written on: a swap signed late may have
+      // joined it meanwhile.
       const stillPending = (run: RuleRun) =>
-        readStore().runs.some((r) => r.ruleId === run.ruleId && r.slot === run.slot && r.outcome === 'pending' && r.hash === run.hash);
-      for (const run of readStore().runs.filter((r) => r.outcome === 'pending' && r.hash)) {
+        readStore().runs.find((r) => r.ruleId === run.ruleId && r.slot === run.slot && r.outcome === 'pending' && r.hash === run.hash);
+      for (let run of readStore().runs.filter((r) => r.outcome === 'pending' && r.hash)) {
         if (rbActiveRef.current === `${run.ruleId}|${run.slot}`) continue;
         const hash = run.hash as Hex;
         try {
           const receipt = await publicClient.getTransactionReceipt({ hash });
           if (!alive) return;
-          if (!stillPending(run)) continue;
+          const stored = stillPending(run);
+          if (!stored) continue;
+          run = stored;
           // A basket run settled here (the page closed or reloaded mid-buy) is known only by its first swap:
           // the run's whole total is counted (the safe side for the cap), but say what's confirmed.
           // A Base Account buy is a user operation in a bundler's transaction: that can succeed while the
@@ -494,9 +509,11 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
           if (outcome === 'success') {
             // The "connect the wallet" note was only for while it couldn't be settled.
             const note = run.note === UNSETTLED_NOTE ? undefined : run.note;
-            addRun({ ...run, outcome: 'bought', note, ...(readStore().rules.some((r) => r.id === run.ruleId && isRebalance(r)) && !note ? { note: 'settled from its first swap after the page closed; check your wallet for what else was bought' } : {}) });
+            const now = runWith(run, hash);
+            const late = run.swaps?.find((s) => s.hashes.includes(hash))?.late;
+            addRun({ ...now, note, ...(!late && readStore().rules.some((r) => r.id === run.ruleId && isRebalance(r)) && !note ? { note: 'settled from its first swap after the page closed; check your wallet for what else was bought' } : {}) });
           }
-          else dropRun(run.ruleId, run.slot);
+          else notSent(run, hash);
           continue;
         } catch (e) {
           if (!(e instanceof TransactionReceiptNotFoundError)) continue; // an RPC error proves nothing
@@ -505,7 +522,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
         try {
           const tx = await publicClient.getTransaction({ hash });
           seen = { from: tx.from, nonce: tx.nonce };
-          if (alive && (run.from !== tx.from || run.nonce !== tx.nonce) && stillPending(run)) addRun({ ...run, from: tx.from, nonce: tx.nonce });
+          const stored = stillPending(run);
+          if (alive && stored && (stored.from !== tx.from || stored.nonce !== tx.nonce)) addRun({ ...stored, from: tx.from, nonce: tx.nonce });
         } catch (e) {
           if (!(e instanceof TransactionNotFoundError)) continue;
           if (!seen) unknown.add(hash);
@@ -527,7 +545,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
       alive = false;
     };
     // re-read every 30 s while something is pending (`now` ticks)
-  }, [publicClient, pendingKey, addRun, dropRun, now, account]);
+  }, [publicClient, pendingKey, addRun, notSent, now, account]);
 
   const setPaused = (id: string, paused: boolean) => {
     const s = readStore();
@@ -667,6 +685,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
 
           {rbCheck && rbRule && (
             <div ref={checkRef}>
+              <RuleRunContext.Provider value={rbCheck}>
               <RebalanceRun
                 check={rbCheck}
                 rule={rbRule}
@@ -680,6 +699,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                 onBusy={rbBusy(rbRule, rbCheck.slot)}
                 locked={rbActive !== null}
               />
+              </RuleRunContext.Provider>
             </div>
           )}
 
@@ -757,6 +777,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                         <EligibilityText />
                       </label>
                       {eligible ? (
+                        <RuleRunContext.Provider value={check}>
                         <SwapPanel
                           key={`${check.ruleId}-${check.slot}`}
                           stock={checkedStock}
@@ -771,6 +792,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                           // A run is saved as pending under its swap's hash before it is mined; a batch has none yet.
                           oneSignature={false}
                         />
+                        </RuleRunContext.Provider>
                       ) : (
                         <p className="geo-note">Tick the box above to review the buy.</p>
                       )}
@@ -831,7 +853,13 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                     {rule.capUsd != null && ` of a ${usd(rule.capUsd, 0)} cap`}
                     {rule.capUsd != null && runBudget(rule, runs) > 0 && runBudget(rule, runs) < rule.usd && ` · the last run is ${usd(runBudget(rule, runs), 2)}`}
                   </p>
-                  {pendingRun && (
+                  {pendingRun && !pendingRun.hash && (
+                    <p className="plan-hint">
+                      Your wallet sent something after you stopped waiting for this run’s buy, so the run is held and counts toward the cap. Check your
+                      wallet’s activity, then say what happened.
+                    </p>
+                  )}
+                  {pendingRun?.hash && (
                     <p className="plan-hint">
                       Your wallet sent this run’s buy; it counts toward the cap until it confirms.
                       {unknownToNode.has(pendingRun.hash ?? '') && now - pendingRun.at > PENDING_GIVE_UP_MS
@@ -843,8 +871,13 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                     </p>
                   )}
                   <div className="basket-row">
-                    {pendingRun && unknownToNode.has(pendingRun.hash ?? '') && now - pendingRun.at > PENDING_GIVE_UP_MS && (
-                      <button type="button" className="btn btn-secondary" onClick={() => dropRun(pendingRun.ruleId, pendingRun.slot)}>
+                    {pendingRun && !pendingRun.hash && (
+                      <button type="button" className="btn btn-secondary" onClick={() => addRun({ ...runWith(pendingRun, undefined), note: MARKED_NOTE })}>
+                        It was bought
+                      </button>
+                    )}
+                    {pendingRun && (!pendingRun.hash || (unknownToNode.has(pendingRun.hash) && now - pendingRun.at > PENDING_GIVE_UP_MS)) && (
+                      <button type="button" className="btn btn-secondary" onClick={() => notSent(pendingRun, pendingRun.hash)}>
                         It didn’t go through
                       </button>
                     )}

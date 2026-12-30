@@ -1,3 +1,5 @@
+import { walletStopOf } from '../wallet/walletStop';
+
 // A buy or sale whose panel is gone (Back, a link, another stock picked) stops before its next wallet request: the person
 // could no longer see what they would be signing (2026-12-24). The wallet steps check it (useSwapWallet.ts); a basket then
 // says in a notification what went through and what didn't, since its own progress list left with the page.
@@ -29,7 +31,7 @@ const WALLET_SAID_NO =
  *  that sends no standard code gets viem's "An unknown RPC error occurred." with its own words only in the details or the
  *  cause, so those are read too (never the full message, which also quotes the request). */
 export function isDecline(e: unknown): boolean {
-  if (e instanceof AfterSigningError || e instanceof LeftPageError) return false;
+  if (e instanceof AfterSigningError || e instanceof LeftPageError || walletStopOf(e)) return false;
   type Said = { name?: string; code?: unknown; shortMessage?: string; message?: string; details?: string; cause?: unknown };
   const top = e as Said | null;
   if (/reject|denied/i.test(top?.shortMessage ?? top?.message ?? '')) return true;
@@ -52,7 +54,7 @@ export const LEFT_REVOKE = 'This panel was closed before your wallet was asked, 
 /** Why a basket run ended, for `leftBasketText`; null when it was the leaving itself. `what` is the step ("the approval", "NVDAc"). */
 export function stopReason(e: unknown, what: string): string | null {
   if (e instanceof LeftPageError) return null;
-  const msg = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message ?? 'It failed';
+  const msg = walletStopOf(e)?.message ?? (e as { shortMessage?: string }).shortMessage ?? (e as Error).message ?? 'It failed';
   return isDecline(e) ? `You declined ${what} in your wallet` : msg;
 }
 

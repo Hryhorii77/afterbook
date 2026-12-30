@@ -53,12 +53,13 @@ export function SwapPanel({
   maxUsd?: number;
   /** Names what `maxUsd` caps in the over-cap note: a rule's run, or an agent's plan link. */
   maxLabel?: string;
-  onBuySent?: (usd: number, hash: Hex) => void;
+  onBuySent?: (usd: number, hash: Hex | null, late?: boolean) => void;
   onBought?: (usd: number, hash: Hex) => void;
   onBuyReverted?: (hash: Hex) => void;
   /** Hash-less bookkeeping for either flow (a plan link's "buying" lock): the wallet took the buy, and it is known
    *  that nothing was bought. */
-  onBuyStarted?: () => void;
+  /** `late`: an earlier try, signed after the person stopped waiting for it: no newer one's failure undoes that. */
+  onBuyStarted?: (late?: boolean) => void;
   onBuyFailed?: () => void;
   /** True from the start of a review or a confirm until it ends (or the panel goes). A page that could replace this panel
    *  on its own (a refresh, a check that got old) must not while it is true: the run stops at its next wallet step. */
@@ -128,14 +129,14 @@ export function SwapPanel({
       approvalReverted: `The ${inToken.symbol} approval reverted onchain. Nothing was swapped; only the network fee was paid.`,
       reverted: `The swap reverted onchain (the price may have moved past your ${slippageBps / 100}% limit, or a step in KyberSwap’s route failed). Nothing was bought or sold; only the network fee was paid.`,
     },
-    onSent: (tx, hash) => {
-      if (tx.quote.side === 'buy') onBuySent?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), hash);
+    onSent: (tx, hash, late) => {
+      if (tx.quote.side === 'buy') onBuySent?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), hash, late);
     },
     onSendFailed: (tx, hash) => {
       if (tx.quote.side === 'buy') onBuyReverted?.(hash);
     },
-    onStarted: (tx) => {
-      if (tx.quote.side === 'buy') onBuyStarted?.();
+    onStarted: (tx, late) => {
+      if (tx.quote.side === 'buy') onBuyStarted?.(late);
     },
     onStartFailed: (tx) => {
       if (tx.quote.side === 'buy') onBuyFailed?.();

@@ -13,6 +13,7 @@ import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, of
 import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
+import { WALLET_EXPIRED, WALLET_RECONNECTED, WALLET_SENT_EARLIER, WALLET_SETTLED, WALLET_STOPPED } from '@/lib/wallet/walletStop';
 import { useLang } from '../layout/Lang';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash } from '../swap/swapClient';
@@ -58,6 +59,11 @@ function knownError(msg: string, text: Strings['simple']['trade'], name: string)
   if (msg === SWAP_CANCELLED) return text.declined;
   if (msg === ACCOUNT_CHANGED) return text.accountChanged;
   if (msg === ACCOUNT_CHANGED_AFTER_APPROVAL) return text.accountChangedApproved;
+  if (msg === WALLET_STOPPED) return text.stopped;
+  if (msg === WALLET_RECONNECTED) return text.reconnected;
+  if (msg === WALLET_SETTLED) return text.settled;
+  if (msg === WALLET_SENT_EARLIER) return text.sentEarlier;
+  if (msg === WALLET_EXPIRED) return text.expired;
   if (msg === TX_UNKNOWN || msg === SWAP_REPLACED) return text.unknown;
   if (msg === ROUTE_WOULD_FAIL) return text.wouldFail;
   if (msg === ROUTE_WOULD_FAIL_AFTER_APPROVAL) return text.wouldFailApproved;
@@ -180,8 +186,10 @@ export function SimpleSwap({
       approvalReverted: text.approvalReverted,
       reverted: text.reverted,
     },
-    onStarted: () => {
-      sent.current = true;
+    onNewCard: onReview,
+    onStarted: (_, late) => {
+      // An earlier try signed late says nothing about this one.
+      if (!late) sent.current = true;
     },
     onStartFailed: () => {
       sent.current = false;
