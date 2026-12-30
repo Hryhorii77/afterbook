@@ -43,7 +43,13 @@ export function WalletRequest() {
     if (!step0) return;
     const since = Date.now();
     let from: { x: number; y: number } | null = null;
-    const beside = (e: PointerEvent) => !!sheet.current && !sheet.current.contains(e.target as Node) && !(e.target as Element).closest?.('a, button:enabled, input:enabled, select, textarea, summary, [role="button"], [role="dialog"], .toaster');
+    // The trade's own buttons are locked while the wallet is asked, and a tap goes through a locked one to the page behind it.
+    const onLocked = (e: PointerEvent) =>
+      [...document.querySelectorAll(':is(button, input, select):disabled')].some((el) => {
+        const r = el.getBoundingClientRect();
+        return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      });
+    const beside = (e: PointerEvent) => !!sheet.current && !sheet.current.contains(e.target as Node) && !(e.target as Element).closest?.('a, button, input, select, textarea, summary, [role="button"], [role="dialog"], .toaster') && !onLocked(e);
     const down = (e: PointerEvent) => void (from = beside(e) && Date.now() - since > 500 ? { x: e.clientX, y: e.clientY } : null);
     const lift = (e: PointerEvent) => {
       if (from && beside(e) && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 10) walletGuard.dismiss();
