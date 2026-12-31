@@ -280,7 +280,7 @@ describe('a dead session', () => {
     await pass(ACK_MS + RESTART_MS);
     expect(dead.w.asked).toHaveLength(1); // the library keeps trying to deliver it
     expect(dead.w.opened).toEqual([]);
-    expect(dead.guard.shown()).toMatchObject({ step: 'unseen', canOpen: false, unsent: true }); // the wallet would open with nothing to sign
+    expect(dead.guard.shown()).toMatchObject({ step: 'unseen', canOpen: false, noUse: true }); // the wallet would open with nothing to sign
     (dead.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: dead.w.asked[0].id } });
     await pass();
     expect(dead.guard.shown()).toMatchObject({ step: 'sent', canOpen: true });
@@ -965,6 +965,21 @@ describe('found in the second money review', () => {
     await pass(ACK_MS);
     expect(stopKind(out.error)).toBe('left');
     expect(r.w.asked).toHaveLength(0);
+  });
+  it('offers no wallet to open once its session was ended and the connect window closed', async () => {
+    const r = setup();
+    const out = await ask(r);
+    expect(r.guard.shown()).toMatchObject({ step: 'unseen', canOpen: true });
+    r.w.connectWorks = false;
+    r.guard.choose('again');
+    await pass(ACK_MS);
+    expect([r.w.disconnects, r.w.connects]).toEqual([1, 1]);
+    expect(r.guard.shown()).toMatchObject({ step: 'unseen', canOpen: false, noUse: true });
+    r.w.connectWorks = true;
+    r.guard.choose('again');
+    await pass(ACK_MS);
+    expect(stopKind(out.error)).toBe('reconnected');
+    expect(r.w.asked).toHaveLength(1);
   });
   it('is connected again even when the library gave up on the old request meanwhile', async () => {
     const r = setup();

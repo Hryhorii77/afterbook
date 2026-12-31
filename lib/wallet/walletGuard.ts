@@ -91,10 +91,10 @@ export interface Waiting {
   step: WaitStep;
   /** The wallet's own name, '' when it gave none. */
   wallet: string;
-  /** There is an app on this phone to open, and the request is on its way to it. */
+  /** There is an app on this phone to open, and it can show the request and answer it. */
   canOpen: boolean;
-  /** The relay hasn't taken the request: opening the wallet would show nothing to sign. */
-  unsent?: true;
+  /** Opening the wallet is no use: the relay hasn't taken the request, or its session is over and an answer can't be read. */
+  noUse?: true;
 }
 /** A request answered after nobody waited for it any more. */
 export interface LateAnswer extends OpenRequest {
@@ -266,7 +266,10 @@ export function createWalletGuard(deps: GuardDeps) {
       const url = link();
       if (url) deps.page.open(url);
     };
-    const waiting = (step: WaitStep): Waiting => ({ step, wallet: provider.session?.peer?.metadata?.name?.trim() ?? '', canOpen: link() !== null });
+    const waiting = (step: WaitStep, taken = true): Waiting => {
+      const useful = taken && alive(); // the link outlives the session
+      return { step, wallet: provider.session?.peer?.metadata?.name?.trim() ?? '', canOpen: useful && link() !== null, ...(useful ? {} : { noUse: true as const }) };
+    };
 
     client.core.history.events.on('history_created', ((r: { id: number; request?: { method?: string; params?: { request?: { method?: string } } } }) => {
       if (!active || active.id !== null || r.request?.method !== 'wc_sessionRequest' || r.request.params?.request?.method !== active.method) return;
@@ -499,7 +502,7 @@ export function createWalletGuard(deps: GuardDeps) {
             // (that wakes this loop): one given up before that couldn't be told when signed late.
             if (mine.id === null) await until;
             else if (!(await inTime(until, ACK_MS))) choice = await ask(waiting('reaching'), until);
-          } else choice = await ask(accepted ? waiting(step) : { ...waiting(step), canOpen: false, unsent: true }, until);
+          } else choice = await ask(waiting(step, accepted), until);
           if (choice === null) continue;
           if (choice === 'stop' || choice === 'again') {
             const connected = choice === 'again' ? await connectAgain() : null;
