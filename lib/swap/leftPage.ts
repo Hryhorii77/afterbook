@@ -61,7 +61,7 @@ export const openInWallet = (e: unknown) => walletStopOf(e)?.requestId != null;
 /** Why a basket run ended, for `leftBasketText`; null when it was the leaving itself. `what` is the step ("the approval", "NVDAc"). */
 export function stopReason(e: unknown, what: string): string | null {
   if (e instanceof LeftPageError || walletStopOf(e)?.kind === 'left') return null;
-  if (openInWallet(e)) return `Your wallet may still show the request for ${what}, and signing it there still sends it`;
+  if (openInWallet(e)) return `Your wallet may still show the request for ${what}, and signing it there still sends it. If you already signed it, check your wallet’s activity`;
   const msg = walletStopOf(e)?.message ?? (e as { shortMessage?: string }).shortMessage ?? (e as Error).message ?? 'It failed';
   return isDecline(e) ? `You declined ${what} in your wallet` : msg;
 }

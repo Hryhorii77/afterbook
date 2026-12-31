@@ -147,6 +147,7 @@
   transform: translateX(-50%);
 }
 .wallet-request h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.wallet-request h2 + .wallet-request-row { margin-top: 14px; }
 .wallet-request p { margin: 6px 0 14px; font-size: 14px; line-height: 1.5; color: var(--text-dim); }
 .wallet-request-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .wallet-request-row .btn { flex: 1 1 auto; }
