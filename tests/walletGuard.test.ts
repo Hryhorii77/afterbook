@@ -280,7 +280,11 @@ describe('a dead session', () => {
     await pass(ACK_MS + RESTART_MS);
     expect(dead.w.asked).toHaveLength(1); // the library keeps trying to deliver it
     expect(dead.w.opened).toEqual([]);
-    expect(dead.guard.shown()?.step).toBe('unseen');
+    expect(dead.guard.shown()).toMatchObject({ step: 'unseen', canOpen: false, unsent: true }); // the wallet would open with nothing to sign
+    (dead.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: dead.w.asked[0].id } });
+    await pass();
+    expect(dead.guard.shown()).toMatchObject({ step: 'sent', canOpen: true });
+    expect(dead.w.opened).toHaveLength(1);
   });
   it('can be cancelled while the connection is being renewed, with nothing sent', async () => {
     const r = setup();
@@ -465,8 +469,20 @@ describe('found in the money review', () => {
     await pass(UNSEEN_MS);
     r.w.onDisconnect = () => r.w.asked[0].answer({ result: HASH });
     r.guard.choose('again');
-    await pass();
+    await pass(ACK_MS * 2);
     expect(out.value).toBe(HASH);
+    expect(r.w.connects).toBe(0);
+  });
+  it.each([0, ACK_MS - 1])('keeps the session when the renewal brings the answer of a request already signed, %i ms later', async (ms) => {
+    const r = setup();
+    const out = send(r);
+    await pass(UNSEEN_MS);
+    r.w.onRestart = () => void setTimeout(() => r.w.asked[0].answer({ result: HASH }), ms);
+    r.guard.choose('again');
+    await pass(ACK_MS * 2);
+    expect(out.value).toBe(HASH);
+    expect([r.w.disconnects, r.w.connects]).toEqual([0, 0]);
+    expect(openRequestsOf(ACCOUNT)).toEqual([]);
   });
   it('tells the panel that asked, and stops the next one once, when the late signature came in between two taps', async () => {
     const r = setup();
@@ -521,7 +537,7 @@ describe('found in the money review', () => {
     r.guard.choose('again');
     await pass();
     expect(r.guard.shown()?.step).toBe('connecting');
-    await pass(ACK_MS * 2);
+    await pass(ACK_MS * 3);
     expect(r.w.connects).toBe(1);
     expect(stopKind(out.error)).toBe('reconnected');
     const s = setup();
@@ -935,7 +951,7 @@ describe('found in the second money review', () => {
     expect(r.w.opened).toEqual([]);
     expect(r.guard.shown()?.step).toBe('connecting');
     restarted();
-    await pass();
+    await pass(ACK_MS);
     expect(r.w.connects).toBe(1);
   });
   it('sends nothing when the panel went away without the page changing', async () => {
@@ -955,7 +971,7 @@ describe('found in the second money review', () => {
     const out = await ask(r);
     r.w.onDisconnect = () => r.w.asked[0].fail(new Error('Failed to publish payload'));
     r.guard.choose('again');
-    await pass();
+    await pass(ACK_MS);
     expect(stopKind(out.error)).toBe('reconnected');
   });
   it('keeps track of a request whose session the wallet ended', async () => {
@@ -975,7 +991,7 @@ describe('found in the second money review', () => {
     let approve = () => {};
     r.provider.connect = () => new Promise<void>((resolve) => (approve = resolve));
     r.guard.choose('again');
-    await pass();
+    await pass(ACK_MS);
     const before = r.w.restarts;
     r.page(true);
     await pass(5000);

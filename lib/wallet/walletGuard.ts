@@ -91,8 +91,10 @@ export interface Waiting {
   step: WaitStep;
   /** The wallet's own name, '' when it gave none. */
   wallet: string;
-  /** There is an app on this phone to open. */
+  /** There is an app on this phone to open, and the request is on its way to it. */
   canOpen: boolean;
+  /** The relay hasn't taken the request: opening the wallet would show nothing to sign. */
+  unsent?: true;
 }
 /** A request answered after nobody waited for it any more. */
 export interface LateAnswer extends OpenRequest {
@@ -183,7 +185,7 @@ export function createWalletGuard(deps: GuardDeps) {
     let windowOpen = false;
     let cancelled = false;
     /** The transaction being asked for now: its id is known once the library writes it down, just before sending. */
-    let active: { method: string; account: string; to?: string; approval?: true; revoke?: boolean; id: number | null; unlisted?: true; run?: RunOf; answered: boolean; onAnswered: (r: { value: unknown } | { error: unknown }) => void; onNoted: () => void; onAccepted: () => void } | null = null;
+    let active: { method: string; account: string; to?: string; approval?: true; revoke?: boolean; id: number | null; unlisted?: true; run?: RunOf; answered: boolean; heard: Promise<unknown>; onAnswered: (r: { value: unknown } | { error: unknown }) => void; onNoted: () => void; onAccepted: () => void } | null = null;
 
     const alive = () => {
       const s = provider.session;
@@ -308,8 +310,11 @@ export function createWalletGuard(deps: GuardDeps) {
      *  for a dead connection, where the library's own steps wait for ever. */
     const connectNow = async (windowUp: () => void) => {
       try {
+        const asked = active;
         await refresh();
-        if (cancelled) return false;
+        // The renewal can bring the answer of a request already signed; once its session is ended it can't be read any more.
+        if (asked && !asked.answered && !cancelled && provider.session) await inTime(asked.heard, ACK_MS);
+        if (cancelled || asked?.answered) return false;
         const old = provider.session?.topic;
         if (old) {
           await inTime(client.disconnect({ topic: old, reason: { code: 6000, message: 'User disconnected.' } }), ACK_MS);
@@ -317,7 +322,7 @@ export function createWalletGuard(deps: GuardDeps) {
           if (provider.signer.cleanup) await inTime(provider.signer.cleanup(), ACK_MS);
           provider.signer.session = undefined;
         }
-        if (cancelled) return false;
+        if (cancelled || asked?.answered) return false;
         windowOpen = true;
         windowUp();
         if (provider.modal) await provider.connect({ optionalChains: [deps.chainId] });
@@ -424,7 +429,7 @@ export function createWalletGuard(deps: GuardDeps) {
       let heardIt = (_: { value: unknown } | { error: unknown }) => {};
       const heardAnswer = new Promise<{ value: unknown } | { error: unknown }>((resolve) => (heardIt = resolve));
       active = {
-        method: args.method, account, to: params?.to, approval: data?.startsWith(APPROVE) || undefined, revoke: !!data && REVOKE.test(data), id: null, unlisted: asking?.unlisted, run: asking?.run, answered: false, onAnswered: (r) => heardIt(r),
+        method: args.method, account, to: params?.to, approval: data?.startsWith(APPROVE) || undefined, revoke: !!data && REVOKE.test(data), id: null, unlisted: asking?.unlisted, run: asking?.run, answered: false, heard: heardAnswer, onAnswered: (r) => heardIt(r),
         onNoted: () => {
           if (!taken && !accepted) next = 'unseen'; // no use in 20 more seconds: "Connect again" is on offer now
           wake();
@@ -494,7 +499,7 @@ export function createWalletGuard(deps: GuardDeps) {
             // (that wakes this loop): one given up before that couldn't be told when signed late.
             if (mine.id === null) await until;
             else if (!(await inTime(until, ACK_MS))) choice = await ask(waiting('reaching'), until);
-          } else choice = await ask(waiting(step), until);
+          } else choice = await ask(accepted ? waiting(step) : { ...waiting(step), canOpen: false, unsent: true }, until);
           if (choice === null) continue;
           if (choice === 'stop' || choice === 'again') {
             const connected = choice === 'again' ? await connectAgain() : null;

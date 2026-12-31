@@ -80,7 +80,7 @@ export function WalletRequest() {
       {body && <p id="wallet-request-body">{body}</p>}
       <div className="wallet-request-row">
         {(step === 'sent' || step === 'unseen') && canOpen && button('open', text.open(wallet), true)}
-        {step === 'unseen' && button('again', text.again)}
+        {step === 'unseen' && button('again', text.again, now.unsent)}
         {button('stop', text.stop)}
       </div>
     </section>

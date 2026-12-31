@@ -38,9 +38,9 @@ describe('what a basket says after the person left it', () => {
     const open = new WalletStopError('stopped', 7);
     const at = (e: unknown, done: string[]) => leftBasketText({ side: 'buy', done, notDone: ['AAPLc', 'METAc'], open: openInWallet(e) ? 'AAPLc' : null, reason: stopReason(e, 'AAPLc'), approved: '60 USDC' });
     expect(at(left, ['NVDAc'])).toBe('You bought NVDAc. Not bought: AAPLc, METAc. The router may still be approved to spend 60 USDC; you can revoke it on Portfolio.');
-    expect(at(open, [])).toBe('Your wallet may still show the request for AAPLc, and signing it there still sends it. Not bought: METAc. The router may still be approved to spend 60 USDC; you can revoke it on Portfolio.');
+    expect(at(open, [])).toBe('Your wallet may still show the request for AAPLc, and signing it there still sends it. If you already signed it, check your wallet’s activity. Not bought: METAc. The router may still be approved to spend 60 USDC; you can revoke it on Portfolio.');
     expect(leftAfterApproval(left)).toMatch(/^The swap wasn’t sent, but the approval you signed stays/);
-    expect(leftAfterApproval(open)).toMatch(/^Your wallet may still show the request for the swap, and signing it there still sends it\. The approval you signed stays/);
+    expect(leftAfterApproval(open)).toMatch(/^Your wallet may still show the request for the swap, and signing it there still sends it\. If you already signed it, check your wallet’s activity\. The approval you signed stays/);
   });
   it('is not read as a decline in the wallet (useTxRun matches these words)', () => {
     expect(LEFT_PAGE).not.toMatch(/reject|denied/i);
