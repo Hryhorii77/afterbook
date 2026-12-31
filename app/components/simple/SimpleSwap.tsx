@@ -13,7 +13,7 @@ import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, of
 import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
-import { WALLET_EXPIRED, WALLET_STOPPED, WALLET_UNSENT } from '@/lib/wallet/walletStop';
+import { WALLET_EARLY, WALLET_EXPIRED, WALLET_STOPPED, WALLET_UNSENT } from '@/lib/wallet/walletStop';
 import { useLang } from '../layout/Lang';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash } from '../swap/swapClient';
@@ -63,6 +63,7 @@ function knownError(msg: string, text: Strings['simple']['trade'], name: string)
   if (msg === WALLET_STOPPED) return text.stopped;
   if (msg === WALLET_EXPIRED) return text.expired;
   if (msg === WALLET_UNSENT) return text.unsent;
+  if (msg === WALLET_EARLY) return text.early;
   if (msg === TX_UNKNOWN || msg === SWAP_REPLACED) return text.unknown;
   if (msg === ROUTE_WOULD_FAIL) return text.wouldFail;
   if (msg === ROUTE_WOULD_FAIL_AFTER_APPROVAL) return text.wouldFailApproved;

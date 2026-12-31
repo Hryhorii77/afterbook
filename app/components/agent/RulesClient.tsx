@@ -43,7 +43,7 @@ import {
   type Rule,
   type RuleRun,
 } from '@/lib/agent/rules';
-import { known, liveIds, readStore, RULES_KEY, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
+import { forgetAsked, holdAsked, noteAsked, known, liveIds, readStore, RULES_KEY, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
 import { getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { costFigure, formatNextOpen, usd } from '@/lib/format';
@@ -162,6 +162,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const checkRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    holdAsked();
     const s = readStore();
     setRules(s.rules);
     setRuns(s.runs);
@@ -412,6 +413,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     const decided = check?.ruleId === rule.id && check.leg.verdict !== 'buy' ? (check.leg.decidedBy ?? check.leg.reasons[0]) : undefined;
     const rbDecided = rbCheck?.ruleId === rule.id && !rbCheck.plan.picks ? rbCheck.plan.shortfall : null;
     const why = decided ?? rbDecided;
+    forgetAsked(rule.id, slot);
     addRun({ ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), outcome: 'skipped', reason: why ? `Skipped: ${why}`.slice(0, 400) : 'You skipped it.' });
     if (check?.ruleId === rule.id) setCheck(null);
     if (rbCheck?.ruleId === rule.id) setRbCheck(null);
@@ -429,6 +431,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   // One buy per run. The run is saved as pending the moment the wallet sends the swap (a closed tab then
   // can't make it look due again), becomes bought once mined, and the check closes so it can't be bought
   // twice; a mined revert puts the run back to due.
+  const asked = (rule: Rule, slot: string) => (paid: number, open: boolean) =>
+    noteAsked(open ? { ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), usd: Math.round(paid * 100) / 100 } : null);
   const sent = (rule: Rule, slot: string) => (paid: number, hash: Hex | null, late?: boolean) => {
     addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'pending', usd: Math.round(paid * 100) / 100, ...(hash ? { hash } : {}) }, late ? addLateSwap : addNewSwap);
   };
@@ -689,6 +693,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                 eligible={eligible}
                 setEligible={setEligible}
                 mode={rbMode}
+                onRunAsked={asked(rbRule, rbCheck.slot)}
                 onRunSent={rbSent(rbRule, rbCheck.slot)}
                 onRunDone={rbDone(rbRule, rbCheck.slot)}
                 onRunNothing={rbNothing(rbRule, rbCheck.slot)}
@@ -780,6 +785,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                           buyOnly
                           maxUsd={check.budgetUsd}
                           onBusy={setSwapBusy}
+                          onBuyAsked={asked(checkedRule, check.slot)}
                           onBuySent={sent(checkedRule, check.slot)}
                           onBought={bought(checkedRule, check.slot)}
                           onBuyReverted={reverted(checkedRule, check.slot)}
@@ -848,7 +854,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                   </p>
                   {pendingRun && !pendingRun.hash && (
                     <p className="plan-hint">
-                      Your wallet sent something after this page had stopped waiting for this run’s buy, so the run is held and counts toward the cap. Check your
+                      This page lost track of this run’s buy while your wallet had it, so the run is held and counts toward the cap. Check your
                       wallet’s activity, then say what happened.
                     </p>
                   )}

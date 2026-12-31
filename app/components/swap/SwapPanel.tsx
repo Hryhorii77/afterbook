@@ -37,6 +37,7 @@ export function SwapPanel({
   buyOnly = false,
   maxUsd,
   maxLabel = 'This run',
+  onBuyAsked,
   onBuySent,
   onBought,
   onBuyReverted,
@@ -54,6 +55,8 @@ export function SwapPanel({
   maxUsd?: number;
   /** Names what `maxUsd` caps in the over-cap note: a rule's run, or an agent's plan link. */
   maxLabel?: string;
+  /** The wallet is being asked for the buy (`open`), then no longer. */
+  onBuyAsked?: (usd: number, open: boolean) => void;
   onBuySent?: (usd: number, hash: Hex | null, late?: boolean) => void;
   onBought?: (usd: number, hash: Hex) => void;
   onBuyReverted?: (hash: Hex) => void;
@@ -132,6 +135,9 @@ export function SwapPanel({
     },
     onSent: (tx, hash, late) => {
       if (tx.quote.side === 'buy') onBuySent?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), hash, late);
+    },
+    onAsk: (tx, open) => {
+      if (tx.quote.side === 'buy') onBuyAsked?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), open);
     },
     onSendFailed: (tx, hash) => {
       if (tx.quote.side === 'buy') onBuyReverted?.(hash);

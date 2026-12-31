@@ -213,6 +213,44 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     await vi.advanceTimersByTimeAsync(OPEN_MS);
     expect(s.opened).toEqual(['rabby://wc?requestId=1&sessionTopic=t']);
   });
+  it('renews also when the relay never confirmed the request', async () => {
+    const s = setup();
+    void s.trade();
+    await flush();
+    s.away(10_000);
+    await vi.advanceTimersByTimeAsync(NO_ANSWER_MS);
+    expect(s.restart).toHaveBeenCalledTimes(1);
+  });
+  it('says nothing was sent when it was cancelled before the wallet was asked', async () => {
+    const s = setup();
+    s.restart.mockImplementation(() => new Promise<void>(() => {}));
+    s.away(LONG_AWAY_MS);
+    const p = s.trade().catch((e) => e);
+    await flush();
+    s.asks.shown()!.cancel();
+    expect(walletStopOf(await p)?.kind).toBe('early');
+    expect(s.sent).toHaveLength(0);
+  });
+  it('passes on no request whose panel closed on the way, and tells two network switches apart', async () => {
+    const s = setup();
+    s.slow.on = true;
+    const pass = (method: string, params: unknown) => (s.client.request as (a: unknown) => Promise<unknown>)({ topic: 't', request: { method, params } });
+    const params = [{ data: '0xe21fd0e9' }];
+    void s.request('eth_sendTransaction', params);
+    s.asks.hide(null);
+    await expect(pass('eth_sendTransaction', params)).rejects.toMatchObject({ kind: 'unsent' });
+    const [one, two] = [[{ chainId: '0x2105' }], [{ chainId: '0x2105' }]];
+    void s.request('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+    void s.request('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+    await pass('wallet_switchEthereumChain', one);
+    await pass('wallet_switchEthereumChain', two);
+    const wrote = (id: number, p: unknown) => s.history.emit('history_created', { id, request: { method: 'wc_sessionRequest', params: { request: { method: 'wallet_switchEthereumChain', params: p } } } });
+    wrote(92, two);
+    s.history.emit('history_updated', { id: 92, response: { result: null } });
+    expect(s.asks.shown()).toBeNull(); // the second one is answered, the first not written down yet
+    wrote(91, one);
+    expect(s.asks.shown()).not.toBeNull();
+  });
   it('leaving a panel hides only what that panel asked', async () => {
     const s = setup();
     s.asks.claim('header');

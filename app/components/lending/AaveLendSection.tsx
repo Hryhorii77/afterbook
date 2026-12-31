@@ -11,7 +11,7 @@ import { EligibilityText } from '../ui/EligibilityText';
 export function AaveLendSection({ geo, ...props }: AaveLendProps & { geo: GeoInfo }) {
   const [eligible, setEligible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const other = useOtherWorking('lend', busy);
+  const other = useOtherWorking('lend');
   // A link from another page (the home card) navigates client-side while a loading placeholder is up, so
   // the browser's own jump to #lend-here finds nothing; scroll here once mounted.
   useEffect(() => {

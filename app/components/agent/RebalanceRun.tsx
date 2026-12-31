@@ -43,6 +43,7 @@ export function RebalanceRun({
   eligible,
   setEligible,
   mode,
+  onRunAsked,
   onRunSent,
   onRunDone,
   onRunNothing,
@@ -56,6 +57,7 @@ export function RebalanceRun({
   setEligible: (v: boolean) => void;
   /** 'buy': due and fresh; 'pending': its buy was sent; 'gone': no longer due; 'stale': check again. */
   mode: 'buy' | 'pending' | 'gone' | 'stale';
+  onRunAsked: (usd: number, open: boolean) => void;
   onRunSent: (totalUsd: number, hash: Hex) => void;
   onRunDone: (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => void;
   onRunNothing: (firstSwap: Hex) => void;
@@ -164,6 +166,7 @@ export function RebalanceRun({
                 stocks={plan.basket.map((b) => ({ symbol: b.symbol, decimals: getStock(b.symbol)?.decimals ?? 8 }))}
                 defaultUsd={plan.investedUsd}
                 maxUsd={check.budgetUsd}
+                onRunAsked={onRunAsked}
                 onRunSent={onRunSent}
                 onRunDone={onRunDone}
                 onRunNothing={onRunNothing}

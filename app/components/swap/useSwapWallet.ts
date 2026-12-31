@@ -282,8 +282,8 @@ export function useSwapWallet() {
   /** Sends a checked router swap with the Builder Code and waits for it to be mined; returns the hash that
    *  was mined (a wallet's "Speed up" mines the same swap under a new hash). `onSigned` runs once the
    *  wallet has sent it. A wallet "Cancel" is a failure (SWAP_CANCELLED), not a swap; another replacement
-   *  is reported as SWAP_REPLACED, since what it did is unknown. */
-  const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint, onLate?: (hash: Hex | null) => void): Promise<Hex> => {
+   *  is reported as SWAP_REPLACED, since what it did is unknown. `onAsk`: the wallet is being asked, then no longer. */
+  const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint, onLate?: (hash: Hex | null) => void, onAsk?: (open: boolean) => void): Promise<Hex> => {
     if (getAddress(tx.to) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
     const data = concat([tx.data, BUILDER_CODE_SUFFIX]);
     // Exactly the ETH a buy paid with ETH spends (checked against its calldata), else none.
@@ -294,7 +294,10 @@ export function useSwapWallet() {
     // A meme bought with USDC never comes into the wallet's list of trades.
     const unlisted = !!tx.quote.meme && getAddress(tx.tokenIn) === getAddress(USDC.address);
     const sent = (id: Hex) => void (address && swapSent({ id, kind: 'tx', wallet: address, at: Date.now(), ...(unlisted ? { unlisted: true as const } : {}) }));
+    onAsk?.(true);
     const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) }).catch((e) => {
+      // Not answered in time: it can still be signed, also after a reload.
+      if (walletStopOf(e)?.kind !== 'expired') onAsk?.(false);
       // Cancelled here, signed in the wallet after all: it is a trade like any other.
       ifSignedLate(e, (late) => {
         if (late) {
@@ -302,12 +305,14 @@ export function useSwapWallet() {
           void logSwapHash(late, unlisted ? null : address);
         }
         onLate?.(late);
+        onAsk?.(false);
       });
       throw e;
     });
     // Before the wait: the phone may drop this page any time from here.
     sent(hash);
     onSigned?.(hash);
+    onAsk?.(false);
     let replaced: 'cancelled' | 'replaced' | 'repriced' | null = null;
     let byBundler = false;
     const receipt = await client().waitForTransactionReceipt({
@@ -615,6 +620,8 @@ export function useReviewedSwap(opts: {
   /** Bookkeeping only: the wallet has sent the swap (not yet mined). No hash: signed after the person stopped waiting (`late`),
    *  and only the person says so. */
   onSent?: (tx: SwapTx, hash: Hex | null, late?: boolean) => void;
+  /** Bookkeeping only: the wallet is being asked for the swap, then no longer. */
+  onAsk?: (tx: SwapTx, open: boolean) => void;
   /** Bookkeeping only: a sent swap was mined and reverted, or cancelled in the wallet (nothing swapped). */
   onSendFailed?: (tx: SwapTx, hash: Hex) => void;
   /** Bookkeeping only, either flow: the wallet has taken the swap (two steps: sent; one signature: the batch
@@ -786,6 +793,7 @@ export function useReviewedSwap(opts: {
           },
           approvalBlock,
           signedLate(tx),
+          (open) => opts.onAsk?.(tx, open),
         );
       } catch (e) {
         // Only a mined revert or a wallet cancel is a failure; a receipt that couldn't be read, or an unknown

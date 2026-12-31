@@ -72,6 +72,7 @@ export function BasketBuyPanel({
   defaultUsd,
   maxUsd,
   maxLabel = 'This run',
+  onRunAsked,
   onRunSent,
   onRunDone,
   onRunNothing,
@@ -93,6 +94,8 @@ export function BasketBuyPanel({
   /** Bookkeeping for a rule run (nothing here changes what is built, approved or signed). The wallet
    *  sent the run's first swap: the run is pending from here, so a closed tab can't invite a second. */
   onRunSent?: (totalUsd: number, hash: Hex) => void;
+  /** The wallet is being asked for the run's first swap (`open`), then no longer: from its hash on, `onRunSent` has it. */
+  onRunAsked?: (usd: number, open: boolean) => void;
   /** The run ended with at least one swap mined: what was paid (a swap sent but not known to have failed
    *  counts), every hash, and the stocks not bought. Also called after a one-signature batch succeeds. */
   /** `late`: the last swap was signed after Cancel and isn't known to be mined; `paidUsd` counts it, `hashes` doesn't. */
@@ -358,6 +361,7 @@ export function BasketBuyPanel({
                 notBought: legsLeft().map((l) => l.symbol).filter((s) => s !== leg.symbol),
               });
             },
+            firstSent ? undefined : (open) => onRunAsked?.(Number(leg.amountIn) / 1e6, open),
           );
           minedHashes.push(hash);
           paidRaw += leg.amountIn;

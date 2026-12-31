@@ -36,6 +36,7 @@ import { FEE_RESERVE_NOTE, parseAmount, useBusySignal, useSwapWallet, useTxRun }
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
+import { useTurns } from './oneAtATime';
 import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 // Borrow USDC against stock tokens on Aave V4's MAG7 spoke, from the visitor's own wallet (real
@@ -124,13 +125,14 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const config = useConfig();
   const publicClient = usePublicClient({ chainId: base.id });
   const { writeContractAsync } = useWriteContract();
-  const { busy, setBusy, error, run, settled } = useTxRun({
+  const { busy, setBusy, error, run: txRun, settled } = useTxRun({
     declined: 'Declined in your wallet. That step was not submitted.',
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
     failedTitle: 'Loan action stopped',
     leftTitle: 'You left during a loan action',
   });
+  const run = useTurns('borrow', txRun);
   useBusySignal(busy !== null, onBusy);
 
   const [tab, setTab] = useState<Tab>('borrow');
@@ -207,6 +209,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       <>
         <p className="geo-note" style={{ marginTop: 0 }}>Connect a wallet on Base to borrow against your stock tokens here.</p>
         <WalletConnectButton />
+        <WalletStepAlone on={busy !== null} />
       </>
     );
   }

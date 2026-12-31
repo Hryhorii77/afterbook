@@ -5,8 +5,10 @@ export const WALLET_STOPPED = 'You cancelled. If you already signed this request
 export const WALLET_EXPIRED = 'Your wallet didn’t answer in time. If you already signed this request, check your wallet’s activity first. If your wallet still shows it, decline it there before trying again.';
 /** The panel went away or the wallet changed account in the seconds a new connection took: it was never sent. */
 export const WALLET_UNSENT = 'The page or your account changed before your wallet was asked, so this wasn’t sent. Review it and try again.';
+/** Cancelled in those same seconds. */
+export const WALLET_EARLY = 'You cancelled before your wallet was asked, so this request wasn’t sent.';
 
-const SAID = { stopped: WALLET_STOPPED, expired: WALLET_EXPIRED, unsent: WALLET_UNSENT };
+const SAID = { stopped: WALLET_STOPPED, expired: WALLET_EXPIRED, unsent: WALLET_UNSENT, early: WALLET_EARLY };
 /** What was asked: an approval, one that takes a permission away, any other transaction, or something that moves nothing. */
 export type AskKind = 'approve' | 'revoke' | 'trade' | 'other';
 

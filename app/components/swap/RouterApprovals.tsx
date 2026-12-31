@@ -40,7 +40,7 @@ export function RouterApprovals() {
     query: { enabled: !!address },
   });
 
-  if (!address) return null;
+  if (!address) return <WalletStepAlone on={!!busy?.startsWith('revoke-')} />;
 
   const open = TOKENS.map((t, i) => ({ ...t, amount: (data?.[i]?.result as bigint | undefined) ?? BigInt(0) })).filter((t) => t.amount > BigInt(0));
   const failedReads = data?.filter((d) => d.status === 'failure').length ?? 0;

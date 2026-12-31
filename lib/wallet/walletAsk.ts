@@ -19,6 +19,8 @@ const ANSWER_MS = 1_000;
 export const NO_ANSWER_MS = 4_000;
 /** The library's own limit for a request. */
 const EXPIRY_MS = 5 * 60_000;
+/** How long one that ended here is still listened for: a swap expires onchain about 20 minutes after it is built. */
+export const FORGET_MS = 25 * 60_000;
 const REQUEST_TAG = 1108;
 
 type Fn = (...a: never[]) => void;
@@ -39,7 +41,7 @@ export interface WcProvider {
   request(args: { method: string; params?: unknown }, ...rest: unknown[]): Promise<unknown>;
   signer: {
     client: {
-      request(args: { topic: string }): Promise<unknown>;
+      request(args: { topic: string; request?: { method: string; params?: unknown } }): Promise<unknown>;
       session: { keys: string[]; get(topic: string): Session; update(topic: string, next: Partial<Session>): Promise<void> };
       core: { relayer: { events: Events; connected: boolean; connecting?: boolean; reconnectInProgress?: boolean; restartTransport(): Promise<void> }; history: { events: Events } };
     };
@@ -61,6 +63,7 @@ export interface AskPage {
   open(url: string): void;
 }
 
+const SWITCH = 'wallet_switchEthereumChain';
 /** Only what the person has to answer in the wallet; reads and quiet questions pass. */
 const ASKS = /^(eth_send|eth_sign|personal_sign$|wallet_(send|addEthereumChain|switchEthereumChain|watchAsset|grant|request))/;
 const MONEY = /^(eth_sendTransaction|wallet_sendTransaction|wallet_sendCalls)$/;
@@ -99,6 +102,8 @@ interface Call {
   /** The relay has it. */
   taken: boolean;
   answered: boolean;
+  /** Passed on to the wallet's connection. */
+  switching?: boolean;
   /** The page was hidden since it was asked. */
   away: boolean;
   /** Who asked (`claim`), so that only its own requests go with it. */
@@ -150,16 +155,25 @@ export function createWalletAsk(page: AskPage) {
       if (client.session.keys.includes(args.topic) && !config?.disableDeepLink) {
         await client.session.update(args.topic, { sessionConfig: { ...config, disableDeepLink: true } });
       }
+      const asked = args.request;
+      const call =
+        calls.find((c) => c.id === null && c.params === asked?.params) ??
+        (asked?.method === SWITCH ? calls.find((c) => c.id === null && !c.switching && c.method === SWITCH) : undefined);
+      if (call) {
+        // The library makes new params for a network switch, and passes switches on in the order they were asked.
+        call.params = asked!.params;
+        call.switching = true;
+        if (call.gone) throw new WalletStopError('unsent'); // its panel closed on the way here
+      }
       return askClient(args);
     };
 
     history.events.on('history_created', (r: { id: number; request?: { method?: string; params?: { request?: { method?: string; params?: unknown } } } }) => {
       if (r.request?.method !== 'wc_sessionRequest') return;
-      // The library passes the very same `params` along, except for a network switch. One cancelled before it was written down can
+      // The library passes the very same `params` along (a switch's new ones are noted in client.request). One cancelled before it was written down can
       // still be written down later, so the method alone would give its place to the wrong request.
       const asked = r.request.params?.request;
-      const waiting = calls.filter((c) => c.id === null && c.method === asked?.method);
-      const call = waiting.find((c) => c.params === asked?.params) ?? waiting.find((c) => !c.gone && c.method === 'wallet_switchEthereumChain');
+      const call = calls.find((c) => c.id === null && c.method === asked?.method && c.params === asked.params);
       if (!call) return;
       call.id = r.id;
       call.shown = !call.gone; // a switch too: this one the wallet has to approve
@@ -206,7 +220,7 @@ export function createWalletAsk(page: AskPage) {
         params: args.params,
         id: null,
         gone: false,
-        shown: args.method !== 'wallet_switchEthereumChain', // most switches the library does by itself, at once
+        shown: args.method !== SWITCH, // most switches the library does by itself, at once
         taken: false,
         answered: false,
         away: false,
@@ -245,6 +259,7 @@ export function createWalletAsk(page: AskPage) {
       const hide = () => {
         call.gone = true;
         call.shown = false;
+        setTimeout(drop, FORGET_MS);
         tell();
       };
       const late = new Promise<`0x${string}` | null>((resolve) => {
@@ -254,7 +269,7 @@ export function createWalletAsk(page: AskPage) {
           resolve(hash ? (r.value as `0x${string}`) : null);
         });
       });
-      const ended = (why: 'stopped' | 'expired' | 'unsent') => new WalletStopError(why, kind, kind === 'other' ? null : late);
+      const ended = (why: 'stopped' | 'expired' | 'unsent' | 'early') => new WalletStopError(why, kind, kind === 'other' ? null : late);
 
       const askedAt = Date.now();
       calls.push(call);
@@ -266,7 +281,7 @@ export function createWalletAsk(page: AskPage) {
         const cancelled = await Promise.race([stopped, renewing]);
         if (cancelled === 'stopped' || call.gone || accounts() !== before) {
           drop();
-          throw ended(cancelled === 'stopped' ? 'stopped' : 'unsent');
+          throw ended(cancelled === 'stopped' ? 'early' : 'unsent');
         }
       }
       const got = await Promise.race([
@@ -301,7 +316,7 @@ export function createWalletAsk(page: AskPage) {
       if (was && args.method === 'wallet_addEthereumChain' && Date.now() - was.at < 1000) return Promise.reject(was.error);
       if (!ASKS.test(args.method)) return forward(args, ...rest);
       const run = ask(args, rest);
-      if (args.method === 'wallet_switchEthereumChain') run.catch((error) => error instanceof WalletStopError && (switchEnded = { at: Date.now(), error }));
+      if (args.method === SWITCH) run.catch((error) => error instanceof WalletStopError && (switchEnded = { at: Date.now(), error }));
       return run;
     };
   }
@@ -315,7 +330,8 @@ export function createWalletAsk(page: AskPage) {
       if (Date.now() - hiddenAt >= LONG_AWAY_MS && !calls.some((c) => c.shown)) relayers.forEach((renew) => renew());
       hiddenAt = null;
       // It may be signed already, and the page can't hear it. Nobody waits for this: the buttons stay as they are.
-      const open = calls.filter((c) => c.shown && c.taken);
+      // Not only what the relay confirmed: on the owner's iPhone those confirmations are what stopped coming.
+      const open = calls.filter((c) => c.shown && c.id !== null);
       if (open.length) setTimeout(() => !page.hidden() && open.some((c) => c.shown && !c.answered) && relayers.forEach((renew) => renew()), NO_ANSWER_MS);
     }
   });

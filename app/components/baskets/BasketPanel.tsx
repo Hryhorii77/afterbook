@@ -18,7 +18,7 @@ import { AfterSigningError } from '@/lib/swap/leftPage';
 import { useNotify } from '../notifications/notify';
 import { useOnScreen, useTxRun } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
-import { WalletStep } from '../swap/WalletStep';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 interface Portfolio {
   portfolioId: string;
@@ -539,6 +539,7 @@ function WalletBasketPanel() {
               </>
             )}
           </p>
+          <WalletStepAlone on={(busy === 'deposit' && !depositAddr) || (busy === 'start' && portfolio.schedule.status !== 'paused')} />
           {depositAddr && (
             <div className="basket-deposit">
               <p className="geo-note" style={{ marginTop: 0 }}>

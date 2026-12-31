@@ -205,7 +205,8 @@ export const en = {
       accountChangedApproved: 'Your wallet switched to another account, so the trade wasn’t sent. Only your permission for this amount went through, from the first account; it stays there.',
       stopped: 'You cancelled. If you already signed the request, check your wallet’s activity before trying again. If your wallet shows it now or later, reject it there.',
       expired: 'Your wallet didn’t answer in time. If you already signed the request, check your wallet’s activity first. If your wallet still shows it, reject it there before trying again.',
-      unsent: 'The page or your account changed before your wallet was asked, so nothing was sent. Continue again.',
+      unsent: 'The page or your account changed before your wallet was asked, so this request wasn’t sent. Continue again.',
+      early: 'You cancelled before your wallet was asked, so this request wasn’t sent.',
       unknownTitle: 'Check your wallet',
       leftTitle: 'You left during a trade',
       approvalReverted: 'Your permission didn’t go through, so nothing was bought or sold. Only the network fee was paid.',
@@ -270,6 +271,7 @@ export const en = {
     step: (n: number, of: number, what: string) => `Step ${n} of ${of}: ${what}`,
     allow: (name: string) => `Allow in ${name || 'your wallet'}`,
     sign: (name: string) => `Sign in ${name || 'your wallet'}`,
+    waiting: (name: string) => `Waiting for ${name || 'your wallet'}…`,
     cancel: 'Cancel',
     late: {
       trade: { title: 'A request was signed later', body: 'Your wallet sent it after this page had stopped waiting for it. Check it before trading again.' },

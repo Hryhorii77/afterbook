@@ -11,7 +11,7 @@ import { EligibilityText } from '../ui/EligibilityText';
 export function AaveBorrowSection({ geo, ...props }: AaveBorrowProps & { geo: GeoInfo }) {
   const [eligible, setEligible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const other = useOtherWorking('borrow', busy);
+  const other = useOtherWorking('borrow');
   // A link from another page (the home card) navigates client-side while a loading placeholder is up, so
   // the browser's own jump to #borrow-here finds nothing; scroll here once mounted.
   useEffect(() => {

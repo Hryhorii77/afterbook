@@ -14,7 +14,8 @@ export function WalletStep({ on, step = null, wide, children }: { on: boolean; s
   const { lang, t } = useLang();
   if (!on || !ask) return children;
   const text = t.walletStep;
-  const what = ask.kind === 'approve' ? text.allow(ask.wallet) : text.sign(ask.wallet);
+  // Nothing to open from here: a computer with the wallet on a phone, or a request still on its way.
+  const what = !ask.canOpen ? text.waiting(ask.wallet) : ask.kind === 'approve' ? text.allow(ask.wallet) : text.sign(ask.wallet);
   const size = wide ? ' simple-wide-btn' : '';
   return (
     <>
