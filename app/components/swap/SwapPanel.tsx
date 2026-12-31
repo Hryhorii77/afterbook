@@ -17,6 +17,7 @@ import { ethAfterReserve, ethBuysEnabled, NATIVE_ETH } from '@/lib/swap/ethPay';
 import { LITTLE_USDC_NOTE, NETWORK_FEE_NOTE, USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { useEthBalance, useEthReserve } from './useEthPay';
+import { WalletStep } from './WalletStep';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
 // The server (lib/swap/swap.ts) builds the transaction and refuses it unless every field matches the
@@ -115,7 +116,7 @@ export function SwapPanel({
   const ethShort = payEth && amountIn !== null && balance !== undefined && amountIn <= balance && amountIn + ethReserve > balance;
   const ethTooLittle = payEth && balance !== undefined && balance > BigInt(0) && ethAfterReserve(balance, ethReserve) === BigInt(0);
 
-  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc, hasLeft } = useReviewedSwap({
+  const { address, busy, step, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc, hasLeft } = useReviewedSwap({
     oneSignature: oneSignature && !onBuySent,
     build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps, source, ...(planId ? { planId } : {}), ...(payEth ? { payWith: 'ETH' } : {}) }),
     sameTrade: (tx, reviewed) => tx.quote.amountIn === reviewed.quote.amountIn && tx.quote.symbol === reviewed.quote.symbol && tx.quote.side === reviewed.quote.side && tx.tokenIn === reviewed.tokenIn,
@@ -364,12 +365,14 @@ export function SwapPanel({
             )}
           </p>
           <div className="basket-row">
+            <WalletStep on={busy !== null} step={step}>
             <button type="button" className="btn" onClick={confirm} disabled={busy !== null}>
               {busy ? busyLabel[busy] : side === 'buy' ? `Buy ${stock.symbol}` : `Sell ${stock.symbol}`}
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={busy !== null}>
               Cancel
             </button>
+            </WalletStep>
           </div>
         </div>
       )}

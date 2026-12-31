@@ -5,7 +5,6 @@ import { useDismiss } from './useDismiss';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
-import { askingFrom, askWithPanel } from '@/lib/wallet/stillHere';
 import { forgetWallet } from '@/lib/wallet/savedConnection';
 import { ConnectPill } from './ConnectPill';
 import { useLang } from './Lang';
@@ -56,7 +55,7 @@ const ExitIcon = () => (
 export function WalletConnectButton() {
   const { address, chainId, connector } = useAccount();
   const { disconnect } = useDisconnect();
-  const { switchChainAsync, isPending: switching, error: switchError } = useSwitchChain();
+  const { switchChain, isPending: switching, error: switchError } = useSwitchChain();
   const { openConnectModal } = useConnectModal();
   const { shown } = useMode();
 
@@ -74,13 +73,6 @@ export function WalletConnectButton() {
     disconnect();
   };
 
-  // The header stays between pages, so this question belongs to the page it was asked on. A failure shows on the button (`switchError`).
-  const handleSwitch = () => {
-    const page = window.location.pathname;
-    askingFrom(() => window.location.pathname === page);
-    askWithPanel({ kind: 'switch' }, () => switchChainAsync({ chainId: base.id })).catch(() => {});
-  };
-
   // Simple's start screen has its own two buttons (StartScreen.tsx); a third in the header would only confuse.
   if (shown === 'simple' && !address) return null;
 
@@ -91,7 +83,7 @@ export function WalletConnectButton() {
       connectorName={connector?.name}
       onConnect={handleConnect}
       onDisconnect={handleDisconnect}
-      onSwitch={handleSwitch}
+      onSwitch={() => switchChain({ chainId: base.id })}
       switching={switching}
       switchFailed={!!switchError}
     />

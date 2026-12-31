@@ -36,6 +36,7 @@ import { FEE_RESERVE_NOTE, parseAmount, useBusySignal, useSwapWallet, useTxRun }
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
+import { WalletStep } from '../swap/WalletStep';
 
 // Borrow USDC against stock tokens on Aave V4's MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Three actions:
@@ -62,6 +63,8 @@ export interface AaveBorrowProps {
   borrowApr: number;
   /** Lets the page lock its eligibility box while a step is with the wallet (unticking it closes this panel). */
   onBusy?: (busy: boolean) => void;
+  /** The page's other Aave panel is working: this one can't start meanwhile. */
+  locked?: boolean;
 }
 
 const HERE = '/borrow#borrow-here';
@@ -114,7 +117,7 @@ function useClosedMarketPrices(enabled: boolean) {
   return enabled ? state : null;
 }
 
-export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrowApr, onBusy }: AaveBorrowProps) {
+export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrowApr, onBusy, locked = false }: AaveBorrowProps) {
   const { address } = useAccount();
   const { notify } = useNotify();
   const wallet = useSwapWallet();
@@ -569,14 +572,16 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
         </p>
       )}
       <div className="basket-row">
+        <WalletStep on={busy !== null}>
         <button
           type="button"
           className="btn"
           onClick={tab === 'borrow' ? doBorrow : tab === 'repay' ? doRepay : doWithdraw}
-          disabled={busy !== null || !changed || !!problem}
+          disabled={busy !== null || locked || !changed || !!problem}
         >
           {busyLabel ?? actionLabel}
         </button>
+        </WalletStep>
       </div>
       <p className="geo-note">
         {tab === 'borrow'

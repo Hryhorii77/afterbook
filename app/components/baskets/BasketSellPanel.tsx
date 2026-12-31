@@ -14,10 +14,10 @@ import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
 import { basketSellBatchCalls } from '@/lib/swap/basketBatch';
 import { leftBasketText, LeftPageError, openInWallet, stopReason } from '@/lib/swap/leftPage';
 import { walletStopOf } from '@/lib/wallet/walletStop';
-import { useReconnects } from '../layout/WalletRequest';
 import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
+import { WalletStep } from '../swap/WalletStep';
 
 // Sell a /build basket: a share of whatever the wallet holds of each of its stocks, one KyberSwap
 // swap per stock back to USDC. The mirror of BasketBuyPanel with one difference: each stock is a
@@ -74,7 +74,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   const [approvedLeft, setApprovedLeft] = useState<BasketLegAmount | null>(null);
   /** The one stock whose swap was sent with an outcome that couldn't be read (one swap at a time): never told as not sold. */
   const [unknownSymbol, setUnknownSymbol] = useState<string | null>(null);
-  /** Stocks signed after "Stop waiting": never offered as the rest while this panel is open, only in the whole basket. */
+  /** Stocks signed after Cancel: never offered as the rest while this panel is open, only in the whole basket. */
   const [late, setLate] = useState<string[]>([]);
   /** How many late answers came in: a review being prepared meanwhile is dropped. */
   const lates = useRef(0);
@@ -86,9 +86,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   // A review is only valid for the slippage limit it was built with.
   useEffect(() => setReview(null), [slippageBps]);
   // Nor for another account: switching accounts drops it (a reused swap would pay the old one).
-  // ...and not once the wallet was connected again in the middle: the prices are checked again first.
-  const reconnects = useReconnects();
-  useEffect(() => setReview(null), [address, reconnects]);
+  useEffect(() => setReview(null), [address]);
   const oneSignature = wallet.canBatch;
 
   const stockOf = (symbol: string) => stocks.find((s) => s.symbol === symbol)!;
@@ -167,7 +165,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           signed = true;
           setBusy('confirm-batch');
         }, () => {
-          // Signed after "Stop waiting": it may be sold.
+          // Signed after Cancel: it may be sold.
           lates.current++;
           setMaybeSent(true);
           setReview(null);
@@ -184,7 +182,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         // Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], open: openInWallet(e) ? 'the sale' : null, reason: stopReason(e, 'the sale') }), undefined, openInWallet(e));
+          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], open: openInWallet(e) ? 'the sale' : null, reason: stopReason(e, 'the sale') }), undefined, openInWallet(e));
           throw e;
         }
         setProgress(review.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -254,7 +252,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
               setBusy(`confirm-${i}`);
             },
             approvalBlock,
-            // Signed after "Stop waiting": it may be sold, so it isn't offered again.
+            // Signed after Cancel: it may be sold, so it isn't offered again.
             () => {
               setReview(null);
               lates.current++;
@@ -283,7 +281,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           const maybe = sentThis && msg !== reverted && msg !== SWAP_CANCELLED;
           if (maybe) setUnknownSymbol(leg.symbol);
           // The person left: the list above is gone with the page, so the notification has to say it all.
-          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') {
+          if (wallet.hasLeft()) {
             throw new LeftPageError(
               leftBasketText({
                 side: 'sell',
@@ -421,12 +419,14 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
             </p>
           )}
           <div className="basket-row">
+            <WalletStep on={busy !== null}>
             <button type="button" className="btn" onClick={oneSignature ? confirmBatch : confirm} disabled={busy !== null}>
               {label ?? `Sell ${n} stock${n === 1 ? '' : 's'}`}
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={busy !== null}>
               Cancel
             </button>
+            </WalletStep>
           </div>
         </div>
       )}

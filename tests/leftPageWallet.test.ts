@@ -10,7 +10,7 @@ const HASH = `0x${'ab'.repeat(32)}`;
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
   useRef: (v: unknown) => ({ current: v }),
-  useContext: () => null,
+  useContext: () => ({ lang: 'en' }),
   useState: (v: unknown) => [typeof v === 'function' ? (v as () => unknown)() : v, () => {}],
   useEffect: (fn: () => void | (() => void)) => {
     const off = fn();

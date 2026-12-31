@@ -12,7 +12,7 @@ import {
 // RainbowKit's Base Account wallet, wrapped so a page reload reconnects without opening a window.
 import { baseAccountWallet } from './baseAccountWallet';
 import { hadWalletConnection, markWallet } from './savedConnection';
-import { guardWalletConnect } from './walletRequests';
+import { followWalletConnect } from './walletAsk';
 import { fallback, http } from 'viem';
 import { base } from 'viem/chains';
 
@@ -123,8 +123,8 @@ export const wagmiConfig = getDefaultConfig({
   },
 });
 
-// Every request to a WalletConnect wallet goes through it (walletGuard.ts).
-if (typeof window !== 'undefined') guardWalletConnect(wagmiConfig);
+// What a WalletConnect wallet is asked to sign, for the trade's own button (walletAsk.ts).
+if (typeof window !== 'undefined') followWalletConnect(wagmiConfig.connectors ?? []);
 
 // wagmi's reconnect goes through 'connecting' or 'reconnecting' to 'connected', or to 'disconnected' if the wallet refused.
 wagmiConfig.subscribe(

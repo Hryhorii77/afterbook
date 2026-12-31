@@ -47,7 +47,7 @@ export function isDecline(e: unknown): boolean {
 }
 
 /** Whether the wallet certainly has nothing open from this error: a no, or an end before it was asked. */
-export const nothingOpen = (e: unknown) => e instanceof LeftPageError || isDecline(e) || ['left', 'held'].includes(walletStopOf(e)?.kind ?? '');
+export const nothingOpen = (e: unknown) => e instanceof LeftPageError || isDecline(e) || walletStopOf(e)?.kind === 'unsent';
 
 /** For any wallet step: one transaction may already be signed (an approval), this one was never asked for. */
 export const LEFT_PAGE = 'This panel was closed before this step, so your wallet wasn’t asked for it and it wasn’t sent. Any approval you already signed stays until it is used or revoked.';
@@ -56,11 +56,11 @@ export const LEFT_PAGE = 'This panel was closed before this step, so your wallet
 export const LEFT_REVOKE = 'This panel was closed before your wallet was asked, so nothing was sent and the router’s approval is unchanged. Try again to revoke it.';
 
 /** Whether the wallet has this transaction and may still sign it, though nobody waits for it here any more. */
-export const openInWallet = (e: unknown) => walletStopOf(e)?.requestId != null;
+export const openInWallet = (e: unknown) => ['stopped', 'expired'].includes(walletStopOf(e)?.kind ?? '');
 
 /** Why a basket run ended, for `leftBasketText`; null when it was the leaving itself. `what` is the step ("the approval", "NVDAc"). */
 export function stopReason(e: unknown, what: string): string | null {
-  if (e instanceof LeftPageError || walletStopOf(e)?.kind === 'left') return null;
+  if (e instanceof LeftPageError) return null;
   if (openInWallet(e)) return `Your wallet may still show the request for ${what}, and signing it there still sends it. If you already signed it, check your wallet’s activity`;
   const msg = walletStopOf(e)?.message ?? (e as { shortMessage?: string }).shortMessage ?? (e as Error).message ?? 'It failed';
   return isDecline(e) ? `You declined ${what} in your wallet` : msg;

@@ -43,7 +43,7 @@ import {
   type Rule,
   type RuleRun,
 } from '@/lib/agent/rules';
-import { known, liveIds, readStore, RULES_KEY, RUNS_CHANGED, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
+import { known, liveIds, readStore, RULES_KEY, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
 import { getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { costFigure, formatNextOpen, usd } from '@/lib/format';
@@ -53,7 +53,6 @@ import type { RebalancePlan } from '@/lib/agent/rebalancePlan';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { RebalanceRun, type RebalanceCheck } from './RebalanceRun';
 import { SwapPanel } from '../swap/SwapPanel';
-import { RuleRunContext } from '../swap/useSwapWallet';
 import { AUTO_PICK_HOLD } from '@/lib/agent/limits';
 import { SymbolTile } from '../ui/SymbolTile';
 import { EligibilityText } from '../ui/EligibilityText';
@@ -179,7 +178,6 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
       if (e.key === RULES_KEY || e.key === RUNS_KEY || e.key === null) reread();
     };
     window.addEventListener('storage', onStorage);
-    window.addEventListener(RUNS_CHANGED, reread);
     // Keep "today" right across midnight, and a check's age, while the page stays open.
     const id = setInterval(() => {
       setToday(localDayKey());
@@ -188,7 +186,6 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     return () => {
       clearInterval(id);
       window.removeEventListener('storage', onStorage);
-      window.removeEventListener(RUNS_CHANGED, reread);
     };
   }, []);
 
@@ -685,7 +682,6 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
 
           {rbCheck && rbRule && (
             <div ref={checkRef}>
-              <RuleRunContext.Provider value={rbCheck}>
               <RebalanceRun
                 check={rbCheck}
                 rule={rbRule}
@@ -699,7 +695,6 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                 onBusy={rbBusy(rbRule, rbCheck.slot)}
                 locked={rbActive !== null}
               />
-              </RuleRunContext.Provider>
             </div>
           )}
 
@@ -777,7 +772,6 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                         <EligibilityText />
                       </label>
                       {eligible ? (
-                        <RuleRunContext.Provider value={check}>
                         <SwapPanel
                           key={`${check.ruleId}-${check.slot}`}
                           stock={checkedStock}
@@ -792,7 +786,6 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                           // A run is saved as pending under its swap's hash before it is mined; a batch has none yet.
                           oneSignature={false}
                         />
-                        </RuleRunContext.Provider>
                       ) : (
                         <p className="geo-note">Tick the box above to review the buy.</p>
                       )}
@@ -855,7 +848,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                   </p>
                   {pendingRun && !pendingRun.hash && (
                     <p className="plan-hint">
-                      Your wallet sent something after you stopped waiting for this run’s buy, so the run is held and counts toward the cap. Check your
+                      Your wallet sent something after this page had stopped waiting for this run’s buy, so the run is held and counts toward the cap. Check your
                       wallet’s activity, then say what happened.
                     </p>
                   )}

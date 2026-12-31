@@ -1,0 +1,267 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createWalletAsk, LONG_AWAY_MS, OPEN_MS, walletLink, type WcProvider } from '../lib/wallet/walletAsk';
+import { ifSignedLate, walletStopOf } from '../lib/wallet/walletStop';
+
+const HASH = `0x${'ab'.repeat(32)}`;
+const approve = (amount: string) => `0x095ea7b3${'11'.repeat(32)}${amount.padStart(64, '0')}`;
+
+function events() {
+  const on = new Map<string, ((v: unknown) => void)[]>();
+  return { on: (e: string, fn: (v: unknown) => void) => void on.set(e, [...(on.get(e) ?? []), fn]), emit: (e: string, v?: unknown) => on.get(e)?.forEach((fn) => fn(v)) };
+}
+function setup({ onPhone = true, native = 'rabby://' as string | undefined } = {}) {
+  const relay = events();
+  const history = events();
+  const slow = { on: false, writes: [] as (() => void)[] };
+  const sent: { id: number; method: string; settle: (r: { value?: unknown; error?: unknown }) => void }[] = [];
+  let id = 0;
+  const session = { topic: 't', peer: { metadata: { name: 'Rabby Mobile', redirect: { native } } }, sessionConfig: {} as { disableDeepLink?: boolean }, namespaces: { eip155: { accounts: ['eip155:8453:0x1'] } } };
+  const restart = vi.fn(async () => {});
+  const client = {
+    request: async () => {},
+    session: { keys: ['t'], get: () => session, update: async (_: string, next: Partial<typeof session>) => void Object.assign(session, next) },
+    core: { relayer: { events: relay, connected: true, restartTransport: restart, reconnectInProgress: true }, history: { events: history } },
+  };
+  const provider = {
+    session,
+    accounts: ['0x1'],
+    signer: { client },
+    request: ({ method, params }: { method: string; params?: unknown }) =>
+      new Promise((resolve, reject) => {
+        const mine = ++id;
+        const write = () => history.emit('history_created', { id: mine, request: { method: 'wc_sessionRequest', params: { request: { method, params } } } });
+        sent.push({ id: mine, method, settle: (r) => ('error' in r ? reject(r.error) : resolve(r.value)) });
+        if (slow.on) slow.writes.push(write);
+        else write();
+      }),
+  };
+  let hidden = false;
+  let change = () => {};
+  const opened: string[] = [];
+  const asks = createWalletAsk({ onPhone, hidden: () => hidden, onChange: (fn) => void (change = fn), open: (url) => void opened.push(url) });
+  asks.follow(provider as unknown as WcProvider);
+  const request = (method: string, params?: unknown) => (provider as unknown as WcProvider).request({ method, params });
+  return {
+    asks, slow, session, provider, sent, opened, restart, client, relay, history, request,
+    trade: (data = '0xe21fd0e9') => request('eth_sendTransaction', [{ data }]),
+    taken: (n: number) => relay.emit('relayer_publish', { tag: 1108, tvf: { correlationId: n } }),
+    away: (ms: number) => {
+      hidden = true;
+      change();
+      vi.advanceTimersByTime(ms);
+      hidden = false;
+      change();
+    },
+    hide: (h: boolean) => void (hidden = h),
+  };
+}
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe('what a WalletConnect wallet is asked to sign', () => {
+  it('opens the wallet once, even when the relay never confirms', async () => {
+    const s = setup();
+    void s.trade();
+    await flush();
+    expect(s.opened).toEqual([]);
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect(s.opened).toEqual(['rabby://wc?requestId=1&sessionTopic=t']);
+    s.taken(1);
+    expect(s.opened).toHaveLength(1);
+  });
+  it('opens it at once when the relay has the request, for the second signature too', async () => {
+    const s = setup();
+    const first = s.trade(approve('5'));
+    await flush();
+    s.taken(1);
+    expect(s.opened).toHaveLength(1);
+    s.sent[0].settle({ value: HASH });
+    expect(await first).toBe(HASH);
+    void s.trade();
+    await flush();
+    s.taken(2);
+    expect(s.opened).toHaveLength(2);
+  });
+  it('names the wallet and what it is asked for', async () => {
+    const s = setup();
+    void s.trade(approve('5'));
+    expect(s.asks.shown()).toMatchObject({ kind: 'approve', wallet: 'Rabby', canOpen: true });
+    void s.trade(approve('0'));
+    expect(s.asks.shown()).toMatchObject({ kind: 'revoke' });
+    void s.trade();
+    expect(s.asks.shown()).toMatchObject({ kind: 'trade' });
+    void s.request('personal_sign', ['0x', '0x']);
+    expect(s.asks.shown()).toMatchObject({ kind: 'other' });
+  });
+  it('opens nothing for a quiet question, and leaves it alone', async () => {
+    const s = setup();
+    void s.request('wallet_getCapabilities');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(s.opened).toEqual([]);
+    expect(s.asks.shown()).toBeNull();
+    await (s.client.request as (a: { topic: string }) => Promise<void>)({ topic: 't' });
+    expect(s.client.session.get().sessionConfig.disableDeepLink).toBe(true);
+  });
+  it('has nothing to open on a computer', async () => {
+    const s = setup({ onPhone: false });
+    void s.trade();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(s.asks.shown()).toMatchObject({ canOpen: false });
+    expect(s.opened).toEqual([]);
+  });
+  it('lets the wallet say no', async () => {
+    const s = setup();
+    const p = s.trade().catch((e) => e);
+    await flush();
+    s.history.emit('history_updated', { id: 1, response: { error: { code: 5000 } } });
+    const no = { code: 5000, message: 'User rejected.' };
+    s.sent[0].settle({ error: no });
+    expect(await p).toBe(no);
+    expect(s.asks.shown()).toBeNull();
+  });
+  it('Cancel ends the wait, renews a connection that took nothing, and still tells a late signature', async () => {
+    const s = setup();
+    const p = s.trade().catch((e) => e);
+    await flush();
+    s.asks.shown()!.cancel();
+    const e = await p;
+    expect(walletStopOf(e)).toMatchObject({ kind: 'stopped', asked: 'trade' });
+    expect(s.restart).toHaveBeenCalledTimes(1);
+    expect(s.asks.shown()).toBeNull();
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect(s.opened).toEqual([]); // cancelled before it opened: it stays closed
+    const late = vi.fn();
+    ifSignedLate(e, late);
+    s.history.emit('history_updated', { id: 1, response: { result: HASH } });
+    await flush();
+    expect(late).toHaveBeenCalledWith(HASH);
+  });
+  it('doesn’t touch a connection that took the request, and says nothing late about a signature that moves nothing', async () => {
+    const s = setup();
+    const p = s.request('personal_sign', ['0x', '0x']).catch((e) => e);
+    await flush();
+    s.taken(1);
+    s.asks.shown()!.cancel();
+    expect(walletStopOf(await p)?.late).toBeNull();
+    expect(s.restart).not.toHaveBeenCalled();
+  });
+  it('a cancelled request never stands in the way of the next one', async () => {
+    const s = setup();
+    const first = s.trade().catch((e) => e);
+    await flush();
+    s.asks.shown()!.cancel();
+    await first;
+    const second = s.trade();
+    await flush();
+    s.history.emit('history_updated', { id: 2, response: { result: HASH } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await second).toBe(HASH);
+  });
+  it('says the wallet may still sign what the library gave up on', async () => {
+    const s = setup();
+    const p = s.trade().catch((e) => e);
+    await flush();
+    s.sent[0].settle({ error: new Error('Request expired. Please try again.') });
+    expect(walletStopOf(await p)?.kind).toBe('expired');
+  });
+  it('keeps waiting when only the relay’s confirmation is missing', async () => {
+    const s = setup();
+    const p = s.trade().catch((e) => e);
+    await flush();
+    s.sent[0].settle({ error: new Error('Failed to publish payload, please try again. id:1 tag:1108') });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.asks.shown()).not.toBeNull();
+    s.history.emit('history_updated', { id: 1, response: { result: HASH } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await p).toBe(HASH);
+  });
+  it('never takes a new request for one cancelled before it was written down', async () => {
+    const s = setup();
+    s.slow.on = true;
+    const first = s.trade().catch((e) => e);
+    await flush();
+    s.asks.shown()!.cancel();
+    const late = vi.fn();
+    ifSignedLate(await first, late);
+    await flush(); // the renewal Cancel started
+    const second = s.trade();
+    await flush();
+    s.slow.writes[1](); // the second is written down first
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect(s.opened).toEqual(['rabby://wc?requestId=2&sessionTopic=t']);
+    s.slow.writes[0]();
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect(s.opened).toHaveLength(1);
+    s.history.emit('history_updated', { id: 2, response: { result: HASH } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await second).toBe(HASH);
+    expect(late).not.toHaveBeenCalled();
+  });
+  it.each(['page', 'account', 'announced account'])('sends nothing when the %s changed while the connection was renewed', async (what) => {
+    const s = setup();
+    let done = () => {};
+    s.restart.mockImplementation(() => new Promise<void>((r) => (done = r)));
+    s.away(LONG_AWAY_MS);
+    const p = s.trade().catch((e) => e);
+    await flush();
+    if (what === 'page') s.asks.hide();
+    else if (what === 'announced account') s.provider.accounts = ['0x2'];
+    else s.session.namespaces = { eip155: { accounts: ['eip155:8453:0x2'] } };
+    done();
+    await flush();
+    expect(walletStopOf(await p)?.kind).toBe('unsent');
+    expect(s.sent).toHaveLength(0);
+  });
+  it('goes with its panel, and doesn’t open the wallet after that', async () => {
+    const s = setup();
+    const p = s.trade();
+    await flush();
+    s.asks.hide();
+    expect(s.asks.shown()).toBeNull();
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect(s.opened).toEqual([]);
+    s.sent[0].settle({ value: HASH });
+    expect(await p).toBe(HASH);
+  });
+  it('renews the connection only after a long break, and never while the wallet is asked', async () => {
+    const s = setup();
+    s.away(60_000);
+    expect(s.restart).not.toHaveBeenCalled();
+    s.away(LONG_AWAY_MS);
+    expect(s.restart).toHaveBeenCalledTimes(1);
+    await flush();
+    void s.trade();
+    await flush();
+    s.away(LONG_AWAY_MS);
+    expect(s.restart).toHaveBeenCalledTimes(1);
+  });
+  it('leaves a closed connection to the library, which opens it again itself', () => {
+    const s = setup();
+    s.client.core.relayer.connected = false;
+    s.away(LONG_AWAY_MS);
+    expect(s.restart).not.toHaveBeenCalled();
+  });
+  it('keeps the library listening after a restart', () => {
+    const s = setup();
+    s.relay.emit('relayer_connect');
+    expect(s.client.core.relayer.reconnectInProgress).toBe(false);
+  });
+  it('shows nothing for a network switch the library does by itself', () => {
+    const s = setup();
+    s.slow.on = true;
+    void s.request('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+    expect(s.asks.shown()).toBeNull();
+  });
+  it('opens the wallet for a network switch it has to approve', async () => {
+    const s = setup();
+    void s.request('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect(s.asks.shown()).not.toBeNull();
+    expect(s.opened).toHaveLength(1);
+  });
+  it('never opens a dangerous address', () => {
+    for (const href of ['javascript:alert(1)', 'data:text/html,x', 'not a link']) expect(walletLink({ topic: 't' }, 1, true, JSON.stringify({ href }))).toBeNull();
+  });
+});

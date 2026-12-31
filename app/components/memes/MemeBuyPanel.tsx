@@ -11,6 +11,7 @@ import { buildSwap, parseAmount, useBusySignal, useLiveQuote, useReviewedSwap, u
 import { GetUsdcGuide } from '../swap/GetUsdcGuide';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
+import { WalletStep } from '../swap/WalletStep';
 
 // Buy an allowlisted meme with USDC or the stock token its pool is priced in, from the visitor's own
 // wallet, routed by KyberSwap. Same rules as SwapPanel: the server (lib/swap/memeSwap.ts + lib/swap/swap.ts)
@@ -37,7 +38,7 @@ export function MemeBuyPanel({ meme, stock, onBusy }: { meme: { address: `0x${st
   const amountKey = amountIn?.toString() ?? '';
   const { quote, quoteError, clearQuote } = useLiveQuote(amountKey ? `/api/swap/quote?meme=${meme.address}&payWith=${inToken.param}&amountIn=${amountKey}` : null);
 
-  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, hasLeft } = useReviewedSwap({
+  const { address, busy, step, error, review, setReview, done, setDone, startReview, confirm, reset, hasLeft } = useReviewedSwap({
     build: async () => {
       const tx = await buildSwap({ meme: meme.address, payWith: inToken.param, payToken: inToken.address, amountIn: amountKey, account: address, slippageBps });
       // The server already checked the calldata; this also checks that it is this buy.
@@ -197,12 +198,14 @@ export function MemeBuyPanel({ meme, stock, onBusy }: { meme: { address: `0x${st
             Your wallet may first ask to approve exactly {fmt(review.quote.amountIn, inToken.decimals)} {inToken.symbol} for this router, then the buy. {NETWORK_FEE_NOTE}
           </p>
           <div className="basket-row">
+            <WalletStep on={busy !== null} step={step}>
             <button type="button" className="btn" onClick={confirm} disabled={busy !== null}>
               {busy ? busyLabel[busy] : `Buy ${meme.symbol}`}
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={busy !== null}>
               Cancel
             </button>
+            </WalletStep>
           </div>
         </div>
       )}

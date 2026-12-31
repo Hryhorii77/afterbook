@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { GeoInfo } from '@/lib/server/geo';
 import { AaveLendPanel, type AaveLendProps } from './AaveLendPanel';
+import { useOtherWorking } from './oneAtATime';
 import { EligibilityText } from '../ui/EligibilityText';
 
 // The /borrow page's in-app lending: the same gates as trading and borrowing (a non-US region and the
@@ -10,6 +11,7 @@ import { EligibilityText } from '../ui/EligibilityText';
 export function AaveLendSection({ geo, ...props }: AaveLendProps & { geo: GeoInfo }) {
   const [eligible, setEligible] = useState(false);
   const [busy, setBusy] = useState(false);
+  const other = useOtherWorking('lend', busy);
   // A link from another page (the home card) navigates client-side while a loading placeholder is up, so
   // the browser's own jump to #lend-here finds nothing; scroll here once mounted.
   useEffect(() => {
@@ -24,11 +26,11 @@ export function AaveLendSection({ geo, ...props }: AaveLendProps & { geo: GeoInf
         never holds your USDC; it sends Aave&apos;s own contract calls for you to sign.
       </p>
       <label className="eligibility">
-        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={busy} />
+        <input type="checkbox" checked={eligible} onChange={(e) => setEligible(e.target.checked)} disabled={busy || other} />
         <EligibilityText action="lend USDC in Aave" extra="I can lose part of what I lend and may have to wait to withdraw" />
       </label>
       {unlocked ? (
-        <AaveLendPanel {...props} onBusy={setBusy} />
+        <AaveLendPanel {...props} onBusy={setBusy} locked={other} />
       ) : (
         <p className={geo.nonUs === true ? 'geo-note' : 'geo-note geo-note-blocked'}>
           {geo.nonUs === true
