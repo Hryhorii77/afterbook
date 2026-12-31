@@ -1,5 +1,5 @@
 // Transactions asked of a WalletConnect wallet and not answered yet, kept in this browser: the wallet can still sign one after a
-// reload, "Cancel" or a new connection, and it is then told, written down, and stops the next one once (walletGuard.ts).
+// reload, "Stop waiting" or a new connection, and it is then told, written down, and stops the next one once (walletGuard.ts).
 
 import type { RunOf } from '@/lib/agent/ruleStore';
 
@@ -16,6 +16,8 @@ export interface OpenRequest {
   batch?: true;
   /** Only lets the router take a token: signed late, it changes nothing about the next trade. */
   approval?: true;
+  /** An approval of nothing (Portfolio's Revoke): signed late it is told, since it is what the person wanted done. */
+  revoke?: true;
   /** The stock rule's run it buys for. */
   run?: RunOf;
   /** The wallet signed it after nobody waited any more. Kept until the next transaction, which is stopped once because of it. */

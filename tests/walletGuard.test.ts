@@ -228,6 +228,27 @@ describe('a dead session', () => {
     expect(r.guard.shown()).toBeNull();
     expect(r.w.asked).toHaveLength(0);
   });
+  it('never opens the connect window for a page that was left, or for a request that waited too long', async () => {
+    const r = setup();
+    r.w.relayUp = false;
+    r.w.onRestart = () => { r.walletEnds(); r.w.path = '/simple/AAPLc'; };
+    const gone = send(r);
+    await pass(ACK_MS * 2 + RESTART_MS);
+    expect(stopKind(gone.error)).toBe('left');
+    expect(r.w.connects).toBe(0);
+    const q = setup();
+    send(q);
+    const queued = send(q);
+    await pass(60_000);
+    q.w.asked[0].answer({ result: HASH });
+    q.walletEnds();
+    await pass();
+    expect(stopKind(queued.error)).toBe('settled');
+    expect(q.w.connects).toBe(0);
+    send(q); // a fresh tap does
+    await pass();
+    expect(q.w.connects).toBe(1);
+  });
   it('is found in what the relay kept while the page was away', async () => {
     const r = setup();
     await r.connector.getProvider();
@@ -259,7 +280,6 @@ describe('a dead session', () => {
     await pass(ACK_MS + RESTART_MS);
     expect(dead.w.asked).toHaveLength(1); // the library keeps trying to deliver it
     expect(dead.w.opened).toEqual([]);
-    await pass(UNSEEN_MS);
     expect(dead.guard.shown()?.step).toBe('unseen');
   });
   it('can be cancelled while the connection is being renewed, with nothing sent', async () => {
@@ -354,13 +374,29 @@ describe('an earlier request', () => {
   });
   it('signed late as an approval, doesn\u2019t stop the trade it was for', async () => {
     const r = setup();
-    send(r, { ...TX, params: [{ ...TX.params[0], data: `0x095ea7b3${'0'.repeat(128)}` }] });
+    send(r, { ...TX, params: [{ ...TX.params[0], data: `0x095ea7b3${'0'.repeat(127)}1` }] });
     await pass(UNSEEN_MS);
     r.guard.choose('stop');
     await pass();
     expect(openRequestsOf(ACCOUNT)).toMatchObject([{ approval: true }]);
+    expect(openRequestsOf(ACCOUNT)[0].revoke).toBeUndefined();
     r.w.asked[0].answer({ result: HASH });
     await pass();
+    send(r);
+    await pass();
+    expect(r.w.asked).toHaveLength(2);
+  });
+  it('signed late as a revoke, is told as one and stops nothing', async () => {
+    const r = setup();
+    const late: LateAnswer[] = [];
+    r.guard.onLate((l) => late.push(l));
+    send(r, { ...TX, params: [{ ...TX.params[0], data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [ACCOUNT, 0n] }) + BUILDER_CODE_SUFFIX.slice(2) }] });
+    await pass(UNSEEN_MS);
+    r.guard.choose('stop');
+    await pass();
+    r.w.asked[0].answer({ result: HASH });
+    await pass();
+    expect(late).toMatchObject([{ revoke: true, hash: HASH }]);
     send(r);
     await pass();
     expect(r.w.asked).toHaveLength(2);

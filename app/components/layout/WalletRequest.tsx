@@ -21,12 +21,14 @@ export function WalletRequest() {
   const text = t.walletRequest;
   const { notify } = useNotify();
 
-  // Signed in the wallet after "Cancel" or a reload: it is the person's money, so it is told and reaches History.
+  // Signed in the wallet after "Stop waiting" or a reload: it is the person's money, so it is told and reaches History.
   useEffect(
     () =>
       walletGuard.onLate((late) => {
+        const href = late.hash ? { href: `https://basescan.org/tx/${late.hash}` } : {};
+        if (late.revoke) return void notify({ kind: 'tx', tone: 'info', title: text.lateRevokeTitle, body: text.lateRevokeBody, stay: true, ...href });
         if (late.approval) return; // it only lets the trade go ahead: nothing was bought or sold
-        notify({ kind: 'tx', tone: 'info', title: text.lateTitle, body: text.lateBody, stay: true, ...(late.hash ? { href: `https://basescan.org/tx/${late.hash}` } : {}) });
+        notify({ kind: 'tx', tone: 'info', title: text.lateTitle, body: text.lateBody, stay: true, ...href });
         if (!late.hash || late.to?.toLowerCase() !== KYBER_ROUTER.toLowerCase()) return;
         swapSent({ id: late.hash, kind: 'tx', wallet: late.account, at: Date.now(), ...(late.unlisted ? { unlisted: true as const } : {}) });
         void logSwapHash(late.hash, late.unlisted ? null : late.account);

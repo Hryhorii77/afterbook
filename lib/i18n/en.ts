@@ -280,9 +280,11 @@ export const en = {
     oldNote: 'If an old request shows up there later, reject it.',
     open: (name: string) => (name ? `Open ${name}` : 'Open wallet'),
     again: 'Connect again',
-    stop: 'Cancel',
+    stop: 'Stop waiting',
     lateTitle: 'An earlier request was signed',
     lateBody: 'Your wallet sent it after you stopped waiting for it here. Check it before trading again.',
+    lateRevokeTitle: 'Your revoke was signed',
+    lateRevokeBody: 'Your wallet sent it after you stopped waiting for it here. Portfolio shows whether the permission is gone.',
   },
   priceSource: {
     title: 'Where is this price from?',

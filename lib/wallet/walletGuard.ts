@@ -9,11 +9,11 @@
 // - keeps the library listening: after a restart it never subscribed again from the second one on, so it could send but heard no
 //   answer (`listening` below);
 // - coming back to the page: a fresh relay connection, which also brings what the wallet said meanwhile. Quiet: no wallet opens;
-// - before a request: the relay must take a ping, else the connection is renewed once, and then the request goes out. A session that
-//   ended opens the connect window at once;
+// - before a request: the relay must take a ping, else the connection is renewed once, and then the request goes out; when even that
+//   didn't help, the bar offers "Connect again" at once. A session that ended opens the connect window at once, for a fresh tap only;
 // - the wallet opens only once the relay has the request, and a button does the same, since Safari can block it without a tap;
-// - one small bar while waiting: open the wallet, or cancel. No answer after coming back, or for 20 seconds: also "Connect again".
-//   A tap beside it only puts it away: nothing but "Cancel" ends a request;
+// - one small bar while waiting: open the wallet, or stop waiting. No answer after coming back, or for 20 seconds: also "Connect again".
+//   A tap beside it only puts it away: nothing but "Stop waiting" ends a request;
 // - nothing is asked about an earlier request. One signed late is told, and stops the next transaction once (an approval doesn't);
 // - after a new connection the person confirms once more, on numbers of now ('settled', 'reconnected');
 // - the bar belongs to the panel that asked: once that is gone (Back, a swipe, another page), a request that never reached the wallet
@@ -116,6 +116,8 @@ const MONEY = new Set(['eth_sendTransaction', 'wallet_sendTransaction', 'wallet_
 /** What viem and wagmi ask right after a refusal. */
 const FOLLOW_UPS = new Set(['wallet_sendTransaction', 'wallet_addEthereumChain']);
 const APPROVE = '0x095ea7b3';
+/** approve(spender, 0): takes a permission away. */
+const REVOKE = /^0x095ea7b3[0-9a-f]{64}0{64}/;
 /** Only what the person has to answer in the wallet; reads and quiet questions pass. */
 const ASKS = /^(eth_send|eth_sign|personal_sign$|wallet_(send|addEthereumChain|watchAsset|grant|request))/;
 
@@ -181,7 +183,7 @@ export function createWalletGuard(deps: GuardDeps) {
     let windowOpen = false;
     let cancelled = false;
     /** The transaction being asked for now: its id is known once the library writes it down, just before sending. */
-    let active: { method: string; account: string; to?: string; approval?: true; id: number | null; unlisted?: true; run?: RunOf; answered: boolean; onAnswered: (r: { value: unknown } | { error: unknown }) => void; onNoted: () => void; onAccepted: () => void } | null = null;
+    let active: { method: string; account: string; to?: string; approval?: true; revoke?: boolean; id: number | null; unlisted?: true; run?: RunOf; answered: boolean; onAnswered: (r: { value: unknown } | { error: unknown }) => void; onNoted: () => void; onAccepted: () => void } | null = null;
 
     const alive = () => {
       const s = provider.session;
@@ -228,12 +230,12 @@ export function createWalletGuard(deps: GuardDeps) {
       stop();
       return ok;
     };
-    /** The connection is as good as it gets: the ping went through, or it was renewed once. */
+    /** The connection is as good as it gets: the ping went through, or it was renewed once. False when the relay still takes nothing. */
     const ready = async (onPong: () => void) => {
       if (refreshing) await refreshing;
-      if (!alive() || (await relayTakes(onPong))) return;
+      if (!alive() || (await relayTakes(onPong))) return true;
       await refresh();
-      if (alive()) await relayTakes(onPong); // also time for the relay to say that the wallet ended the session
+      return !alive() || relayTakes(onPong); // also time for the relay to say that the wallet ended the session
     };
 
     // The library would open the wallet itself, too early.
@@ -268,7 +270,7 @@ export function createWalletGuard(deps: GuardDeps) {
       if (!active || active.id !== null || r.request?.method !== 'wc_sessionRequest' || r.request.params?.request?.method !== active.method) return;
       active.id = r.id;
       // Before it is sent: from here on the wallet may have it.
-      if (MONEY.has(active.method)) noteOpen({ id: r.id, account: active.account, at: Date.now(), to: active.to, ...(active.approval ? { approval: true as const } : {}), ...(active.unlisted ? { unlisted: true as const } : {}), ...(active.method === 'wallet_sendCalls' ? { batch: true as const } : {}), ...(active.run ? { run: active.run } : {}) });
+      if (MONEY.has(active.method)) noteOpen({ id: r.id, account: active.account, at: Date.now(), to: active.to, ...(active.approval ? { approval: true as const } : {}), ...(active.revoke ? { revoke: true as const } : {}), ...(active.unlisted ? { unlisted: true as const } : {}), ...(active.method === 'wallet_sendCalls' ? { batch: true as const } : {}), ...(active.run ? { run: active.run } : {}) });
       active.onNoted();
     }) as Fn);
     const onAnswer = ((r: HistoryRecord) => {
@@ -378,15 +380,12 @@ export function createWalletGuard(deps: GuardDeps) {
 
       // One the person stopped waiting for is still being given up, or its window is still open.
       if (connecting && (await ask(waiting('connecting'), connecting)) === 'stop') throw stopped();
-      const reaching = ready(onPong);
+      const reaching = ready(onPong).catch(() => false);
       if (!(await inTime(reaching, ACK_MS)) && (await ask(waiting('reaching'), reaching)) === 'stop') throw stopped();
-      if (!alive()) {
-        if (await connectAgain()) throw new WalletStopError('reconnected');
-        throw stopped();
-      }
-      if (money) stopForLate(account);
+      const taken = await reaching;
 
-      // Right before sending, with nothing awaited after it. The page moved on, or this waited behind another request:
+      // From here to sending nothing is awaited. The page moved on, or this waited behind another request: neither the connect window
+      // nor the wallet may open for a tap that old.
       if (me.gone()) {
         renew();
         throw stopped();
@@ -396,11 +395,12 @@ export function createWalletGuard(deps: GuardDeps) {
         renew();
         throw new WalletStopError('settled');
       }
-      // The wallet may have been connected with another account meanwhile: it must never sign what was built for this one.
       if (!alive()) {
-        renew();
-        throw new WalletStopError('settled');
+        if (await connectAgain()) throw new WalletStopError('reconnected');
+        throw stopped();
       }
+      if (money) stopForLate(account);
+      // The wallet may have been connected with another account meanwhile: it must never sign what was built for this one.
       if (named && !signsFor(named)) {
         adopt();
         renew();
@@ -413,6 +413,7 @@ export function createWalletGuard(deps: GuardDeps) {
       let wake = () => {};
       let watch: ReturnType<typeof setTimeout> | undefined;
       let next: WaitStep = 'sent';
+      const data = params?.data?.toLowerCase();
       const to = (step: WaitStep, ms: number) => {
         clearTimeout(watch);
         watch = setTimeout(() => {
@@ -423,8 +424,11 @@ export function createWalletGuard(deps: GuardDeps) {
       let heardIt = (_: { value: unknown } | { error: unknown }) => {};
       const heardAnswer = new Promise<{ value: unknown } | { error: unknown }>((resolve) => (heardIt = resolve));
       active = {
-        method: args.method, account, to: params?.to, approval: params?.data?.toLowerCase().startsWith(APPROVE) ? true : undefined, id: null, unlisted: asking?.unlisted, run: asking?.run, answered: false, onAnswered: (r) => heardIt(r),
-        onNoted: () => wake(),
+        method: args.method, account, to: params?.to, approval: data?.startsWith(APPROVE) || undefined, revoke: !!data && REVOKE.test(data), id: null, unlisted: asking?.unlisted, run: asking?.run, answered: false, onAnswered: (r) => heardIt(r),
+        onNoted: () => {
+          if (!taken && !accepted) next = 'unseen'; // no use in 20 more seconds: "Connect again" is on offer now
+          wake();
+        },
         onAccepted: () => {
           if (accepted) return;
           accepted = true;
@@ -486,7 +490,7 @@ export function createWalletGuard(deps: GuardDeps) {
           const until = Promise.race([answer, changed]);
           let choice: WaitChoice | null = null;
           if (step === 'sent' && !accepted) {
-            // The relay is slow to take it: a bar with Cancel, never a locked page that says nothing. Only once it is written down
+            // The relay is slow to take it: a bar with "Stop waiting", never a locked page that says nothing. Only once it is written down
             // (that wakes this loop): one given up before that couldn't be told when signed late.
             if (mine.id === null) await until;
             else if (!(await inTime(until, ACK_MS))) choice = await ask(waiting('reaching'), until);
@@ -650,7 +654,7 @@ export function createWalletGuard(deps: GuardDeps) {
     },
     /** A tap beside the bar puts it away and ends nothing: it comes back if the wallet stays quiet. */
     dismiss: () => {
-      if (shown?.step === 'connecting') return; // over in seconds, and it has its own Cancel
+      if (shown?.step === 'connecting') return; // over in seconds, and it has its own "Stop waiting"
       if (shown?.step === 'unseen') now?.aside();
       show(null);
     },

@@ -95,7 +95,7 @@ export function BasketBuyPanel({
   onRunSent?: (totalUsd: number, hash: Hex) => void;
   /** The run ended with at least one swap mined: what was paid (a swap sent but not known to have failed
    *  counts), every hash, and the stocks not bought. Also called after a one-signature batch succeeds. */
-  /** `late`: the last swap was signed after "Cancel" and isn't known to be mined; `paidUsd` counts it, `hashes` doesn't. */
+  /** `late`: the last swap was signed after "Stop waiting" and isn't known to be mined; `paidUsd` counts it, `hashes` doesn't. */
   onRunDone?: (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => void;
   /** The run's first swap was mined and reverted, or cancelled in the wallet: nothing was bought. */
   onRunNothing?: (firstSwap: Hex) => void;
@@ -132,7 +132,7 @@ export function BasketBuyPanel({
   const [approvedFor, setApprovedFor] = useState<BasketLegAmount[] | null>(null);
   /** The one stock whose swap was sent with an outcome that couldn't be read (one swap at a time): never told as not bought. */
   const [unknownSymbol, setUnknownSymbol] = useState<string | null>(null);
-  /** Stocks signed after "Cancel": never offered as the rest while this panel is open, only in the whole basket. */
+  /** Stocks signed after "Stop waiting": never offered as the rest while this panel is open, only in the whole basket. */
   const [late, setLate] = useState<string[]>([]);
   /** How many late answers came in: a review being prepared meanwhile is dropped. */
   const lates = useRef(0);
@@ -228,7 +228,7 @@ export function BasketBuyPanel({
           signed = true;
           setBusy('confirm-batch');
         }, () => {
-          // Signed after "Cancel": it may have bought the basket, so this one isn't offered again.
+          // Signed after "Stop waiting": it may have bought the basket, so this one isn't offered again.
           lates.current++;
           setMaybeSent(true);
           setReview(null);
@@ -346,7 +346,7 @@ export function BasketBuyPanel({
               }
             },
             approvalBlock,
-            // Signed after "Cancel": counted as bought, as any swap whose outcome isn't known.
+            // Signed after "Stop waiting": counted as bought, as any swap whose outcome isn't known.
             (h) => {
               setReview(null);
               setMaybeSent(true);

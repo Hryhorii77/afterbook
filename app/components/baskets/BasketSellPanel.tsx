@@ -74,7 +74,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   const [approvedLeft, setApprovedLeft] = useState<BasketLegAmount | null>(null);
   /** The one stock whose swap was sent with an outcome that couldn't be read (one swap at a time): never told as not sold. */
   const [unknownSymbol, setUnknownSymbol] = useState<string | null>(null);
-  /** Stocks signed after "Cancel": never offered as the rest while this panel is open, only in the whole basket. */
+  /** Stocks signed after "Stop waiting": never offered as the rest while this panel is open, only in the whole basket. */
   const [late, setLate] = useState<string[]>([]);
   /** How many late answers came in: a review being prepared meanwhile is dropped. */
   const lates = useRef(0);
@@ -167,7 +167,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           signed = true;
           setBusy('confirm-batch');
         }, () => {
-          // Signed after "Cancel": it may be sold.
+          // Signed after "Stop waiting": it may be sold.
           lates.current++;
           setMaybeSent(true);
           setReview(null);
@@ -254,7 +254,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
               setBusy(`confirm-${i}`);
             },
             approvalBlock,
-            // Signed after "Cancel": it may be sold, so it isn't offered again.
+            // Signed after "Stop waiting": it may be sold, so it isn't offered again.
             () => {
               setReview(null);
               lates.current++;
