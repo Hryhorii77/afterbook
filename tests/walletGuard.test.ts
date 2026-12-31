@@ -272,6 +272,36 @@ describe('a dead session', () => {
     expect(stopKind(out.error)).toBe('stopped');
     expect(r.w.asked).toHaveLength(0);
   });
+  it('keeps a bar with Cancel up while the relay hasn\u2019t taken the request, and still tells a late signature', async () => {
+    const r = setup();
+    r.w.accepts = false;
+    const out = send(r);
+    await pass();
+    expect(r.w.asked).toHaveLength(1);
+    expect(r.guard.shown()).toBeNull();
+    await pass(ACK_MS);
+    expect(r.guard.shown()?.step).toBe('reaching');
+    expect(r.w.opened).toEqual([]);
+    r.guard.choose('stop');
+    await pass();
+    expect(stopKind(out.error)).toBe('stopped');
+    expect(r.guard.shown()).toBeNull();
+    expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
+    r.w.asked[0].answer({ result: HASH });
+    await pass();
+    expect(openRequestsOf(ACCOUNT)[0].went).toBeTruthy();
+  });
+  it('goes from that bar to the wallet once the relay takes it', async () => {
+    const r = setup();
+    r.w.accepts = false;
+    send(r);
+    await pass(ACK_MS);
+    expect(r.guard.shown()?.step).toBe('reaching');
+    (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: r.w.asked[0].id } });
+    await pass();
+    expect(r.w.opened).toHaveLength(1);
+    expect(r.guard.shown()?.step).toBe('sent');
+  });
   it('clears the library\u2019s stuck flag on every connection, so it subscribes again after each restart', async () => {
     const r = setup();
     await r.connector.getProvider();

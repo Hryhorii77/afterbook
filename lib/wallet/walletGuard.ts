@@ -485,8 +485,12 @@ export function createWalletGuard(deps: GuardDeps) {
           const step = next;
           const until = Promise.race([answer, changed]);
           let choice: WaitChoice | null = null;
-          if (step === 'sent' && !accepted) await until;
-          else choice = await ask(waiting(step), until);
+          if (step === 'sent' && !accepted) {
+            // The relay is slow to take it: a bar with Cancel, never a locked page that says nothing. Only once it is written down
+            // (that wakes this loop): one given up before that couldn't be told when signed late.
+            if (mine.id === null) await until;
+            else if (!(await inTime(until, ACK_MS))) choice = await ask(waiting('reaching'), until);
+          } else choice = await ask(waiting(step), until);
           if (choice === null) continue;
           if (choice === 'stop' || choice === 'again') {
             const connected = choice === 'again' ? await connectAgain() : null;
