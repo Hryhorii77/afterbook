@@ -114,7 +114,7 @@ export function BasketBuyPanel({
   const { notify } = useNotify();
   const wallet = useSwapWallet();
   const { address } = wallet;
-  const { busy, setBusy, error, run } = useTxRun({
+  const { busy, setBusy, error, run, whenIdle } = useTxRun({
     declined: 'Declined in your wallet. That step was not submitted.',
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
@@ -229,7 +229,7 @@ export function BasketBuyPanel({
           // Signed after Cancel: it may have bought the basket, so this one isn't offered again.
           lates.current++;
           setMaybeSent(true);
-          setReview(null);
+          whenIdle(() => setReview(null));
           onUnknown?.();
         });
         review.legs.forEach(({ plan: leg }, i) => {
@@ -245,7 +245,7 @@ export function BasketBuyPanel({
         // bought. Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], open: openInWallet(e) ? 'the basket' : null, reason: stopReason(e, 'the basket') }), undefined, openInWallet(e));
+          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], open: openInWallet(e) ? 'the basket' : null, reason: stopReason(e, 'the basket') }), undefined, openInWallet(e), e);
           throw e;
         }
         setProgress(review.legs.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -346,7 +346,7 @@ export function BasketBuyPanel({
             approvalBlock,
             // Signed after Cancel: counted as bought, as any swap whose outcome isn't known.
             (h) => {
-              setReview(null);
+              whenIdle(() => setReview(null));
               setMaybeSent(true);
               lates.current++;
               setLate((l) => [...l, leg.symbol]);
@@ -408,7 +408,7 @@ export function BasketBuyPanel({
               reason: maybe ? null : switched ? SWITCHED : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, leg.symbol),
               approved: open > BigInt(0) ? `${fmt(open, USDC.decimals, 2)} USDC${switched ? ' from the first account' : ''}` : null,
             });
-            throw switched ? new Error(text) : new LeftPageError(text, undefined, !maybe && openInWallet(e));
+            throw switched ? new Error(text) : new LeftPageError(text, undefined, !maybe && openInWallet(e), e);
           }
           throw e;
         }
@@ -478,9 +478,12 @@ export function BasketBuyPanel({
           Max
         </button>
         {!review && (
-          <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax || emptySymbols.length > 0}>
-            {label ?? 'Review'}
-          </button>
+          // The card can go while the wallet is asked (another account there): the way to open it or cancel must not.
+          <WalletStep on={busy !== null}>
+            <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax || emptySymbols.length > 0}>
+              {label ?? 'Review'}
+            </button>
+          </WalletStep>
         )}
       </div>
       {overBalance && <p className="geo-note">That is more USDC than your wallet holds on Base.</p>}

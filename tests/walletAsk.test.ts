@@ -199,6 +199,20 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     expect(await second).toBe(HASH);
     expect(late).not.toHaveBeenCalled();
   });
+  it('can’t be opened by a tap before the request is written down, and opens by itself after a renewal', async () => {
+    const s = setup();
+    let done = () => {};
+    s.restart.mockImplementation(() => new Promise<void>((r) => (done = r)));
+    s.away(LONG_AWAY_MS);
+    void s.trade();
+    await flush();
+    expect(s.asks.shown()).toMatchObject({ canOpen: false });
+    done();
+    await flush();
+    expect(s.asks.shown()).toMatchObject({ canOpen: true });
+    await vi.advanceTimersByTimeAsync(OPEN_MS);
+    expect(s.opened).toEqual(['rabby://wc?requestId=1&sessionTopic=t']);
+  });
   it.each(['page', 'account', 'announced account'])('sends nothing when the %s changed while the connection was renewed', async (what) => {
     const s = setup();
     let done = () => {};

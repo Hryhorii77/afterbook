@@ -140,9 +140,12 @@ export function MemeBuyPanel({ meme, stock, onBusy }: { meme: { address: `0x${st
           Max
         </button>
         {!review && (
-          <button type="button" className="btn" onClick={startReview} disabled={busy !== null || !amountIn || overBalance || !quote}>
-            {busy ? busyLabel[busy] : 'Review'}
-          </button>
+          // The card can go while the wallet is asked (another account there): the way to open it or cancel must not.
+          <WalletStep on={busy !== null} step={step}>
+            <button type="button" className="btn" onClick={startReview} disabled={busy !== null || !amountIn || overBalance || !quote}>
+              {busy ? busyLabel[busy] : 'Review'}
+            </button>
+          </WalletStep>
         )}
       </div>
       {overBalance && <p className="geo-note">That is more {inToken.symbol} than your wallet holds on Base.</p>}

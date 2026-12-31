@@ -98,6 +98,7 @@ interface Call {
   taken: boolean;
   answered: boolean;
   onAnswer(r: Answer): void;
+  canOpen(): boolean;
   openOnce(): void;
   ask: WalletAsk;
 }
@@ -154,6 +155,7 @@ export function createWalletAsk(page: AskPage) {
       if (!call) return;
       call.id = r.id;
       call.shown = !call.gone; // a switch too: this one the wallet has to approve
+      call.ask = { ...call.ask, canOpen: call.canOpen() }; // a new object, so the button hears of it
       setTimeout(call.openOnce, OPEN_MS);
       tell();
     });
@@ -204,6 +206,7 @@ export function createWalletAsk(page: AskPage) {
           drop();
           answer(r);
         },
+        canOpen: () => link(call.id) !== null,
         openOnce: () => {
           if (opened || !call.shown || call.answered || page.hidden()) return;
           opened = true;
@@ -212,7 +215,7 @@ export function createWalletAsk(page: AskPage) {
         ask: {
           kind,
           wallet: provider.session?.peer?.metadata?.name?.trim().replace(/ (mobile|wallet)$/i, '') ?? '',
-          canOpen: link(null) !== null,
+          canOpen: false, // not before the request is written down: the wallet would open with nothing to sign
           open: () => {
             opened = true;
             open();

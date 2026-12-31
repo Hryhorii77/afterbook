@@ -515,6 +515,8 @@ export function useTxRun(texts: RunTexts) {
     };
   }, []);
 
+  const waiting = useRef<(() => void)[]>([]);
+
   const run = async (label: string, fn: () => Promise<void>) => {
     if (running.current) return;
     running.current = true;
@@ -525,16 +527,17 @@ export function useTxRun(texts: RunTexts) {
       await fn();
     } catch (e) {
       const stopped = walletStopOf(e);
-      const msg = stopped?.message ?? (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? 'failed';
       const left = e instanceof LeftPageError;
+      const msg = stopped?.message ?? (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? 'failed';
       // The error line went with the panel: this notification is all the person has, so it waits for them.
       const stay = gone.current && label !== 'review';
       const declined = isDecline(e);
       setError(declined ? texts.declined : msg);
       // Signed after all: it is the person's money, so it is told. An approval alone bought and sold nothing.
-      if (stopped && stopped.asked !== 'approve') {
-        const late = t.walletStep.late[stopped.asked === 'revoke' ? 'revoke' : 'trade'];
-        ifSignedLate(e, (hash) => notify({ kind: 'tx', tone: 'info', ...late, stay: true, ...(hash ? { href: `https://basescan.org/tx/${hash}` } : {}) }));
+      const asked = stopped ?? (left ? walletStopOf(e.from) : null);
+      if (asked && asked.asked !== 'approve') {
+        const late = t.walletStep.late[asked.asked === 'revoke' ? 'revoke' : 'trade'];
+        ifSignedLate(asked, (hash) => notify({ kind: 'tx', tone: 'info', ...late, stay: true, ...(hash ? { href: `https://basescan.org/tx/${hash}` } : {}) }));
       }
       // Cancelled here: the line in the panel says what is next.
       if (!stopped || stay) notify(
@@ -546,6 +549,7 @@ export function useTxRun(texts: RunTexts) {
       running.current = false;
       going.current = null;
       setBusy(null);
+      waiting.current.splice(0).forEach((fn) => fn());
     }
   };
 
@@ -554,7 +558,11 @@ export function useTxRun(texts: RunTexts) {
     going.current = null;
   };
 
-  return { busy, setBusy, error, setError, run, settled };
+  /** `fn` now, or once the run going on has ended: a request signed late takes its card away, but not from under a newer run, whose
+   *  card would otherwise stay after it and offer the same trade again. */
+  const whenIdle = (fn: () => void) => void (running.current ? waiting.current.push(fn) : fn());
+
+  return { busy, setBusy, error, setError, run, settled, whenIdle };
 }
 
 /** Live price preview for a single swap: debounced on typing, refreshed every 15 s. `path` is the
@@ -618,7 +626,7 @@ export function useReviewedSwap(opts: {
   oneSignature?: boolean;
 }) {
   const wallet = useSwapWallet();
-  const { busy, setBusy, error, setError, run } = useTxRun(opts.texts);
+  const { busy, setBusy, error, setError, run, whenIdle } = useTxRun(opts.texts);
   const [review, setReview] = useState<SwapTx | null>(null);
   const [reviewedAt, setReviewedAt] = useState(0);
   const [step, setStep] = useState<Step>(null);
@@ -677,7 +685,7 @@ export function useReviewedSwap(opts: {
 
   /** Signed after the person stopped waiting: written down like any other (a rule's run, a plan link's lock), and its card goes. */
   const signedLate = (tx: SwapTx) => (hash: Hex | null) => {
-    setReview(null);
+    whenIdle(() => setReview(null));
     opts.onSent?.(tx, hash, true);
     opts.onStarted?.(tx, true);
   };
@@ -753,7 +761,7 @@ export function useReviewedSwap(opts: {
       // Left after the approval, then the swap ended before it was sent (declined, the price moved): say the approval is open.
       const ended = (e: unknown) => {
         if (approvalDone && !sent && !wallet.hasLeft() && (e as Error).message === ACCOUNT_CHANGED) return new Error(ACCOUNT_CHANGED_AFTER_APPROVAL);
-        return approvalDone && !sent && wallet.hasLeft() && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e), undefined, openInWallet(e)) : e;
+        return approvalDone && !sent && wallet.hasLeft() && !(e instanceof LeftPageError) ? new LeftPageError(leftAfterApproval(e), undefined, openInWallet(e), e) : e;
       };
       try {
         if (stale) tx = await rebuildAgainst(review, approvalDone);

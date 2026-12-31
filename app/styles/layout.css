@@ -385,6 +385,9 @@
   font-weight: 700;
   cursor: pointer;
 }
+/* The switch, or what a WalletConnect wallet is asked for it (WalletStep.tsx). */
+.wallet-step { display: flex; flex-wrap: wrap; gap: 8px; }
+.wallet-step > button { flex: 1 1 auto; }
 .wallet-switch:disabled { opacity: 0.6; cursor: default; }
 .wallet-disconnect {
   display: flex;

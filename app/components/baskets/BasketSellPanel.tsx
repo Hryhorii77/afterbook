@@ -53,7 +53,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
   const { address } = useAccount();
   const { notify } = useNotify();
   const wallet = useSwapWallet();
-  const { busy, setBusy, error, run } = useTxRun({
+  const { busy, setBusy, error, run, whenIdle } = useTxRun({
     declined: 'Declined in your wallet. That step was not submitted.',
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
@@ -168,7 +168,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           // Signed after Cancel: it may be sold.
           lates.current++;
           setMaybeSent(true);
-          setReview(null);
+          whenIdle(() => setReview(null));
         });
         review.forEach(({ plan: leg }, i) => {
           status[i] = { symbol: leg.symbol, status: 'done', hash: hashes[hashes.length - 1], text: `${fmt(leg.amountIn, stockOf(leg.symbol).decimals)} ${leg.symbol} for about ${fmt(fresh[i].quote.amountOut, USDC.decimals, 2)} USDC` };
@@ -182,7 +182,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
         // Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], open: openInWallet(e) ? 'the sale' : null, reason: stopReason(e, 'the sale') }), undefined, openInWallet(e));
+          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'sell', done: [], notDone: [], open: openInWallet(e) ? 'the sale' : null, reason: stopReason(e, 'the sale') }), undefined, openInWallet(e), e);
           throw e;
         }
         setProgress(review.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -254,7 +254,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
             approvalBlock,
             // Signed after Cancel: it may be sold, so it isn't offered again.
             () => {
-              setReview(null);
+              whenIdle(() => setReview(null));
               lates.current++;
               setLate((l) => [...l, leg.symbol]);
             },
@@ -295,6 +295,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
               }),
               undefined,
               !maybe && openInWallet(e),
+              e,
             );
           }
           throw e;
@@ -362,9 +363,12 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
           % of what you hold
         </span>
         {!review && (
-          <button type="button" className="btn" onClick={() => startReview(plan)} disabled={busy !== null || plan.length === 0}>
-            {label ?? 'Review'}
-          </button>
+          // The card can go while the wallet is asked (another account there): the way to open it or cancel must not.
+          <WalletStep on={busy !== null}>
+            <button type="button" className="btn" onClick={() => startReview(plan)} disabled={busy !== null || plan.length === 0}>
+              {label ?? 'Review'}
+            </button>
+          </WalletStep>
         )}
       </div>
       {!pctOk && pct !== '' && <p className="geo-note">Enter a whole percent from 1 to 100.</p>}

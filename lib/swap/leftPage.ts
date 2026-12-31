@@ -7,8 +7,9 @@ import { walletStopOf } from '../wallet/walletStop';
 /** Stopped because the panel is no longer on screen. */
 export class LeftPageError extends Error {
   /** Where the notification links: by default Portfolio's list of what the swap router may still spend. `open`: the wallet may still
-   *  sign what was left, so nothing has failed. */
-  constructor(message: string, readonly href = '/portfolio#approvals', readonly open = false) {
+   *  sign what was left, so nothing has failed. `from`: the error it stands for, so a late signature is still told; not its `cause`,
+   *  which would make this read as that error. */
+  constructor(message: string, readonly href = '/portfolio#approvals', readonly open = false, readonly from?: unknown) {
     super(message);
   }
 }

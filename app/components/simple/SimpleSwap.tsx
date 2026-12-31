@@ -495,18 +495,20 @@ export function SimpleSwap({
           {cantAfford && !other && !otherUnread && !(payEth && !usdcShort) && balance !== undefined && address && busy === null && <AddUsdc address={address} refetch={() => (refetchBalance(), ethAllowed && refetchEth())} feeShort={centsOf(balance, 1, USDC.decimals) >= MIN_BUY_CENTS} />}
           {/* Also while a trade is with the wallet: buying with everything leaves a balance under the minimum. */}
           {(busy !== null || (!cantAfford && !nothing)) && (
-            <button
-              type="button"
-              className="btn simple-wide-btn"
-              onClick={() => {
-                sent.current = false;
-                onReview();
-                void startReview();
-              }}
-              disabled={busy !== null || amountIn === null || belowMin || overBalance || !quote || (payEth && !ethUsd)}
-            >
-              {busy ? text.busy[busy as keyof typeof text.busy] : text.next}
-            </button>
+            <WalletStep on={busy !== null} step={step} wide>
+              <button
+                type="button"
+                className="btn simple-wide-btn"
+                onClick={() => {
+                  sent.current = false;
+                  onReview();
+                  void startReview();
+                }}
+                disabled={busy !== null || amountIn === null || belowMin || overBalance || !quote || (payEth && !ethUsd)}
+              >
+                {busy ? text.busy[busy as keyof typeof text.busy] : text.next}
+              </button>
+            </WalletStep>
           )}
         </>
       )}

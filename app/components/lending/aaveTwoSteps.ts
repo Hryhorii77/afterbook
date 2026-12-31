@@ -87,6 +87,7 @@ export async function sendAaveTwoSteps(opts: {
       }),
       opts.href,
       openInWallet(e),
+      e,
     );
   }
 }

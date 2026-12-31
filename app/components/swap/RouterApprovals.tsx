@@ -75,11 +75,13 @@ export function RouterApprovals() {
               <span className="approval-text">
                 <strong>{t.symbol}</strong> {t.amount >= UNLIMITED ? 'unlimited' : `up to ${fmt(t.amount, t.decimals, t.decimals)}`}
               </span>
+              <span className="approval-actions">
               <WalletStep on={busy === `revoke-${t.symbol}`}>
               <button type="button" className="btn btn-secondary" onClick={() => revoke(t)} disabled={busy !== null}>
                 {busy === `revoke-${t.symbol}` ? 'Confirm in wallet…' : busy === `confirm-${t.symbol}` ? 'Confirming onchain…' : 'Revoke'}
               </button>
               </WalletStep>
+              </span>
             </li>
           ))}
         </ul>
