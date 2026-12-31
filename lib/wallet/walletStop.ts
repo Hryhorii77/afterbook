@@ -1,8 +1,8 @@
 // A WalletConnect request that ended here, not in the wallet (lib/wallet/walletGuard.ts). viem wraps whatever a wallet request
 // throws ("An unknown RPC error occurred."), so the panels look for this inside.
 
-export const WALLET_STOPPED = 'You stopped waiting, so nothing more was sent. If your wallet still shows this request, decline it there.';
-export const WALLET_RECONNECTED = 'Your wallet is connected again. Check the numbers and confirm once more.';
+export const WALLET_STOPPED = 'You stopped waiting. If your wallet shows this request now or later, decline it there.';
+export const WALLET_RECONNECTED = 'Your wallet is connected again. If it still shows an earlier request, decline it. Then check the numbers and confirm once more.';
 export const WALLET_SENT_EARLIER = 'An earlier request from Afterbook went through in your wallet, so this one wasn’t sent. Check your balance before trying again.';
 export const WALLET_EXPIRED = 'Your wallet didn’t answer in time. If it still shows this request, decline it there before trying again.';
 

@@ -5,20 +5,21 @@
 // never notices that its relay connection died (its own check runs in Node only). iOS freezes a page a few seconds after another
 // app covers it, so a request could stay on the phone, or go into a dead connection, while the wallet opened with nothing to sign.
 //
-// What it does:
+// What it does (made smaller 2026-12-31: it asked about earlier requests before a new one, and blocked real trades):
+// - keeps the library listening: after a restart it never subscribed again from the second one on, so it could send but heard no
+//   answer (`listening` below);
 // - coming back to the page: a fresh relay connection, which also brings what the wallet said meanwhile. Quiet: no wallet opens;
-// - before a request: the session must still exist and the relay must take a ping. Known to be dead: 'silent' is shown first. A
-//   wallet that doesn't answer the ping is not called dead: iOS freezes it too, so a healthy one often can't (owner, 2026-12-30);
+// - before a request: the relay must take a ping, else the connection is renewed once, and then the request goes out. A session that
+//   ended opens the connect window at once;
 // - the wallet opens only once the relay has the request, and a button does the same, since Safari can block it without a tap;
-// - back from the wallet with no answer to the ping either: 'silent' again. 20 seconds without an answer: 'unseen';
-// - it never disconnects by itself, and a transaction that may still be open in the wallet is never followed by another one
-//   without asking (openRequests.ts);
-// - a request that had to wait for a choice is never sent afterwards: its panel may be gone and its price old, so the person
-//   confirms once more ('settled', 'reconnected');
-// - the sheet belongs to the panel that asked: once that is gone (Back, a swipe, another page), a request that never reached the wallet
-//   ends quietly ('left'), and one that did is still followed, without its sheet. The next request then asks about it first.
+// - one small bar while waiting: open the wallet, or cancel. No answer after coming back, or for 20 seconds: also "Connect again".
+//   A tap beside it only puts it away: nothing but "Cancel" ends a request;
+// - nothing is asked about an earlier request. One signed late is told, and stops the next transaction once (an approval doesn't);
+// - after a new connection the person confirms once more, on numbers of now ('settled', 'reconnected');
+// - the bar belongs to the panel that asked: once that is gone (Back, a swipe, another page), a request that never reached the wallet
+//   ends quietly ('left'), and one that did is still followed, without its bar.
 import type { RunOf } from '../agent/ruleStore';
-import { closeOnWord, closeOpen, markWent, noteOpen, openRequestsOf, type OpenRequest } from './openRequests';
+import { closeOpen, markWent, noteOpen, openRequestsOf, type OpenRequest } from './openRequests';
 import { takeAsking, type Asking } from './stillHere';
 import { WalletStopError } from './walletStop';
 
@@ -31,8 +32,6 @@ export const BACK_MS = 6_000;
 const HIDDEN_MS = 3_000;
 /** A request held up for longer than this is not sent: what the panel checked just before asking is too old. */
 const HELD_UP_MS = 30_000;
-/** After "Try anyway" the next request goes without the check that just failed. */
-const TRY_MS = 90_000;
 const REQUEST_TAG = 1108;
 const PING_TAG = 1114;
 
@@ -71,7 +70,7 @@ export interface WcProvider {
       session: { keys: string[]; get(topic: string): Session; update(topic: string, next: Partial<Session>): Promise<void> };
       engine: { deleteSession(args: { topic: string; emitEvent: boolean }): Promise<void> };
       on?: (event: 'session_event', fn: (e: { topic: string; params: { event: { name: string; data: unknown } } }) => void) => void;
-      core: { relayer: { events: Events; restartTransport(): Promise<void> }; history: { events: Events; values?: HistoryRecord[] } };
+      core: { relayer: { events: Events; reconnectInProgress?: boolean; restartTransport(): Promise<void> }; history: { events: Events; values?: HistoryRecord[] } };
     };
   };
 }
@@ -86,21 +85,18 @@ export interface WcConnector {
   onDisconnect(error?: Error): void;
 }
 
-export type WaitStep = 'connecting' | 'sent' | 'silent' | 'unseen' | 'earlier' | 'maybe';
-export type WaitChoice = 'open' | 'again' | 'try' | 'stop' | 'declined' | 'went' | 'other';
+export type WaitStep = 'connecting' | 'reaching' | 'sent' | 'unseen';
+export type WaitChoice = 'open' | 'again' | 'stop';
 export interface Waiting {
   step: WaitStep;
   /** The wallet's own name, '' when it gave none. */
   wallet: string;
   /** There is an app on this phone to open. */
   canOpen: boolean;
-  /** 'silent' only: there is still a session to try. */
-  canTry: boolean;
 }
 /** A request answered after nobody waited for it any more. */
 export interface LateAnswer extends OpenRequest {
-  /** Null for a one-signature batch (the wallet answers with its own id), and when the person says it went through: after "Connect again" the
-   *  old session can't bring the answer any more. */
+  /** Null for a one-signature batch: the wallet answers with its own id. */
   hash: string | null;
 }
 
@@ -109,10 +105,9 @@ export interface GuardDeps {
   onRun(late: LateAnswer & { run: RunOf }): void;
   /** What wagmi holds for a connector. */
   connection(uid: string): { accounts: readonly `0x${string}`[]; chainId: number } | null;
-  txCount(account: string): Promise<number>;
   /** Connects through WalletConnect's own window, for a connector that has none (desktop's Rainbow, Trust…). */
   connectElsewhere(connector: WcConnector): Promise<void>;
-  page: { hidden(): boolean; onChange(fn: () => void): void; open(url: string): void; onPhone: boolean; path(): string; /** Another tab changed the open requests. */ onOther(fn: () => void): void };
+  page: { hidden(): boolean; onChange(fn: () => void): void; open(url: string): void; onPhone: boolean; path(): string; };
   chainId: number;
 }
 
@@ -120,8 +115,7 @@ export interface GuardDeps {
 const MONEY = new Set(['eth_sendTransaction', 'wallet_sendTransaction', 'wallet_sendCalls']);
 /** What viem and wagmi ask right after a refusal. */
 const FOLLOW_UPS = new Set(['wallet_sendTransaction', 'wallet_addEthereumChain']);
-/** How long a node may lag behind a transaction just sent. */
-const COUNT_LAG_MS = 60_000;
+const APPROVE = '0x095ea7b3';
 /** Only what the person has to answer in the wallet; reads and quiet questions pass. */
 const ASKS = /^(eth_send|eth_sign|personal_sign$|wallet_(send|addEthereumChain|watchAsset|grant|request))/;
 
@@ -152,15 +146,13 @@ export function createWalletGuard(deps: GuardDeps) {
   /** Requests waiting for the one before them, each with how to start its time limit. */
   const waitingBehind = new Set<() => void>();
   /** The request being dealt with: whether its panel is gone, whether the wallet may have it, and how to stop waiting for it. */
-  let now: { gone: () => boolean; out: boolean; drop: () => void; aside: () => boolean } | null = null;
+  let now: { gone: () => boolean; out: boolean; drop: () => void; aside: () => void } | null = null;
   const stopped = () => new WalletStopError(now?.gone() ? 'left' : 'stopped');
   const heard = new Set<() => void>();
   const lateHeard = new Set<(late: LateAnswer) => void>();
   const lateKept: LateAnswer[] = [];
   const lateSeen: LateAnswer[] = [];
   const answerHeard = new Map<number, (late: LateAnswer) => void>();
-  /** What the account's transaction count is at least, after what it sent from here: a node a block behind can answer less. */
-  const countFrom = new Map<string, { count: number; until: number }>();
   /** Every card on screen was made before this: the panels build it again. */
   const renew = () => {
     reconnects++;
@@ -188,9 +180,8 @@ export function createWalletGuard(deps: GuardDeps) {
     let connecting: Promise<boolean> | null = null;
     let windowOpen = false;
     let cancelled = false;
-    let tryUntil = 0;
     /** The transaction being asked for now: its id is known once the library writes it down, just before sending. */
-    let active: { method: string; account: string; count: number | null; to?: string; id: number | null; unlisted?: true; run?: RunOf; answered: boolean; onAnswered: (r: { value: unknown } | { error: unknown }) => void; onNoted: () => void; onAccepted: () => void } | null = null;
+    let active: { method: string; account: string; to?: string; approval?: true; id: number | null; unlisted?: true; run?: RunOf; answered: boolean; onAnswered: (r: { value: unknown } | { error: unknown }) => void; onNoted: () => void; onAccepted: () => void } | null = null;
 
     const alive = () => {
       const s = provider.session;
@@ -215,6 +206,12 @@ export function createWalletGuard(deps: GuardDeps) {
       provider.setAccounts?.(all);
     };
 
+    // The library (sign-client 2.21) sets this on a disconnect and clears it only in a timer that a restart never starts. While it is
+    // set, the next disconnect doesn't put the subscriptions aside, and the new connection then asks the relay for none of them: the
+    // page can send but hears nothing, neither an answer nor a new session. A connection that is up is not reconnecting any more.
+    const listening = (() => void (relayer.reconnectInProgress = false)) as Fn;
+    relayer.events.on('relayer_connect', listening);
+
     const refresh = () => (refreshing ??= inTime(relayer.restartTransport(), RESTART_MS).finally(() => (refreshing = null)));
 
     /** Whether the relay takes a message now; `onPong` runs if the wallet answers, however late. */
@@ -231,12 +228,12 @@ export function createWalletGuard(deps: GuardDeps) {
       stop();
       return ok;
     };
+    /** The connection is as good as it gets: the ping went through, or it was renewed once. */
     const ready = async (onPong: () => void) => {
       if (refreshing) await refreshing;
-      if (!alive()) return false;
-      if (await relayTakes(onPong)) return alive();
+      if (!alive() || (await relayTakes(onPong))) return;
       await refresh();
-      return alive() && (await relayTakes(onPong)) && alive();
+      if (alive()) await relayTakes(onPong); // also time for the relay to say that the wallet ended the session
     };
 
     // The library would open the wallet itself, too early.
@@ -265,13 +262,13 @@ export function createWalletGuard(deps: GuardDeps) {
       const url = link();
       if (url) deps.page.open(url);
     };
-    const waiting = (step: WaitStep): Waiting => ({ step, wallet: provider.session?.peer?.metadata?.name?.trim() ?? '', canOpen: link() !== null, canTry: alive() });
+    const waiting = (step: WaitStep): Waiting => ({ step, wallet: provider.session?.peer?.metadata?.name?.trim() ?? '', canOpen: link() !== null });
 
     client.core.history.events.on('history_created', ((r: { id: number; request?: { method?: string; params?: { request?: { method?: string } } } }) => {
       if (!active || active.id !== null || r.request?.method !== 'wc_sessionRequest' || r.request.params?.request?.method !== active.method) return;
       active.id = r.id;
       // Before it is sent: from here on the wallet may have it.
-      if (MONEY.has(active.method)) noteOpen({ id: r.id, account: active.account, at: Date.now(), count: active.count, to: active.to, ...(active.unlisted ? { unlisted: true as const } : {}), ...(active.method === 'wallet_sendCalls' ? { batch: true as const } : {}), ...(active.run ? { run: active.run } : {}) });
+      if (MONEY.has(active.method)) noteOpen({ id: r.id, account: active.account, at: Date.now(), to: active.to, ...(active.approval ? { approval: true as const } : {}), ...(active.unlisted ? { unlisted: true as const } : {}), ...(active.method === 'wallet_sendCalls' ? { batch: true as const } : {}), ...(active.run ? { run: active.run } : {}) });
       active.onNoted();
     }) as Fn);
     const onAnswer = ((r: HistoryRecord) => {
@@ -293,7 +290,6 @@ export function createWalletGuard(deps: GuardDeps) {
         else lateKept.push(late);
       } else if (mine || !good) closeOpen(r.id);
       answerHeard.delete(r.id);
-      tellOpen();
     }) as (r: HistoryRecord) => void;
     client.core.history.events.on('history_updated', onAnswer as Fn);
     // Answers the library took in before this was listening (it starts by itself after a reload).
@@ -324,7 +320,6 @@ export function createWalletGuard(deps: GuardDeps) {
         windowUp();
         if (provider.modal) await provider.connect({ optionalChains: [deps.chainId] });
         else await deps.connectElsewhere(current());
-        tryUntil = 0;
         renew();
         return true;
       } catch {
@@ -358,83 +353,18 @@ export function createWalletGuard(deps: GuardDeps) {
       return got;
     };
 
-    /** An earlier transaction may still be open in the wallet: it must be over before a new one is asked for. Every way out
-     *  but "there is none" ends this request: the person confirms the new one again, on numbers of now. */
-    const settleEarlier = async (account: string) => {
-      for (;;) {
-        const open = openRequestsOf(account);
-        const went = open.filter((r) => r.went);
-        if (went.length) {
-          went.forEach((r) => closeOpen(r.id));
-          renew(); // no card made before this may stay a tap away from doing it twice
-          throw new WalletStopError('sent-earlier');
-        }
-        if (!open.length) return;
-        /** How many of the account's transactions went out since; null when there is nothing to compare with. */
-        const since = async () => {
-          const before = Math.min(...open.map((r) => r.count ?? Infinity));
-          if (before === Infinity) return null;
-          const now = await Promise.race([deps.txCount(account), sleep(ACK_MS).then(() => null)]);
-          if (now === null) throw new Error('The transaction count was not read in time.');
-          return { out: now - before, now };
-        };
-        let check = () => {};
-        const answered = new Promise<void>((resolve) => {
-          check = () => {
-            const now = openRequestsOf(account);
-            if (now.some((r) => r.went) || !now.length) resolve();
-          };
-          openHeard.add(check);
-        });
-        const sentEarlier = (n: number) => {
-          // No more than went out: another one may still be open. Read again: the list may have changed during the question.
-          for (const r of [...openRequestsOf(account)].sort((x, y) => x.at - y.at).slice(0, n)) {
-            closeOnWord(r.id, 'told');
-            toAsker({ ...r, hash: null });
-          }
-          renew();
-          return new WalletStopError('sent-earlier');
-        };
-        const gone = await since().catch(() => null);
-        if (gone && gone.out > 0) {
-          // The account sent something, which can as well be a transfer made in the wallet: only the person knows.
-          const said = await ask(waiting('maybe'), answered);
-          openHeard.delete(check);
-          if (said === 'went') throw sentEarlier(gone.out);
-          if (said === 'other') openRequestsOf(account).forEach((r) => r.count !== null && noteOpen({ ...r, count: gone.now }));
-          else if (said !== null) throw stopped();
-          else if (!openRequestsOf(account).length) {
-            renew();
-            throw new WalletStopError('settled'); // Settled in the wallet or another tab: confirmed again, never sent after a question.
-          }
-          continue;
-        }
-        const choice = await ask(waiting('earlier'), answered);
-        openHeard.delete(check);
-        if (choice === 'open') openWallet();
-        else if (choice === 'went') throw sentEarlier(1);
-        else if (choice === 'declined') {
-          // The person's word, held against the chain: when that can't be read now, it isn't taken.
-          const sent = await since().catch(() => undefined);
-          if (sent === undefined) continue;
-          if (sent !== null && sent.out > 0) continue;
-          // Signed while the chain was being read: that is the answer.
-          const left = openRequestsOf(account);
-          if (left.some((r) => r.went)) continue;
-          left.forEach((r) => closeOnWord(r.id, 'declined'));
-          renew();
-          throw new WalletStopError('settled');
-        } else if (choice !== null) throw stopped();
-        else if (!openRequestsOf(account).length) {
-          renew();
-          throw new WalletStopError('settled'); // Declined in the wallet meanwhile.
-        }
-      }
+    /** An earlier one was signed after nobody waited for it: the person is told once, before the same is bought twice. */
+    const stopForLate = (account: string) => {
+      const went = openRequestsOf(account).filter((r) => r.went);
+      went.forEach((r) => closeOpen(r.id));
+      if (went.every((r) => r.approval)) return;
+      renew(); // no card made before this may stay a tap away from doing it twice
+      throw new WalletStopError('sent-earlier');
     };
 
     const guarded = async (args: { method: string; params?: unknown }, rest: unknown[], askedAt: number, askedOn: string, asking: Asking | null, me: NonNullable<typeof now>): Promise<unknown> => {
       const list = (Array.isArray(args.params) ? args.params : []) as unknown[];
-      const params = (typeof list[0] === 'object' ? list[0] : undefined) as { from?: string; to?: string } | undefined;
+      const params = (typeof list[0] === 'object' ? list[0] : undefined) as { from?: string; to?: string; data?: string } | undefined;
       const isAddress = (v: unknown): v is string => typeof v === 'string' && /^0x[0-9a-f]{40}$/i.test(v);
       const named = params?.from ?? (args.method === 'personal_sign' ? [list[1]] : list).find(isAddress);
       const account = named ?? provider.accounts[0] ?? deps.connection(current().uid)?.accounts[0] ?? '';
@@ -448,25 +378,13 @@ export function createWalletGuard(deps: GuardDeps) {
 
       // One the person stopped waiting for is still being given up, or its window is still open.
       if (connecting && (await ask(waiting('connecting'), connecting)) === 'stop') throw stopped();
-      while (!(await ready(onPong))) {
-        if (alive() && Date.now() < tryUntil) break;
-        const choice = await ask(waiting('silent'));
-        if (choice === 'again') {
-          const connected = await connectAgain();
-          if (connected) throw new WalletStopError('reconnected');
-          if (connected === false) continue;
-        }
-        if (choice !== 'try') throw stopped();
-        if (!alive()) continue;
-        tryUntil = Date.now() + TRY_MS;
-        renew();
-        throw new WalletStopError('settled');
+      const reaching = ready(onPong);
+      if (!(await inTime(reaching, ACK_MS)) && (await ask(waiting('reaching'), reaching)) === 'stop') throw stopped();
+      if (!alive()) {
+        if (await connectAgain()) throw new WalletStopError('reconnected');
+        throw stopped();
       }
-      if (money) await settleEarlier(account);
-      const read = money ? await Promise.race([deps.txCount(account).catch(() => null), sleep(ACK_MS).then(() => null)]) : null;
-      // Only for a moment: a transaction that was dropped never counts, and a count set too high would hide the next one.
-      const least = countFrom.get(account.toLowerCase());
-      const count = read === null ? null : Math.max(read, least && Date.now() < least.until ? least.count : 0);
+      if (money) stopForLate(account);
 
       // Right before sending, with nothing awaited after it. The page moved on, or this waited behind another request:
       if (me.gone()) {
@@ -505,12 +423,12 @@ export function createWalletGuard(deps: GuardDeps) {
       let heardIt = (_: { value: unknown } | { error: unknown }) => {};
       const heardAnswer = new Promise<{ value: unknown } | { error: unknown }>((resolve) => (heardIt = resolve));
       active = {
-        method: args.method, account, count, to: params?.to, id: null, unlisted: asking?.unlisted, run: asking?.run, answered: false, onAnswered: (r) => heardIt(r),
+        method: args.method, account, to: params?.to, approval: params?.data?.toLowerCase().startsWith(APPROVE) ? true : undefined, id: null, unlisted: asking?.unlisted, run: asking?.run, answered: false, onAnswered: (r) => heardIt(r),
         onNoted: () => wake(),
         onAccepted: () => {
           if (accepted) return;
           accepted = true;
-          if (opensItself() && !deps.page.hidden() && !me.gone()) openWallet();
+          if (opensItself() && !connecting && !deps.page.hidden() && !me.gone()) openWallet();
           to('unseen', UNSEEN_MS);
           next = 'sent';
           wake();
@@ -525,12 +443,10 @@ export function createWalletGuard(deps: GuardDeps) {
         dropped = true;
         wake();
       };
-      // Not written down yet: the next transaction couldn't warn about it, so a stray tap must not let it go. The sheet comes back.
+      // A stray tap must not let a request go that the wallet may still sign: the bar comes back.
       me.aside = () => {
-        if (mine.id !== null) return false;
         next = 'sent';
         to('unseen', UNSEEN_MS);
-        return true;
       };
       const onPage = () => {
         if (deps.page.hidden()) left = accepted;
@@ -539,7 +455,7 @@ export function createWalletGuard(deps: GuardDeps) {
           if (pong) to('unseen', UNSEEN_MS);
           else {
             doubted = true;
-            to('silent', BACK_MS);
+            to('unseen', BACK_MS);
           }
         }
       };
@@ -562,7 +478,7 @@ export function createWalletGuard(deps: GuardDeps) {
       to('unseen', UNSEEN_MS);
       try {
         while (!over) {
-          // The next request can't wait behind one whose panel is gone: it asks about this one first. Only once it is written down:
+          // The next request can't wait behind one whose panel is gone: it goes out by itself. Only once it is written down:
           // the library can take seconds to do that and sends it all the same.
           if (dropped && !mine.answered && mine.id !== null) throw new WalletStopError('stopped', tracked());
           const changed = new Promise<void>((resolve) => (wake = resolve));
@@ -577,7 +493,7 @@ export function createWalletGuard(deps: GuardDeps) {
             // The wallet's answer can come in while its old session is being ended: then it is the answer.
             if (mine.answered) break;
             if (connected === false && !over) {
-              next = 'silent';
+              next = 'unseen';
               continue;
             }
             throw new WalletStopError(connected ? 'reconnected' : 'stopped', tracked());
@@ -593,10 +509,7 @@ export function createWalletGuard(deps: GuardDeps) {
         if (active === mine) active = null;
       }
       const got = await answer;
-      if ('value' in got) {
-        if (count !== null && args.method !== 'wallet_sendCalls') countFrom.set(account.toLowerCase(), { count: count + 1, until: Date.now() + COUNT_LAG_MS });
-        return got.value;
-      }
+      if ('value' in got) return got.value;
       // Ended by the library, not by the wallet's answer (expired, not published, the session ended under it): it may still be
       // signed there, so whoever asked can be told.
       throw mine.id !== null && !mine.answered ? new WalletStopError('expired', tracked()) : got.error;
@@ -635,9 +548,9 @@ export function createWalletGuard(deps: GuardDeps) {
       // The panel says itself whether it is gone; the address only speaks for a request without one (picking the stock already open on
       // /markets changes the address and keeps the panel). Left once is left for good: coming back to the page doesn't bring its sheet back, so a new request must not wait for it.
       let gone = false;
-      const me = { gone: () => (gone ||= asking ? !asking.here() : deps.page.path() !== page), out: false, drop: () => {}, aside: () => false };
+      const me = { gone: () => (gone ||= asking ? !asking.here() : deps.page.path() !== page), out: false, drop: () => {}, aside: () => {} };
       const before = last;
-      // A left request that is never written down can't be asked about, and may still go out: the new one ends instead, unsent, once
+      // A left request that is never written down can't be told or recorded when signed late, and may still go out: the new one ends instead, unsent, once
       // that one has been in the way for this long since it was left.
       let giveUp = () => {};
       const tooLong = new Promise<void>((_, reject) => (giveUp = () => reject(new WalletStopError('held'))));
@@ -678,8 +591,6 @@ export function createWalletGuard(deps: GuardDeps) {
   }
 
   const pageHeard = new Set<() => void>();
-  const openHeard = new Set<() => void>();
-  const tellOpen = () => [...openHeard].forEach((fn) => fn());
   let hiddenAt: number | null = null;
   deps.page.onChange(() => {
     if (deps.page.hidden()) hiddenAt ??= Date.now();
@@ -689,8 +600,6 @@ export function createWalletGuard(deps: GuardDeps) {
     }
     [...pageHeard].forEach((fn) => fn());
   });
-
-  deps.page.onOther(tellOpen);
 
   /** Puts the guard on one connector. A session the wallet ended is not passed on to wagmi: the page would drop the trade and its
    *  amount before the person could connect again. The next request says so; a reload shows them signed out. */
@@ -735,10 +644,11 @@ export function createWalletGuard(deps: GuardDeps) {
       if (now.out && shown.step !== 'connecting') show(null);
       else choose?.('stop');
     },
-    /** A tap beside the sheet: "Stop waiting", except while the request was only just sent or isn't written down yet, when the sheet comes back if nothing happens. */
+    /** A tap beside the bar puts it away and ends nothing: it comes back if the wallet stays quiet. */
     dismiss: () => {
-      if (shown?.step === 'sent' || (shown?.step !== 'connecting' && now?.aside())) show(null);
-      else choose?.('stop');
+      if (shown?.step === 'connecting') return; // over in seconds, and it has its own Cancel
+      if (shown?.step === 'unseen') now?.aside();
+      show(null);
     },
     /** What the wallet says about a request nobody waits for any more (WalletStopError.requestId), for the panel that asked. */
     whenAnswered: (id: number, fn: (late: LateAnswer) => void) => {

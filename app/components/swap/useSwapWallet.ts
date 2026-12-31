@@ -538,8 +538,7 @@ export function useTxRun(texts: RunTexts) {
       setError(declined ? texts.declined : msg);
       // Ended by the person's own choice, or by what they were just shown: the line in the panel says what is next.
       // Left before the wallet was asked: nothing happened, so there is nothing to tell, unless a message promised how it ends.
-      // Left while the wallet had it, and then asked for something new: that one isn't over. The sheet asks about it before the next
-      // transaction, but not before a signature or a network switch, so it is always told here too.
+      // Left while the wallet had it, and then asked for something new: that one isn't over, so it is told here.
       if (stay && stopped?.kind === 'stopped' && openInWallet(e)) {
         notify({ kind: 'tx', tone: 'info', title: texts.leftTitle ?? 'A request may still be open', body: texts.say?.(WALLET_STILL_OPEN) ?? WALLET_STILL_OPEN, stay });
       } else if (!stopped || (stay && (stopped.kind !== 'left' || toldLeft.current))) notify(
@@ -718,7 +717,7 @@ export function useReviewedSwap(opts: {
     opts.onSwapped(tx, hashes[hashes.length - 1]);
   };
 
-  /** Connected again, or held up by a question, in the middle of a trade: the same trade at the price now, for the person to confirm once more. */
+  /** Connected again, or held up too long, in the middle of a trade: the same trade at the price now, for the person to confirm once more. */
   const cardAgain = async (e: unknown) => {
     const kind = walletStopOf(e)?.kind;
     // The earlier one is told; a tap on the same card must not repeat it.

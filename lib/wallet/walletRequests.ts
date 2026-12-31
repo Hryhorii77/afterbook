@@ -1,8 +1,7 @@
 // The WalletConnect guard (walletGuard.ts) on this site's wagmi config, and what the screen reads from it (WalletRequest.tsx).
 import type { Config } from 'wagmi';
-import { connect, disconnect, getTransactionCount } from 'wagmi/actions';
+import { connect, disconnect } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
-import { OPEN_REQUESTS_KEY } from './openRequests';
 import { carryOnlyWhen, onPanelGone } from './stillHere';
 import { walletStopOf } from './walletStop';
 import { recordLateRun } from '../agent/ruleStore';
@@ -12,7 +11,6 @@ let config: Config | null = null;
 export const walletGuard = createWalletGuard({
   chainId: base.id,
   connection: (uid) => config?.state.connections.get(uid) ?? null,
-  txCount: (account) => getTransactionCount(config!, { address: account as `0x${string}`, chainId: base.id, blockTag: 'pending' }),
   connectElsewhere: async (old) => {
     // WalletConnect's own entry has the window with every wallet and the QR code.
     for (const connector of config!.connectors) {
@@ -28,9 +26,6 @@ export const walletGuard = createWalletGuard({
   page: {
     onPhone: typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent),
     path: () => window.location.pathname,
-    onOther: (fn) => {
-      if (typeof window !== 'undefined') window.addEventListener?.('storage', (e) => e.key === OPEN_REQUESTS_KEY && fn());
-    },
     hidden: () => document.visibilityState === 'hidden',
     onChange: (fn) => {
       if (typeof document === 'undefined') return;

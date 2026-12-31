@@ -83,7 +83,7 @@ export interface RuleRun {
   reason?: string;
   /** A rebalance run: every swap's hash (`hash` is the first, which settles a pending run). */
   hashes?: string[];
-  /** Every swap this run made, only when one was signed after "Stop waiting": `usd`, `hash`, `hashes` and `outcome` above are
+  /** Every swap this run made, only when one was signed after "Cancel": `usd`, `hash`, `hashes` and `outcome` above are
    *  then worked out from these (withSwaps), never added to by hand. */
   swaps?: RunSwap[];
   /** A basket run written down at its first swap with its whole planned amount, until its end is known: its later swaps are in
@@ -99,7 +99,7 @@ export interface RunSwap {
   usd: number;
   hashes: string[];
   state: 'sent' | 'bought';
-  /** Signed after "Stop waiting". Without a hash the person says what became of it. */
+  /** Signed after "Cancel". Without a hash the person says what became of it. */
   late?: true;
 }
 const swapsOf = (r: RuleRun | undefined): RunSwap[] =>
@@ -123,7 +123,7 @@ function withSwaps(run: RuleRun, swaps: RunSwap[]): RuleRun {
   };
 }
 
-/** A swap signed after "Stop waiting" joins what the slot already holds: a newer buy of the same run is never lost, or the run
+/** A swap signed after "Cancel" joins what the slot already holds: a newer buy of the same run is never lost, or the run
  *  would be due again. `late` holds only its own swap. */
 export function addLateSwap(was: RuleRun | undefined, late: RuleRun): RuleRun {
   const swaps = swapsOf(was);

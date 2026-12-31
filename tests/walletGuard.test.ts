@@ -15,12 +15,12 @@ const ACCOUNT = '0x1111111111111111111111111111111111111111';
 const HASH = `0x${'ab'.repeat(32)}`;
 const TX = { method: 'eth_sendTransaction', params: [{ from: ACCOUNT, to: '0x2222222222222222222222222222222222222222' }] };
 
-function setup(values: { id: number; response?: { result?: unknown } }[] = [], beforeCount = () => Promise.resolve()) {
+function setup(values: { id: number; response?: { result?: unknown } }[] = []) {
   const connection = { uid: 'u1' };
   const relay = new EventEmitter();
   const history = new EventEmitter();
   const w = {
-    relayUp: true, pongs: true, hidden: false, path: '/simple/NVDAc', count: 7, stuckDelete: false, onDisconnect: () => {}, nextAccount: ACCOUNT, ids: 100,
+    relayUp: true, pongs: true, hidden: false, path: '/simple/NVDAc', stuckDelete: false, onDisconnect: () => {}, nextAccount: ACCOUNT, ids: 100,
     asked: [] as { id: number; method: string; answer: (r: { result?: unknown; error?: { code: number; message: string } }) => void; fail: (e: Error) => void }[],
     opened: [] as string[], restarts: 0, connects: 0, disconnects: 0, accepts: true,
     slowNote: null as (() => void) | null, connectWorks: true, onRestart: () => {}, change: () => {},
@@ -63,7 +63,7 @@ function setup(values: { id: number; response?: { result?: unknown } }[] = [], b
     },
     session: { get keys() { return [...sessions.keys()]; }, get: (t: string) => sessions.get(t)!, update: async (t: string, next: object) => void sessions.set(t, { ...sessions.get(t)!, ...next }) },
     engine: { deleteSession: ({ topic }: { topic: string }) => (w.stuckDelete ? new Promise<void>(() => {}) : Promise.resolve(void sessions.delete(topic))) },
-    core: { relayer: { events: relay, restartTransport: async () => { w.restarts++; w.onRestart(); } }, history: { events: history, values } },
+    core: { relayer: { events: relay, reconnectInProgress: false, restartTransport: async () => { w.restarts++; w.onRestart(); } }, history: { events: history, values } },
   };
   const signer = { client, session: sessions.get('t1') as unknown, cleanup: async () => {} };
   const provider = {
@@ -91,8 +91,8 @@ function setup(values: { id: number; response?: { result?: unknown } }[] = [], b
   /** The wallet says which account it uses now, without updating the session. */
   const announces = (account: string) => signed.emit('session_event', { topic: 't1', params: { event: { name: 'accountsChanged', data: [`eip155:8453:${account}`] } } });
   const guard = createWalletGuard({
-    chainId: 8453, connection: (uid) => (uid === connection.uid ? { accounts: [ACCOUNT], chainId: 8453 } : null), txCount: async () => (await beforeCount(), w.count), connectElsewhere: async () => {}, onRun: (late) => void runs.push(late),
-    page: { path: () => w.path, onOther: () => {}, hidden: () => w.hidden, onChange: (fn) => (w.change = fn), open: (url) => w.opened.push(url), onPhone: true },
+    chainId: 8453, connection: (uid) => (uid === connection.uid ? { accounts: [ACCOUNT], chainId: 8453 } : null), connectElsewhere: async () => {}, onRun: (late) => void runs.push(late),
+    page: { path: () => w.path, hidden: () => w.hidden, onChange: (fn) => (w.change = fn), open: (url) => w.opened.push(url), onPhone: true },
   });
   const inner = connector.onDisconnect;
   guard.install(connector as unknown as WcConnector);
@@ -174,8 +174,8 @@ describe('a sleeping wallet', () => {
     await pass(10_000);
     r.page(false);
     await pass(BACK_MS);
-    expect(r.guard.shown()).toMatchObject({ step: 'silent', canTry: true });
-    r.guard.choose('try');
+    expect(r.guard.shown()).toMatchObject({ step: 'unseen', canOpen: true });
+    r.guard.choose('open');
     await pass();
     expect(r.w.asked).toHaveLength(1);
     expect(r.w.opened).toHaveLength(2);
@@ -195,19 +195,16 @@ describe('a sleeping wallet', () => {
 });
 
 describe('a dead session', () => {
-  it('says so before anything is sent or opened, and connecting again ends the request', async () => {
+  it('opens the connect window at once, sends nothing, and the person confirms once more', async () => {
     const r = setup();
     await r.connector.getProvider();
     r.walletEnds();
     const out = send(r);
     await pass();
-    expect(r.guard.shown()).toMatchObject({ step: 'silent', canTry: false });
-    expect([r.w.asked.length, r.w.opened.length, r.w.disconnects]).toEqual([0, 0, 0]);
-    r.guard.choose('again');
-    await pass();
-    expect(r.w.connects).toBe(1);
+    expect([r.w.asked.length, r.w.opened.length, r.w.disconnects, r.w.connects]).toEqual([0, 0, 0, 1]);
     expect(stopKind(out.error)).toBe('reconnected');
     expect(r.guard.reconnects()).toBe(1);
+    expect(r.guard.shown()).toBeNull();
   });
   it('keeps the page connected until then, but not after a reload', async () => {
     const r = setup();
@@ -220,19 +217,16 @@ describe('a dead session', () => {
     expect(await r.provider.request({ method: 'eth_chainId' })).toBe('0x2105');
     expect(await r.connector.isAuthorized()).toBe(false);
   });
-  it('shows it again when the connect window is closed', async () => {
+  it('ends quietly when the connect window is closed', async () => {
     const r = setup();
     await r.connector.getProvider();
     r.walletEnds();
     r.w.connectWorks = false;
     const out = send(r);
     await pass();
-    r.guard.choose('again');
-    await pass();
-    expect(r.guard.shown()?.step).toBe('silent');
-    r.guard.choose('stop');
-    await pass();
     expect(stopKind(out.error)).toBe('stopped');
+    expect(r.guard.shown()).toBeNull();
+    expect(r.w.asked).toHaveLength(0);
   });
   it('is found in what the relay kept while the page was away', async () => {
     const r = setup();
@@ -244,11 +238,12 @@ describe('a dead session', () => {
     await pass();
     expect(r.w.restarts).toBe(1);
     expect(r.w.opened).toEqual([]);
+    expect(r.w.connects).toBe(0); // only a tap opens the connect window
     send(r);
     await pass();
-    expect(r.guard.shown()?.step).toBe('silent');
+    expect([r.w.asked.length, r.w.connects]).toEqual([0, 1]);
   });
-  it('tries a fresh connection before saying the relay is dead', async () => {
+  it('renews a quiet connection once, then sends all the same', async () => {
     const r = setup();
     r.w.relayUp = false;
     r.w.onRestart = () => (r.w.relayUp = true);
@@ -259,9 +254,31 @@ describe('a dead session', () => {
     const dead = setup();
     dead.w.relayUp = false;
     send(dead);
-    await pass(ACK_MS * 2 + RESTART_MS);
-    expect(dead.guard.shown()).toMatchObject({ step: 'silent', canTry: true });
-    expect(dead.w.asked).toHaveLength(0);
+    await pass(ACK_MS + 1);
+    expect(dead.guard.shown()?.step).toBe('reaching');
+    await pass(ACK_MS + RESTART_MS);
+    expect(dead.w.asked).toHaveLength(1); // the library keeps trying to deliver it
+    expect(dead.w.opened).toEqual([]);
+    await pass(UNSEEN_MS);
+    expect(dead.guard.shown()?.step).toBe('unseen');
+  });
+  it('can be cancelled while the connection is being renewed, with nothing sent', async () => {
+    const r = setup();
+    r.w.relayUp = false;
+    const out = send(r);
+    await pass(ACK_MS + 1);
+    r.guard.choose('stop');
+    await pass(ACK_MS + RESTART_MS);
+    expect(stopKind(out.error)).toBe('stopped');
+    expect(r.w.asked).toHaveLength(0);
+  });
+  it('clears the library\u2019s stuck flag on every connection, so it subscribes again after each restart', async () => {
+    const r = setup();
+    await r.connector.getProvider();
+    const relayer = r.provider.signer.client.core.relayer;
+    relayer.reconnectInProgress = true;
+    (relayer.events as unknown as EventEmitter).emit('relayer_connect');
+    expect(relayer.reconnectInProgress).toBe(false);
   });
 });
 
@@ -284,7 +301,7 @@ describe('no answer', () => {
   });
 });
 
-describe('one trade is never sent twice', () => {
+describe('an earlier request', () => {
   /** A request the person stopped waiting for. */
   const stopped = async () => {
     const r = setup();
@@ -295,28 +312,36 @@ describe('one trade is never sent twice', () => {
     expect(stopKind(first.error)).toBe('stopped');
     return r;
   };
-  it('asks about the old request first; once the wallet rejects it, the person confirms the new one again', async () => {
+  it('never holds up a new one: no question, straight to the wallet', async () => {
     const r = await stopped();
     const second = send(r);
     await pass();
-    expect(r.guard.shown()?.step).toBe('earlier');
-    r.w.asked[0].answer({ error: { code: 5000, message: 'User rejected.' } });
-    await pass();
-    expect(stopKind(second.error)).toBe('settled');
-    expect(r.w.asked).toHaveLength(1);
-    const third = send(r);
-    await pass();
+    expect(r.guard.shown()?.step).toBe('sent');
+    expect([r.w.asked.length, r.w.opened.length]).toEqual([2, 2]);
     r.w.asked[1].answer({ result: HASH });
     await pass();
-    expect(third.value).toBe(HASH);
+    expect(second.value).toBe(HASH);
+  });
+  it('signed late as an approval, doesn\u2019t stop the trade it was for', async () => {
+    const r = setup();
+    send(r, { ...TX, params: [{ ...TX.params[0], data: `0x095ea7b3${'0'.repeat(128)}` }] });
+    await pass(UNSEEN_MS);
+    r.guard.choose('stop');
+    await pass();
+    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ approval: true }]);
+    r.w.asked[0].answer({ result: HASH });
+    await pass();
+    send(r);
+    await pass();
+    expect(r.w.asked).toHaveLength(2);
   });
   it.each([['a transaction', HASH, HASH], ['a one-signature batch', { id: '0x1' }, null]])('sends nothing when %s was signed late, and tells it', async (_, result, hash) => {
     const r = await stopped();
     const late: LateAnswer[] = [];
     r.guard.onLate((l) => late.push(l));
-    const second = send(r);
-    await pass();
     r.w.asked[0].answer({ result });
+    await pass();
+    const second = send(r);
     await pass();
     expect(stopKind(second.error)).toBe('sent-earlier');
     expect(r.w.asked).toHaveLength(1);
@@ -330,43 +355,17 @@ describe('one trade is never sent twice', () => {
     r.guard.onLate((l) => late.push(l));
     expect(late).toHaveLength(1);
   });
-  it('checks "I rejected it" against the chain', async () => {
-    const r = await stopped();
-    const second = send(r);
-    await pass();
-    r.w.count = 8;
-    r.guard.choose('declined');
-    await pass();
-    expect(r.guard.shown()?.step).toBe('maybe');
-    r.guard.choose('went');
-    await pass();
-    expect(stopKind(second.error)).toBe('sent-earlier');
-    kept.set('afterbook-open-requests', '[]');
-    const honest = await stopped();
-    send(honest);
-    await pass();
-    honest.guard.choose('declined');
-    await pass();
-    expect(honest.w.asked).toHaveLength(1);
-    send(honest);
-    await pass();
-    expect(honest.w.asked).toHaveLength(2);
-  });
-  it('remembers it over a reload', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
-    const reloaded = setup();
-    send(reloaded);
-    await pass();
-    expect(reloaded.guard.shown()?.step).toBe('earlier');
-    expect(reloaded.w.asked).toHaveLength(0);
-    const signed = setup();
-    signed.w.count = 8;
-    const out = send(signed);
-    await pass();
-    expect(signed.guard.shown()?.step).toBe('maybe');
-    signed.guard.choose('went');
+  it('signed late after a reload, still stops the next one once', async () => {
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now() });
+    const r = setup();
+    await r.connector.getProvider();
+    (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id: 5, response: { result: HASH } });
+    const out = send(r);
     await pass();
     expect(stopKind(out.error)).toBe('sent-earlier');
+    send(r);
+    await pass();
+    expect(r.w.asked).toHaveLength(1);
   });
   it('asks nothing extra for a signature that moves no money', async () => {
     const r = await stopped();
@@ -418,19 +417,6 @@ describe('found in the money review', () => {
     send(r);
     await pass();
     expect(r.w.asked).toHaveLength(2);
-  });
-  it('sends nothing after a choice, and "Try anyway" sends at the next confirmation', async () => {
-    const r = setup();
-    r.w.relayUp = false;
-    const out = send(r);
-    await pass(ACK_MS * 2 + RESTART_MS);
-    r.guard.choose('try');
-    await pass();
-    expect(stopKind(out.error)).toBe('settled');
-    expect(r.w.asked).toHaveLength(0);
-    send(r);
-    await pass(ACK_MS * 2 + RESTART_MS);
-    expect(r.w.asked).toHaveLength(1);
   });
   it('sends nothing for a page the person left, or after a long wait behind another request', async () => {
     const r = setup();
@@ -494,7 +480,7 @@ describe('found in the money review', () => {
     expect(await other.getAccounts()).toEqual([ACCOUNT]);
     send(r);
     await pass();
-    expect(r.guard.shown()?.step).toBe('silent');
+    expect([r.w.asked.length, r.w.connects]).toEqual([0, 1]);
   });
   it('opens the wallet for its own request only', async () => {
     const r = setup();
@@ -509,21 +495,8 @@ describe('found in the money review', () => {
     await pass();
     expect(r.w.opened).toHaveLength(1);
   });
-  it('covers viem\u2019s second way to send, and closes no more old requests than went out', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now() - 1000, count: 7 });
-    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), count: 7 });
-    const r = setup();
-    r.w.count = 8;
-    const out = send(r, { ...TX, method: 'wallet_sendTransaction' });
-    await pass();
-    expect(r.guard.shown()?.step).toBe('maybe');
-    r.guard.choose('went');
-    await pass();
-    expect(stopKind(out.error)).toBe('sent-earlier');
-    expect(openRequestsOf(ACCOUNT).map((o) => o.id)).toEqual([6]);
-  });
   it('finds an answer that came in before it was listening', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now() });
     const r = setup([{ id: 5, response: { result: HASH } }]);
     const late: LateAnswer[] = [];
     r.guard.onLate((l) => late.push(l));
@@ -545,44 +518,6 @@ describe('found in the second money review', () => {
     r.guard.whenAnswered(walletStopOf(e)!.requestId!, (l) => heard.push(l.hash));
     return heard;
   };
-  it('tells the panel when the person says the old request went through, and again with its hash', async () => {
-    const r = setup();
-    const first = await ask(r);
-    r.guard.choose('again');
-    await pass();
-    expect(stopKind(first.error)).toBe('reconnected');
-    const heard = listen(r, first.error);
-    r.w.count = 8;
-    const second = send(r);
-    await pass();
-    expect(heard).toEqual([]);
-    expect(r.guard.shown()?.step).toBe('maybe');
-    r.guard.choose('went');
-    await pass();
-    expect(stopKind(second.error)).toBe('sent-earlier');
-    expect(heard).toEqual([null]);
-    r.w.asked[0].answer({ result: HASH });
-    await pass();
-    expect(heard).toEqual([null, HASH]);
-  });
-  it('tells and stops the next one when it was signed after "I rejected it"', async () => {
-    const r = setup();
-    const first = await ask(r);
-    r.guard.choose('stop');
-    await pass();
-    const heard = listen(r, first.error);
-    send(r);
-    await pass();
-    r.guard.choose('declined');
-    await pass();
-    r.w.asked[0].answer({ result: HASH });
-    await pass();
-    expect(heard).toEqual([HASH]);
-    const next = send(r);
-    await pass();
-    expect(stopKind(next.error)).toBe('sent-earlier');
-    expect(r.w.asked).toHaveLength(1);
-  });
   it('ends no session and opens no window after "Stop waiting" on the connecting sheet', async () => {
     const r = setup();
     await ask(r);
@@ -598,19 +533,19 @@ describe('found in the second money review', () => {
     done();
     await pass();
     expect([r.w.disconnects, r.w.connects]).toEqual([0, 0]);
-    expect(r.guard.shown()?.step).toBe('earlier');
+    expect(r.w.asked).toHaveLength(2);
   });
-  it('takes the sheet away with the panel that asked, when nothing reached the wallet', async () => {
+  it('takes the bar away with the panel that asked, when nothing reached the wallet', async () => {
     const r = setup();
     let here = true;
-    r.walletEnds();
+    r.w.relayUp = false;
     await r.connector.getProvider();
     askingFrom(() => here);
     const out = send(r);
-    await pass(RESTART_MS + ACK_MS);
-    expect(r.guard.shown()?.step).toBe('silent');
+    await pass(ACK_MS + 1);
+    expect(r.guard.shown()?.step).toBe('reaching');
     r.guard.leave(); // still there: nothing changes
-    expect(r.guard.shown()?.step).toBe('silent');
+    expect(r.guard.shown()?.step).toBe('reaching');
     here = false;
     r.guard.leave();
     await pass();
@@ -634,23 +569,18 @@ describe('found in the second money review', () => {
     expect(out.value).toBe(HASH);
     expect(openRequestsOf(ACCOUNT)).toEqual([]);
   });
-  it('asks about a left request before a new one, which never waits behind it', async () => {
+  it('lets a new one go out at once after a left one, which is still followed', async () => {
     const r = setup();
     const first = send(r);
     await pass();
     r.w.path = '/simple/AAPLc';
     r.guard.leave();
-    const second = send(r);
+    send(r);
     await pass();
     expect(stopKind(first.error)).toBe('stopped');
     expect(walletStopOf(first.error)?.requestId).toBe(r.w.asked[0].id);
-    expect(r.w.asked).toHaveLength(1);
-    expect(r.guard.shown()?.step).toBe('earlier');
-    r.guard.dismiss();
-    await pass();
-    expect(stopKind(second.error)).toBe('stopped');
-    expect(r.w.asked).toHaveLength(1);
-    expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
+    expect(r.w.asked).toHaveLength(2);
+    expect(openRequestsOf(ACCOUNT)).toHaveLength(2);
   });
   it('never gives up a left request before the library wrote it down, which it can take seconds to do', async () => {
     const r = setup();
@@ -664,12 +594,11 @@ describe('found in the second money review', () => {
     expect(first.over).toBeUndefined();
     expect(r.w.asked).toHaveLength(1);
     r.w.slowNote();
+    r.w.slowNote = null;
     await pass();
     expect(walletStopOf(first.error)?.requestId).toBe(r.w.asked[0].id);
-    expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
-    expect(r.guard.shown()?.step).toBe('earlier');
     expect(second.over).toBeUndefined();
-    expect(r.w.asked).toHaveLength(1);
+    expect(r.w.asked).toHaveLength(2);
   });
   it('names no request for a left signature, so its own panel tells how it ended', async () => {
     const r = setup();
@@ -698,12 +627,11 @@ describe('found in the second money review', () => {
     await pass(1_000);
     expect(r.w.asked).toHaveLength(1);
     r.w.slowNote();
+    r.w.slowNote = null;
     await pass();
     expect(walletStopOf(first.error)?.requestId).toBe(r.w.asked[0].id);
-    expect(openRequestsOf(ACCOUNT).map((o) => o.id)).toEqual([r.w.asked[0].id]);
-    expect(r.guard.shown()?.step).toBe('earlier');
     expect(third.over).toBeUndefined();
-    expect(r.w.asked).toHaveLength(1);
+    expect(r.w.asked).toHaveLength(2);
   });
   it('counts as left for good, also when the person comes back to the page', async () => {
     const r = setup();
@@ -716,8 +644,8 @@ describe('found in the second money review', () => {
     send(r);
     await pass();
     expect(stopKind(first.error)).toBe('stopped');
-    expect(r.guard.shown()?.step).toBe('earlier');
-    expect(r.w.asked).toHaveLength(1);
+    expect(r.guard.shown()?.step).toBe('sent');
+    expect(r.w.asked).toHaveLength(2);
   });
   it('keeps its sheet while the panel is there, whatever the address says', async () => {
     const r = setup();
@@ -758,8 +686,8 @@ describe('found in the second money review', () => {
     r.guard.leave();
     await pass();
     expect(stopKind(first.error)).toBe('stopped');
-    expect(r.guard.shown()?.step).toBe('earlier');
-    expect(r.w.asked).toHaveLength(1);
+    expect(r.guard.shown()?.step).toBe('sent');
+    expect(r.w.asked).toHaveLength(2);
   });
   it('ends a waiting request too when the one ahead is left later and never written down', async () => {
     const r = setup();
@@ -907,7 +835,7 @@ describe('found in the second money review', () => {
     expect(takeAsking({ method: 'wallet_switchEthereumChain' })?.here()).toBe(false);
     expect(takeAsking({ method: 'eth_sendTransaction', params: [{ to, data: '0xaa8021' }] })).toBeNull();
   });
-  it('closes on a tap beside it, and only puts away the one just sent', async () => {
+  it('is only put away by a tap beside it, and nothing but Cancel ends the request', async () => {
     const r = setup();
     const out = send(r);
     await pass();
@@ -919,8 +847,30 @@ describe('found in the second money review', () => {
     r.guard.dismiss();
     await pass();
     expect(r.guard.shown()).toBeNull();
+    expect(out.over).toBeUndefined();
+    await pass(UNSEEN_MS + 1);
+    expect(r.guard.shown()?.step).toBe('unseen');
+    r.guard.choose('stop');
+    await pass();
     expect(stopKind(out.error)).toBe('stopped');
     expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
+  });
+  it('doesn\u2019t open the wallet on the old request while "Connect again" is at work, nor stop for a tap beside it', async () => {
+    const r = setup();
+    r.w.accepts = false;
+    await ask(r);
+    let restarted = () => {};
+    r.provider.signer.client.core.relayer.restartTransport = () => new Promise<void>((resolve) => (restarted = resolve));
+    r.guard.choose('again');
+    await pass();
+    (r.provider.signer.client.core.relayer.events as unknown as EventEmitter).emit('relayer_publish', { topic: 't1', tag: 1108, tvf: { correlationId: r.w.asked[0].id } });
+    r.guard.dismiss();
+    await pass();
+    expect(r.w.opened).toEqual([]);
+    expect(r.guard.shown()?.step).toBe('connecting');
+    restarted();
+    await pass();
+    expect(r.w.connects).toBe(1);
   });
   it('sends nothing when the panel went away without the page changing', async () => {
     const r = setup();
@@ -949,13 +899,9 @@ describe('found in the second money review', () => {
     await pass();
     expect(stopKind(out.error)).toBe('expired');
     const heard = listen(r, out.error);
-    r.w.count = 8;
-    send(r);
+    r.w.asked[0].answer({ result: HASH });
     await pass();
-    expect(r.guard.shown()?.step).toBe('maybe');
-    r.guard.choose('went');
-    await pass();
-    expect(heard).toEqual([null]);
+    expect(heard).toEqual([HASH]);
   });
   it('renews the relay on the way back from approving the new connection', async () => {
     const r = setup();
@@ -976,54 +922,8 @@ describe('found in the second money review', () => {
 });
 
 describe('found in the code review', () => {
-  it('takes another transaction of the account for nothing but that, and still wants the old request settled', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
-    const r = setup();
-    const heard: unknown[] = [];
-    r.guard.whenAnswered(5, (l) => heard.push(l));
-    r.w.count = 8; // a transfer made in the wallet
-    const out = send(r);
-    await pass();
-    expect(r.guard.shown()?.step).toBe('maybe');
-    r.guard.choose('other');
-    await pass();
-    expect(r.guard.shown()?.step).toBe('earlier');
-    r.guard.choose('declined');
-    await pass();
-    expect(stopKind(out.error)).toBe('settled');
-    expect([heard, r.w.asked, openRequestsOf(ACCOUNT)]).toEqual([[], [], []]);
-  });
-  it('is confirmed again when the question is settled elsewhere (another tab, a late rejection)', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
-    const r = setup();
-    r.w.count = 8;
-    const out = send(r);
-    await pass();
-    expect(r.guard.shown()?.step).toBe('maybe');
-    (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id: 5, response: { error: { code: 5000, message: 'User rejected' } } });
-    await pass();
-    expect(stopKind(out.error)).toBe('settled');
-    expect(r.w.asked).toHaveLength(0);
-  });
-  it('believes the wallet over "I rejected it" when it was signed while the chain was being read', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
-    let slow = Promise.resolve();
-    const r = setup([], () => slow);
-    const out = send(r);
-    await pass();
-    expect(r.guard.shown()?.step).toBe('earlier');
-    let read = () => {};
-    slow = new Promise((resolve) => (read = resolve));
-    r.guard.choose('declined');
-    await pass();
-    (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id: 5, response: { result: HASH } });
-    read();
-    await pass();
-    expect(stopKind(out.error)).toBe('sent-earlier');
-    expect(r.w.asked).toHaveLength(0);
-  });
   it('takes every card off when an earlier one went through', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7, went: true });
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), went: true });
     const r = setup();
     const before = r.guard.reconnects();
     const out = send(r);
@@ -1033,38 +933,11 @@ describe('found in the code review', () => {
   });
   it('remembers an open request when the browser refuses to save it', () => {
     vi.stubGlobal('localStorage', { getItem: () => '[]', setItem: () => { throw new Error('QuotaExceededError'); } });
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
+    noteOpen({ id: 5, account: ACCOUNT, at: Date.now() });
     expect(openRequestsOf(ACCOUNT)).toHaveLength(1);
     vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
-    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), count: 7 });
+    noteOpen({ id: 6, account: ACCOUNT, at: Date.now() });
     expect(JSON.parse(kept.get('afterbook-open-requests')!)).toHaveLength(2);
-  });
-  it('changes nothing when the person stops at that question', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
-    const r = setup();
-    r.w.count = 8;
-    const out = send(r);
-    await pass();
-    r.guard.choose('stop');
-    await pass();
-    expect(stopKind(out.error)).toBe('stopped');
-    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ id: 5, count: 7 }]);
-  });
-  it('isn\u2019t misled by a node that hasn\u2019t counted the approval just sent', async () => {
-    const r = setup();
-    send(r);
-    await pass();
-    r.w.asked[0].answer({ result: HASH });
-    await pass();
-    send(r); // the swap, with the count still read as 7
-    await pass(UNSEEN_MS);
-    expect(openRequestsOf(ACCOUNT)).toMatchObject([{ count: 8 }]);
-    r.guard.choose('stop');
-    await pass();
-    r.w.count = 8;
-    send(r);
-    await pass();
-    expect(r.guard.shown()?.step).toBe('earlier');
   });
   it.each(['stop', 'again', null] as const)('hands over a signed transaction the library hasn\u2019t passed on yet (%s)', async (choice) => {
     const r = setup();
@@ -1082,37 +955,6 @@ describe('found in the code review', () => {
 
 describe('found in the third code review', () => {
   const answered = (r: Rig, id: number) => (r.provider.signer.client.core.history.events as unknown as EventEmitter).emit('history_updated', { id, response: { result: HASH } });
-  it.each([['"I rejected it"', 'declined', true], ['"It went through"', 'went', false]] as const)('knows a request answered with %s after a reload', async (_, word, stops) => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
-    const before = setup();
-    if (word === 'went') before.w.count = 8;
-    send(before);
-    await pass();
-    before.guard.choose(word);
-    await pass();
-    const r = setup();
-    r.w.count = 8;
-    const late: LateAnswer[] = [];
-    r.guard.onLate((l) => late.push(l));
-    await pass();
-    answered(r, 5);
-    expect(late).toMatchObject([{ hash: HASH, account: ACCOUNT }]);
-    const out = send(r);
-    await pass();
-    expect(stopKind(out.error)).toBe(stops ? 'sent-earlier' : undefined);
-    expect(r.w.asked).toHaveLength(stops ? 0 : 1);
-  });
-  it('asks about the earlier request even when the chain doesn\u2019t answer', async () => {
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 7 });
-    const r = setup([], () => new Promise(() => {}));
-    send(r);
-    await pass(ACK_MS);
-    expect(r.guard.shown()?.step).toBe('earlier');
-    r.guard.choose('declined');
-    await pass(2 * ACK_MS);
-    expect(r.guard.shown()?.step).toBe('earlier');
-    expect(r.w.asked).toHaveLength(0);
-  });
   it('doesn\u2019t ask to add the network after the switch was stopped, but does when asked anew', async () => {
     const r = setup();
     r.sessions.set('t1', { ...r.sessions.get('t1')!, namespaces: { eip155: { accounts: [`eip155:1:${ACCOUNT}`] } } });
@@ -1164,21 +1006,6 @@ describe('found in the third code review', () => {
     await pass();
     expect(gone.w.asked).toHaveLength(1);
   });
-  it('doesn\u2019t let a dropped transaction hide the next one', async () => {
-    const r = setup();
-    send(r);
-    await pass();
-    r.w.asked[0].answer({ result: HASH }); // signed, then never mined
-    await pass(61_000);
-    send(r);
-    await pass(UNSEEN_MS);
-    r.guard.choose('stop');
-    await pass();
-    r.w.count = 8;
-    send(r);
-    await pass();
-    expect(r.guard.shown()?.step).toBe('maybe');
-  });
   it('shows nothing when the library passes on a network change the wallet made', async () => {
     const r = setup();
     r.w.relayUp = false;
@@ -1202,7 +1029,7 @@ describe('found in the third code review', () => {
       await pass(10_000);
       r.page(false);
       await pass(at);
-      expect(r.guard.shown()?.step).toBe(at > BACK_MS ? 'silent' : 'sent');
+      expect(r.guard.shown()?.step).toBe(at > BACK_MS ? 'unseen' : 'sent');
       pong();
       await pass();
       expect(r.guard.shown()?.step).toBe('sent');
@@ -1212,17 +1039,6 @@ describe('found in the third code review', () => {
       expect(r.guard.shown()?.step).toBe('unseen');
       expect(r.w.asked).toHaveLength(1);
     }
-  });
-  it('counts from the chain for every open request after "That was something else"', async () => {
-    const r = setup();
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: 5 });
-    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), count: 6 });
-    send(r);
-    await pass();
-    expect(r.guard.shown()?.step).toBe('maybe');
-    r.guard.choose('other');
-    await pass();
-    expect(openRequestsOf(ACCOUNT).map((o) => o.count)).toEqual([7, 7]);
   });
   it('hands a rule\u2019s buy signed after a reload to its run, and only when nobody else writes it down', async () => {
     const run = { ruleId: 'rule_1', slot: '2026-12-30', usd: 100 };
@@ -1238,25 +1054,11 @@ describe('found in the third code review', () => {
     await again.connector.getProvider();
     answered(again, id);
     expect(again.runs).toMatchObject([{ run, hash: HASH }]);
-    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), count: null, run });
+    noteOpen({ id: 6, account: ACCOUNT, at: Date.now(), run });
     const told: LateAnswer[] = [];
     again.guard.whenAnswered(6, (late) => told.push(late));
     answered(again, 6);
     expect([told.length, again.runs.length]).toEqual([1, 1]);
-  });
-  it('takes "It went through" when the chain can\u2019t tell', async () => {
-    const run = { ruleId: 'rule_1', slot: '2026-12-30', usd: 100 };
-    const r = setup();
-    noteOpen({ id: 5, account: ACCOUNT, at: Date.now(), count: null, run });
-    const out = send(r);
-    await pass();
-    expect(r.guard.shown()?.step).toBe('earlier');
-    r.guard.choose('went');
-    await pass();
-    expect(stopKind(out.error)).toBe('sent-earlier');
-    expect(r.w.asked).toHaveLength(0);
-    expect(r.runs).toMatchObject([{ run, hash: null }]);
-    expect(openRequestsOf(ACCOUNT)).toEqual([]);
   });
   it('never takes a batch\u2019s own id for a transaction', async () => {
     const r = setup();

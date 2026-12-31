@@ -21,10 +21,11 @@ export function WalletRequest() {
   const text = t.walletRequest;
   const { notify } = useNotify();
 
-  // Signed in the wallet after "Stop waiting" or a reload: it is the person's money, so it is told and reaches History.
+  // Signed in the wallet after "Cancel" or a reload: it is the person's money, so it is told and reaches History.
   useEffect(
     () =>
       walletGuard.onLate((late) => {
+        if (late.approval) return; // it only lets the trade go ahead: nothing was bought or sold
         notify({ kind: 'tx', tone: 'info', title: text.lateTitle, body: text.lateBody, stay: true, ...(late.hash ? { href: `https://basescan.org/tx/${late.hash}` } : {}) });
         if (!late.hash || late.to?.toLowerCase() !== KYBER_ROUTER.toLowerCase()) return;
         swapSent({ id: late.hash, kind: 'tx', wallet: late.account, at: Date.now(), ...(late.unlisted ? { unlisted: true as const } : {}) });
@@ -68,20 +69,17 @@ export function WalletRequest() {
       {label}
     </button>
   );
-  const { step, wallet, canOpen, canTry } = now;
-  const title = { connecting: text.connectingTitle, sent: text.sentTitle(wallet), silent: text.silentTitle, unseen: text.unseenTitle, earlier: text.earlierTitle, maybe: text.maybeTitle }[step];
-  const body = { connecting: text.connectingBody, sent: text.sentBody, silent: canTry ? text.silentBody : text.endedBody, unseen: text.oldNote, earlier: text.earlierBody(wallet), maybe: text.maybeBody }[step];
+  const { step, wallet, canOpen } = now;
+  const title = { connecting: text.connectingTitle, reaching: text.reachingTitle, sent: text.sentTitle(wallet), unseen: text.unseenTitle }[step];
+  const body = { connecting: text.connectingBody, reaching: null, sent: null, unseen: text.oldNote }[step];
   return (
-    <section ref={sheet} className="wallet-request" role="alertdialog" aria-labelledby="wallet-request-title" aria-describedby="wallet-request-body" lang={lang}>
+    <section ref={sheet} className="wallet-request" role="alertdialog" aria-labelledby="wallet-request-title" aria-describedby={body ? 'wallet-request-body' : undefined} lang={lang}>
       <h2 id="wallet-request-title">{title}</h2>
-      <p id="wallet-request-body">{body}</p>
+      {body && <p id="wallet-request-body">{body}</p>}
       <div className="wallet-request-row">
-        {step === 'connecting' && button('stop', text.stop)}
-        {step === 'sent' && button('open', text.open(wallet), true)}
-        {step === 'silent' && [button('again', text.again, true), canTry && button('try', text.tryAnyway), button('stop', text.stop)]}
-        {step === 'unseen' && [canOpen && button('open', text.openAgain, true), button('again', text.again), button('stop', text.stop)]}
-        {step === 'earlier' && [canOpen && button('open', text.open(wallet), true), button('declined', text.declined), button('went', text.went), button('stop', text.stop)]}
-        {step === 'maybe' && [button('went', text.went), button('other', text.other), button('stop', text.stop)]}
+        {(step === 'sent' || step === 'unseen') && canOpen && button('open', text.open(wallet), true)}
+        {step === 'unseen' && button('again', text.again)}
+        {button('stop', text.stop)}
       </div>
     </section>
   );
