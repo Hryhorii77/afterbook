@@ -86,7 +86,7 @@ export function WalletConnectButton() {
       onConnect={handleConnect}
       onDisconnect={handleDisconnect}
       onSwitch={() => {
-        walletAsk.claim('header'); // it stays while the pages under it change
+        walletAsk.claim('header', 'switch'); // it stays while the pages under it change
         switchChain({ chainId: base.id });
       }}
       switching={switching}

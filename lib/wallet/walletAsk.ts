@@ -40,6 +40,7 @@ export interface WcProvider {
   accounts?: string[];
   request(args: { method: string; params?: unknown }, ...rest: unknown[]): Promise<unknown>;
   signer: {
+    session?: unknown;
     client: {
       request(args: { topic: string; request?: { method: string; params?: unknown } }): Promise<unknown>;
       session: { keys: string[]; get(topic: string): Session; update(topic: string, next: Partial<Session>): Promise<void> };
@@ -129,9 +130,17 @@ export function createWalletAsk(page: AskPage) {
   /** The next request waits for it, a few seconds at most. */
   let renewing: Promise<unknown> | null = null;
   const seen = new WeakSet<WcProvider>();
-  let owner: unknown = null;
+  /** Who asks next, kept apart for a network switch: the header can ask for one between a panel's claim and its trade reaching us. */
+  const owner: Record<'switch' | 'other', unknown> = { switch: null, other: null };
+  /** Panels that are gone: nothing they still had on its way here goes out. */
+  const left = new WeakSet<object>();
+  const isGone = (by: unknown) => typeof by === 'object' && by !== null && left.has(by);
 
-  function follow(provider: WcProvider) {
+  const dead = new WeakMap<WcProvider, Set<() => void>>();
+
+  /** `onDead`: its session is gone, so the site should say it isn't connected. */
+  function follow(provider: WcProvider, onDead?: () => void) {
+    if (onDead) dead.set(provider, (dead.get(provider) ?? new Set()).add(onDead));
     if (seen.has(provider)) return; // Rainbow, Trust, OKX and Zerion share one on desktop
     seen.add(provider);
     const client = provider.signer.client;
@@ -224,7 +233,7 @@ export function createWalletAsk(page: AskPage) {
         taken: false,
         answered: false,
         away: false,
-        owner,
+        owner: owner[/EthereumChain$/.test(args.method) ? 'switch' : 'other'],
         onAnswer: (r) => {
           call.answered = true;
           drop();
@@ -269,8 +278,18 @@ export function createWalletAsk(page: AskPage) {
           resolve(hash ? (r.value as `0x${string}`) : null);
         });
       });
-      const ended = (why: 'stopped' | 'expired' | 'unsent' | 'early') => new WalletStopError(why, kind, kind === 'other' ? null : late);
+      const ended = (why: 'stopped' | 'expired' | 'unsent' | 'early' | 'lost') => new WalletStopError(why, kind, kind === 'other' ? null : late);
 
+      if (isGone(call.owner)) throw ended('unsent'); // its panel closed after its own check, on the way here
+      const session = provider.session;
+      if (session && !client.session.keys.includes(session.topic)) {
+        // The library has dropped the session (it lasts a week) without a word, and every request would fail for no clear reason.
+        setTimeout(() => {
+          provider.signer.session = undefined; // or connecting again first tries to end it, and fails
+          dead.get(provider)?.forEach((fn) => fn());
+        }, 0);
+        throw ended('lost');
+      }
       const askedAt = Date.now();
       calls.push(call);
       tell();
@@ -330,9 +349,9 @@ export function createWalletAsk(page: AskPage) {
       if (Date.now() - hiddenAt >= LONG_AWAY_MS && !calls.some((c) => c.shown)) relayers.forEach((renew) => renew());
       hiddenAt = null;
       // It may be signed already, and the page can't hear it. Nobody waits for this: the buttons stay as they are.
-      // Not only what the relay confirmed: on the owner's iPhone those confirmations are what stopped coming.
-      const open = calls.filter((c) => c.shown && c.id !== null);
-      if (open.length) setTimeout(() => !page.hidden() && open.some((c) => c.shown && !c.answered) && relayers.forEach((renew) => renew()), NO_ANSWER_MS);
+      // One cancelled or left too: it can have been signed. And not only what the relay confirmed: on the owner's iPhone those confirmations are what stopped coming.
+      const open = calls.filter((c) => c.id !== null);
+      if (open.length) setTimeout(() => !page.hidden() && open.some((c) => calls.includes(c) && !c.answered) && relayers.forEach((renew) => renew()), NO_ANSWER_MS);
     }
   });
 
@@ -343,10 +362,16 @@ export function createWalletAsk(page: AskPage) {
       return () => void heard.delete(fn);
     },
     shown: () => shown,
-    /** Right before asking: the requests from here on are this one's. */
-    claim: (by: unknown) => void (owner = by),
+    /** Right before asking: the requests (or network switches) from here on are this one's. */
+    claim: (by: unknown, what: 'switch' | 'other' = 'other') => {
+      if (typeof by === 'object' && by !== null) left.delete(by);
+      owner[what] = by;
+    },
     /** `by` is gone: its requests can still be answered, but no other panel's button may stand for them. */
     hide: (by: unknown) => {
+      if (typeof by === 'object' && by !== null) left.add(by);
+      // wagmi asks for Base again before every signature, unclaimed: the next panel's must not be taken for this one's and refused.
+      if (owner.switch === by) owner.switch = null;
       calls.forEach((c) => {
         if (c.owner !== by) return;
         c.gone = true;
@@ -368,9 +393,9 @@ export const walletAsk = createWalletAsk({
 });
 
 /** On the site's wagmi config: every WalletConnect connector's provider, once it exists. */
-export function followWalletConnect(connectors: readonly { type: string; getProvider(args?: never): Promise<unknown> }[]) {
+export function followWalletConnect(connectors: readonly { type: string; getProvider(args?: never): Promise<unknown>; onDisconnect(error?: Error): void }[]) {
   for (const connector of connectors) {
     if (connector.type !== 'walletConnect') continue;
-    void connector.getProvider().then((p) => p && walletAsk.follow(p as WcProvider), () => {});
+    void connector.getProvider().then((p) => p && walletAsk.follow(p as WcProvider, () => connector.onDisconnect()), () => {});
   }
 }

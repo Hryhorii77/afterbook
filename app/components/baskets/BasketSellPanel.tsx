@@ -17,7 +17,7 @@ import { walletStopOf } from '@/lib/wallet/walletStop';
 import { BATCH_FAILED, buildSwap, SWAP_CANCELLED, useBusySignal, useSwapWallet, useTxRun } from '../swap/useSwapWallet';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
-import { WalletStep } from '../swap/WalletStep';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 // Sell a /build basket: a share of whatever the wallet holds of each of its stocks, one KyberSwap
 // swap per stock back to USDC. The mirror of BasketBuyPanel with one difference: each stock is a
@@ -311,6 +311,7 @@ export function BasketSellPanel({ stocks, onBusy }: { stocks: SellStock[]; onBus
       <>
         <p className="geo-note" style={{ marginTop: 0 }}>Connect a wallet on Base to sell this basket.</p>
         <WalletConnectButton />
+        <WalletStepAlone on={busy !== null} />
       </>
     );
   }

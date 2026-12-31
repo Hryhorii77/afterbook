@@ -36,12 +36,20 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     expect(runWithout(runs[0], undefined)).toBeNull();
   });
   it.each(['ended', 'skipped'])('holds nothing when the request had %s', async (how) => {
-    noteAsked(asked);
-    if (how === 'ended') noteAsked(null);
+    const over = noteAsked(asked);
+    if (how === 'ended') over();
     else forgetAsked('rule_1', asked.slot);
     await reload();
     holdAsked();
     expect(readStore().runs).toEqual([]);
+  });
+  it('keeps one request’s note when another one ends, of the same run or another rule’s', async () => {
+    noteAsked(asked); // expired in the wallet, so it can still be signed
+    noteAsked({ ...asked, at: 6 })();
+    noteAsked({ ...asked, ruleId: 'rule_2', at: 7 })();
+    await reload();
+    holdAsked();
+    expect(readStore().runs).toMatchObject([{ ruleId: 'rule_1', outcome: 'pending', usd: 25 }]);
   });
   it('holds nothing when the person only went to another page and back: the run still says itself how it ends', () => {
     noteAsked(asked);

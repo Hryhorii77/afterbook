@@ -207,6 +207,7 @@ export const en = {
       expired: 'Your wallet didn’t answer in time. If you already signed the request, check your wallet’s activity first. If your wallet still shows it, reject it there before trying again.',
       unsent: 'The page or your account changed before your wallet was asked, so this request wasn’t sent. Continue again.',
       early: 'You cancelled before your wallet was asked, so this request wasn’t sent.',
+      lost: 'Your wallet’s connection has ended, so this request wasn’t sent. Connect your wallet again.',
       unknownTitle: 'Check your wallet',
       leftTitle: 'You left during a trade',
       approvalReverted: 'Your permission didn’t go through, so nothing was bought or sold. Only the network fee was paid.',

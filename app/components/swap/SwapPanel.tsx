@@ -17,7 +17,7 @@ import { ethAfterReserve, ethBuysEnabled, NATIVE_ETH } from '@/lib/swap/ethPay';
 import { LITTLE_USDC_NOTE, NETWORK_FEE_NOTE, USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { useEthBalance, useEthReserve } from './useEthPay';
-import { WalletStep } from './WalletStep';
+import { WalletStep, WalletStepAlone } from './WalletStep';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
 // The server (lib/swap/swap.ts) builds the transaction and refuses it unless every field matches the
@@ -55,8 +55,8 @@ export function SwapPanel({
   maxUsd?: number;
   /** Names what `maxUsd` caps in the over-cap note: a rule's run, or an agent's plan link. */
   maxLabel?: string;
-  /** The wallet is being asked for the buy (`open`), then no longer. */
-  onBuyAsked?: (usd: number, open: boolean) => void;
+  /** The wallet is being asked for the buy; what it returns runs once that request has ended. */
+  onBuyAsked?: (usd: number) => () => void;
   onBuySent?: (usd: number, hash: Hex | null, late?: boolean) => void;
   onBought?: (usd: number, hash: Hex) => void;
   onBuyReverted?: (hash: Hex) => void;
@@ -136,9 +136,7 @@ export function SwapPanel({
     onSent: (tx, hash, late) => {
       if (tx.quote.side === 'buy') onBuySent?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), hash, late);
     },
-    onAsk: (tx, open) => {
-      if (tx.quote.side === 'buy') onBuyAsked?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), open);
-    },
+    onAsk: (tx) => (tx.quote.side === 'buy' ? onBuyAsked?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals))) : undefined),
     onSendFailed: (tx, hash) => {
       if (tx.quote.side === 'buy') onBuyReverted?.(hash);
     },
@@ -187,6 +185,7 @@ export function SwapPanel({
       <>
         <p className="geo-note" style={{ marginTop: 0 }}>{noMarket ? `${noMarketText(stock.symbol)}, and buying it is off. Connect a wallet on Base to sell it.` : `Connect a wallet on Base to buy or sell ${stock.symbol} here.`}</p>
         <WalletConnectButton />
+        <WalletStepAlone on={busy !== null} />
       </>
     );
   }

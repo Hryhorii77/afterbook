@@ -11,7 +11,7 @@ import { buildSwap, parseAmount, useBusySignal, useLiveQuote, useReviewedSwap, u
 import { GetUsdcGuide } from '../swap/GetUsdcGuide';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
-import { WalletStep } from '../swap/WalletStep';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 // Buy an allowlisted meme with USDC or the stock token its pool is priced in, from the visitor's own
 // wallet, routed by KyberSwap. Same rules as SwapPanel: the server (lib/swap/memeSwap.ts + lib/swap/swap.ts)
@@ -80,6 +80,7 @@ export function MemeBuyPanel({ meme, stock, onBusy }: { meme: { address: `0x${st
       <>
         <p className="geo-note" style={{ marginTop: 0 }}>Connect a wallet on Base to buy {meme.symbol} here.</p>
         <WalletConnectButton />
+        <WalletStepAlone on={busy !== null} />
       </>
     );
   }

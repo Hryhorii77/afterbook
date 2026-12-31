@@ -19,13 +19,13 @@ function setup({ onPhone = true, native = 'rabby://' as string | undefined } = {
   const restart = vi.fn(async () => {});
   const client = {
     request: async () => {},
-    session: { keys: ['t'], get: () => session, update: async (_: string, next: Partial<typeof session>) => void Object.assign(session, next) },
+    session: { keys: ['t'] as string[], get: () => session, update: async (_: string, next: Partial<typeof session>) => void Object.assign(session, next) },
     core: { relayer: { events: relay, connected: true, connecting: false, restartTransport: restart, reconnectInProgress: true }, history: { events: history } },
   };
   const provider = {
     session,
     accounts: ['0x1'],
-    signer: { client },
+    signer: { client, session: session as unknown },
     request: ({ method, params }: { method: string; params?: unknown }) =>
       new Promise((resolve, reject) => {
         const mine = ++id;
@@ -213,6 +213,56 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     await vi.advanceTimersByTimeAsync(OPEN_MS);
     expect(s.opened).toEqual(['rabby://wc?requestId=1&sessionTopic=t']);
   });
+  it('listens again for a cancelled request too: it can have been signed', async () => {
+    const s = setup();
+    const p = s.trade().catch((e) => e);
+    await flush();
+    s.taken(1);
+    s.asks.shown()!.cancel();
+    await p;
+    s.away(10_000);
+    await vi.advanceTimersByTimeAsync(NO_ANSWER_MS);
+    expect(s.restart).toHaveBeenCalledTimes(1);
+  });
+  it('sends nothing for a panel that closed before its request got here, until it is back', async () => {
+    const s = setup();
+    const panel = {};
+    s.asks.claim(panel);
+    s.asks.hide(panel);
+    expect(walletStopOf(await s.trade().catch((e) => e))?.kind).toBe('unsent');
+    expect(s.sent).toHaveLength(0);
+    s.asks.claim(panel);
+    void s.trade();
+    await flush();
+    expect(s.sent).toHaveLength(1);
+  });
+  it('asks for the next panel after an earlier one closed, with the network switch wagmi sends before every request', async () => {
+    const s = setup();
+    const [swap, basket] = [{}, {}];
+    s.asks.claim(swap);
+    s.asks.claim(swap, 'switch');
+    s.asks.hide(swap);
+    s.asks.claim(basket);
+    const quiet = s.request('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+    await flush();
+    s.sent[0].settle({ value: null });
+    await expect(quiet).resolves.toBeNull();
+    void s.trade();
+    await flush();
+    expect(s.sent.map((r) => r.method)).toEqual(['wallet_switchEthereumChain', 'eth_sendTransaction']);
+  });
+  it('says the connection has ended when the library dropped the session, and has the site disconnect', async () => {
+    const s = setup();
+    const dead = vi.fn();
+    s.asks.follow(s.provider as unknown as WcProvider, dead);
+    s.client.session.keys = [];
+    expect(walletStopOf(await s.trade().catch((e) => e))?.kind).toBe('lost');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dead).toHaveBeenCalledTimes(1);
+    expect(s.provider.signer.session).toBeUndefined();
+    expect(s.sent).toHaveLength(0);
+    expect(s.asks.shown()).toBeNull();
+  });
   it('renews also when the relay never confirmed the request', async () => {
     const s = setup();
     void s.trade();
@@ -253,7 +303,8 @@ describe('what a WalletConnect wallet is asked to sign', () => {
   });
   it('leaving a panel hides only what that panel asked', async () => {
     const s = setup();
-    s.asks.claim('header');
+    s.asks.claim('header', 'switch');
+    s.asks.claim('a panel');
     void s.request('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
     await flush();
     s.asks.hide('a panel');

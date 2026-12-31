@@ -28,46 +28,55 @@ export function writeStore(rules: Rule[], runs: RuleRun[]): boolean {
   }
 }
 
-/** The buy a run is asking the wallet for right now. In this tab's own storage: it outlives a reload (iPhones reload a page left for
- *  the wallet), and another tab never takes a request still open here for a lost one. */
+/** The buys runs asked the wallet for that may still be signed, one note per request. In this tab's own storage: it outlives a reload
+ *  (iPhones reload a page left for the wallet), and another tab never takes a request still open here for a lost one. */
 const ASKED_KEY = 'afterbook-rule-asked';
 type AskedRun = Pick<RuleRun, 'ruleId' | 'symbol' | 'slot' | 'at'> & { usd: number };
+type Note = AskedRun & { id: string };
 
-/** The note is from this page load: its run is still going in memory, also behind another page of the site, and says itself how it ends. */
-let stillHere = false;
-
-export function noteAsked(run: AskedRun | null) {
-  stillHere = run !== null;
+function notes(): Note[] {
   try {
-    if (run) sessionStorage.setItem(ASKED_KEY, JSON.stringify(run));
+    const list = JSON.parse(sessionStorage.getItem(ASKED_KEY) ?? '[]') as unknown;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return []; // Not ours, or blocked storage.
+  }
+}
+function keepNotes(list: Note[]) {
+  try {
+    if (list.length) sessionStorage.setItem(ASKED_KEY, JSON.stringify(list.slice(-20)));
     else sessionStorage.removeItem(ASKED_KEY);
   } catch {
-    // Blocked storage: as without it.
+    // Blocked storage: as without them.
   }
 }
 
-/** After a reload: a run whose request was open is held until the person says what became of it, so it can't be bought twice. */
+/** Notes from this page load: their runs still go on in memory, also behind another page of the site, and say themselves how they end. */
+const stillHere = new Set<string>();
+
+/** Written right before the wallet is asked; what it returns takes away this request's own note. */
+export function noteAsked(run: AskedRun): () => void {
+  const id = `${run.at}-${Math.random().toString(36).slice(2)}`;
+  stillHere.add(id);
+  keepNotes([...notes(), { ...run, id }]);
+  return () => {
+    stillHere.delete(id);
+    keepNotes(notes().filter((n) => n.id !== id));
+  };
+}
+
+/** After a reload: a run whose request was open is held until the person says what became of it, so it can't be bought twice. One that
+ *  has an outcome already isn't offered again anyway. */
 export function holdAsked() {
-  if (stillHere) return;
-  try {
-    const asked = JSON.parse(sessionStorage.getItem(ASKED_KEY) ?? 'null') as AskedRun | null;
-    if (!asked) return;
-    const { rules, runs } = readStore();
-    const mine = (r: RuleRun) => r.ruleId === asked.ruleId && r.slot === asked.slot;
-    const held = addLateSwap(runs.find(mine), { ...asked, outcome: 'pending' });
-    const next = cleanRuns([held, ...runs.filter((r) => !mine(r))], liveIds(rules));
-    if (writeStore(rules, next)) noteAsked(null);
-  } catch {
-    // Not ours, or blocked storage.
+  const lost = notes().filter((n) => !stillHere.has(n.id));
+  if (!lost.length) return;
+  const { rules, runs } = readStore();
+  const next = [...runs];
+  for (const { id: _id, ...run } of lost) {
+    if (!next.some((r) => r.ruleId === run.ruleId && r.slot === run.slot)) next.push(addLateSwap(undefined, { ...run, outcome: 'pending' }));
   }
+  if (writeStore(rules, cleanRuns(next, liveIds(rules)))) keepNotes(notes().filter((n) => stillHere.has(n.id)));
 }
 
 /** The person skipped the run after its request had expired: nothing to hold. */
-export function forgetAsked(ruleId: string, slot: string) {
-  try {
-    const asked = JSON.parse(sessionStorage.getItem(ASKED_KEY) ?? 'null') as AskedRun | null;
-    if (asked?.ruleId === ruleId && asked.slot === slot) noteAsked(null);
-  } catch {
-    // Not ours, or blocked storage.
-  }
-}
+export const forgetAsked = (ruleId: string, slot: string) => keepNotes(notes().filter((n) => n.ruleId !== ruleId || n.slot !== slot));

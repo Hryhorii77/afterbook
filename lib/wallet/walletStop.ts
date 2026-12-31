@@ -7,8 +7,10 @@ export const WALLET_EXPIRED = 'Your wallet didn’t answer in time. If you alrea
 export const WALLET_UNSENT = 'The page or your account changed before your wallet was asked, so this wasn’t sent. Review it and try again.';
 /** Cancelled in those same seconds. */
 export const WALLET_EARLY = 'You cancelled before your wallet was asked, so this request wasn’t sent.';
+/** WalletConnect's session is over. */
+export const WALLET_LOST = 'Your wallet’s connection has ended, so this request wasn’t sent. Connect your wallet again.';
 
-const SAID = { stopped: WALLET_STOPPED, expired: WALLET_EXPIRED, unsent: WALLET_UNSENT, early: WALLET_EARLY };
+const SAID = { stopped: WALLET_STOPPED, expired: WALLET_EXPIRED, unsent: WALLET_UNSENT, early: WALLET_EARLY, lost: WALLET_LOST };
 /** What was asked: an approval, one that takes a permission away, any other transaction, or something that moves nothing. */
 export type AskKind = 'approve' | 'revoke' | 'trade' | 'other';
 
