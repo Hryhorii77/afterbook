@@ -36,7 +36,7 @@ import { FEE_RESERVE_NOTE, parseAmount, useBusySignal, useSwapWallet, useTxRun }
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
-import { WalletStep } from '../swap/WalletStep';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 // Borrow USDC against stock tokens on Aave V4's MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Three actions:
@@ -210,8 +210,18 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       </>
     );
   }
-  if (isLoading || !state) return <p className="geo-note">{isLoading ? 'Reading your Aave position…' : 'Could not read your Aave position right now. Try again in a moment.'}</p>;
-  if (state.mismatch) return <p className="geo-note geo-note-blocked">Borrowing here is paused: {state.mismatch}. Nothing was sent. Use Aave&apos;s own app meanwhile.</p>;
+  if (isLoading || !state || state.mismatch) {
+    return (
+      <>
+        {isLoading || !state ? (
+          <p className="geo-note">{isLoading ? 'Reading your Aave position…' : 'Could not read your Aave position right now. Try again in a moment.'}</p>
+        ) : (
+          <p className="geo-note geo-note-blocked">Borrowing here is paused: {state.mismatch}. Nothing was sent. Use Aave&apos;s own app meanwhile.</p>
+        )}
+        <WalletStepAlone on={busy !== null} />
+      </>
+    );
+  }
 
   const { perStock, position, chainHf, usdcBalance, usdcAllowance } = state;
   const held = perStock.filter((x) => x.supplied > BigInt(0));

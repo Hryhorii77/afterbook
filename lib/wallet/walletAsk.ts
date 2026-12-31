@@ -15,6 +15,8 @@ export const OPEN_MS = 500;
 export const LONG_AWAY_MS = 5 * 60_000;
 const RENEW_MS = 4_000;
 const ANSWER_MS = 1_000;
+/** Back from the wallet with no answer this long after: the connection may have died there while still looking open. */
+export const NO_ANSWER_MS = 4_000;
 /** The library's own limit for a request. */
 const EXPIRY_MS = 5 * 60_000;
 const REQUEST_TAG = 1108;
@@ -39,7 +41,7 @@ export interface WcProvider {
     client: {
       request(args: { topic: string }): Promise<unknown>;
       session: { keys: string[]; get(topic: string): Session; update(topic: string, next: Partial<Session>): Promise<void> };
-      core: { relayer: { events: Events; connected: boolean; reconnectInProgress?: boolean; restartTransport(): Promise<void> }; history: { events: Events } };
+      core: { relayer: { events: Events; connected: boolean; connecting?: boolean; reconnectInProgress?: boolean; restartTransport(): Promise<void> }; history: { events: Events } };
     };
   };
 }
@@ -97,6 +99,10 @@ interface Call {
   /** The relay has it. */
   taken: boolean;
   answered: boolean;
+  /** The page was hidden since it was asked. */
+  away: boolean;
+  /** Who asked (`claim`), so that only its own requests go with it. */
+  owner: unknown;
   onAnswer(r: Answer): void;
   canOpen(): boolean;
   openOnce(): void;
@@ -118,6 +124,7 @@ export function createWalletAsk(page: AskPage) {
   /** The next request waits for it, a few seconds at most. */
   let renewing: Promise<unknown> | null = null;
   const seen = new WeakSet<WcProvider>();
+  let owner: unknown = null;
 
   function follow(provider: WcProvider) {
     if (seen.has(provider)) return; // Rainbow, Trust, OKX and Zerion share one on desktop
@@ -129,9 +136,10 @@ export function createWalletAsk(page: AskPage) {
     // The library (sign-client 2.21) sets this on a disconnect and clears it only in a timer that a restart never starts. While it is
     // set, the page can send after the next restart but hears nothing. A connection that is up is not reconnecting any more.
     relayer.events.on('relayer_connect', () => void (relayer.reconnectInProgress = false));
-    // Only one that looks open: the library opens a closed one again by itself, and a restart in the middle of that loses its answers.
+    // Only one that looks open: the library opens a closed one again by itself, and a restart in the middle of that loses its answers
+    // (`connecting`: its socket can be up before it listens again).
     const renew = () => {
-      if (!provider.session || !relayer.connected || renewing) return;
+      if (!provider.session || !relayer.connected || relayer.connecting || renewing) return;
       renewing = Promise.race([relayer.restartTransport().catch(() => {}), sleep(RENEW_MS)]).finally(() => (renewing = null));
     };
     relayers.add(renew);
@@ -201,6 +209,8 @@ export function createWalletAsk(page: AskPage) {
         shown: args.method !== 'wallet_switchEthereumChain', // most switches the library does by itself, at once
         taken: false,
         answered: false,
+        away: false,
+        owner,
         onAnswer: (r) => {
           call.answered = true;
           drop();
@@ -223,7 +233,7 @@ export function createWalletAsk(page: AskPage) {
           cancel: () => {
             stop();
             // It may be the connection that is dead: the next try gets a new one.
-            if (!call.taken) renew();
+            if (!call.taken || call.away) renew();
           },
         },
       };
@@ -298,10 +308,15 @@ export function createWalletAsk(page: AskPage) {
 
   let hiddenAt: number | null = null;
   page.onChange(() => {
-    if (page.hidden()) hiddenAt ??= Date.now();
-    else if (hiddenAt !== null) {
+    if (page.hidden()) {
+      hiddenAt ??= Date.now();
+      calls.forEach((c) => (c.away = true));
+    } else if (hiddenAt !== null) {
       if (Date.now() - hiddenAt >= LONG_AWAY_MS && !calls.some((c) => c.shown)) relayers.forEach((renew) => renew());
       hiddenAt = null;
+      // It may be signed already, and the page can't hear it. Nobody waits for this: the buttons stay as they are.
+      const open = calls.filter((c) => c.shown && c.taken);
+      if (open.length) setTimeout(() => !page.hidden() && open.some((c) => c.shown && !c.answered) && relayers.forEach((renew) => renew()), NO_ANSWER_MS);
     }
   });
 
@@ -312,9 +327,12 @@ export function createWalletAsk(page: AskPage) {
       return () => void heard.delete(fn);
     },
     shown: () => shown,
-    /** The panel that asked is gone: its request can still be answered, but no other panel's button may stand for it. */
-    hide: () => {
+    /** Right before asking: the requests from here on are this one's. */
+    claim: (by: unknown) => void (owner = by),
+    /** `by` is gone: its requests can still be answered, but no other panel's button may stand for them. */
+    hide: (by: unknown) => {
       calls.forEach((c) => {
+        if (c.owner !== by) return;
         c.gone = true;
         c.shown = false;
       });

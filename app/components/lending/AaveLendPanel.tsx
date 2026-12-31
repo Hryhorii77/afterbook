@@ -22,7 +22,7 @@ import { afterFeeReserve, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useBus
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
-import { WalletStep } from '../swap/WalletStep';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 // Lend USDC into Aave V4's Equities pool through the MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Two actions:
@@ -129,8 +129,18 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
       </>
     );
   }
-  if (isLoading || !state) return <p className="geo-note">{isLoading ? 'Reading your Aave deposit…' : 'Could not read your Aave deposit right now. Try again in a moment.'}</p>;
-  if (state.mismatch) return <p className="geo-note geo-note-blocked">Lending here is paused: {state.mismatch}. Nothing was sent.</p>;
+  if (isLoading || !state || state.mismatch) {
+    return (
+      <>
+        {isLoading || !state ? (
+          <p className="geo-note">{isLoading ? 'Reading your Aave deposit…' : 'Could not read your Aave deposit right now. Try again in a moment.'}</p>
+        ) : (
+          <p className="geo-note geo-note-blocked">Lending here is paused: {state.mismatch}. Nothing was sent.</p>
+        )}
+        <WalletStepAlone on={busy !== null} />
+      </>
+    );
+  }
 
   const { frozen, supplied, balance, liquidity } = state;
   const withdrawLimit = maxLendWithdrawRaw(supplied, liquidity);

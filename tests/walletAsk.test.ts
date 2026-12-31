@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWalletAsk, LONG_AWAY_MS, OPEN_MS, walletLink, type WcProvider } from '../lib/wallet/walletAsk';
+import { createWalletAsk, LONG_AWAY_MS, NO_ANSWER_MS, OPEN_MS, walletLink, type WcProvider } from '../lib/wallet/walletAsk';
 import { ifSignedLate, walletStopOf } from '../lib/wallet/walletStop';
 
 const HASH = `0x${'ab'.repeat(32)}`;
@@ -20,7 +20,7 @@ function setup({ onPhone = true, native = 'rabby://' as string | undefined } = {
   const client = {
     request: async () => {},
     session: { keys: ['t'], get: () => session, update: async (_: string, next: Partial<typeof session>) => void Object.assign(session, next) },
-    core: { relayer: { events: relay, connected: true, restartTransport: restart, reconnectInProgress: true }, history: { events: history } },
+    core: { relayer: { events: relay, connected: true, connecting: false, restartTransport: restart, reconnectInProgress: true }, history: { events: history } },
   };
   const provider = {
     session,
@@ -213,6 +213,55 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     await vi.advanceTimersByTimeAsync(OPEN_MS);
     expect(s.opened).toEqual(['rabby://wc?requestId=1&sessionTopic=t']);
   });
+  it('leaving a panel hides only what that panel asked', async () => {
+    const s = setup();
+    s.asks.claim('header');
+    void s.request('wallet_switchEthereumChain', [{ chainId: '0x2105' }]);
+    await flush();
+    s.asks.hide('a panel');
+    expect(s.asks.shown()).not.toBeNull();
+    s.asks.hide('header');
+    expect(s.asks.shown()).toBeNull();
+  });
+  it('renews a connection that brings no answer after a return, once and without holding anything up', async () => {
+    const s = setup();
+    void s.trade();
+    await flush();
+    s.taken(1);
+    s.away(10_000);
+    expect(s.restart).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(NO_ANSWER_MS);
+    expect(s.restart).toHaveBeenCalledTimes(1);
+    expect(s.asks.shown()).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.restart).toHaveBeenCalledTimes(1);
+  });
+  it('never restarts a connection the library is still opening', async () => {
+    const s = setup();
+    void s.trade();
+    await flush();
+    s.taken(1);
+    s.client.core.relayer.connecting = true;
+    s.away(10_000);
+    await vi.advanceTimersByTimeAsync(NO_ANSWER_MS);
+    expect(s.restart).not.toHaveBeenCalled();
+  });
+  it('leaves the connection alone when the answer came, and renews it on Cancel after a trip to the wallet', async () => {
+    const s = setup();
+    void s.trade();
+    await flush();
+    s.taken(1);
+    s.away(10_000);
+    s.history.emit('history_updated', { id: 1, response: { result: HASH } });
+    await vi.advanceTimersByTimeAsync(NO_ANSWER_MS);
+    expect(s.restart).not.toHaveBeenCalled();
+    void s.trade().catch(() => {});
+    await flush();
+    s.taken(2);
+    s.away(1_000);
+    s.asks.shown()!.cancel();
+    expect(s.restart).toHaveBeenCalledTimes(1);
+  });
   it.each(['page', 'account', 'announced account'])('sends nothing when the %s changed while the connection was renewed', async (what) => {
     const s = setup();
     let done = () => {};
@@ -220,7 +269,7 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     s.away(LONG_AWAY_MS);
     const p = s.trade().catch((e) => e);
     await flush();
-    if (what === 'page') s.asks.hide();
+    if (what === 'page') s.asks.hide(null);
     else if (what === 'announced account') s.provider.accounts = ['0x2'];
     else s.session.namespaces = { eip155: { accounts: ['eip155:8453:0x2'] } };
     done();
@@ -232,7 +281,7 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     const s = setup();
     const p = s.trade();
     await flush();
-    s.asks.hide();
+    s.asks.hide(null);
     expect(s.asks.shown()).toBeNull();
     await vi.advanceTimersByTimeAsync(OPEN_MS);
     expect(s.opened).toEqual([]);

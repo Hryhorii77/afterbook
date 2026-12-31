@@ -137,12 +137,13 @@ export function useOnScreen(text = LEFT_PAGE, href?: string) {
     onScreen.current = true;
     return () => {
       onScreen.current = false;
-      walletAsk.hide();
+      walletAsk.hide(onScreen);
     };
   }, []);
   const hasLeft = () => !onScreen.current;
   const mustBeOnScreen = (said = text) => {
     if (hasLeft()) throw new LeftPageError(said, href);
+    walletAsk.claim(onScreen);
   };
   return { hasLeft, mustBeOnScreen };
 }

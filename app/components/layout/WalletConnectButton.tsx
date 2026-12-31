@@ -7,6 +7,7 @@ import { base } from 'wagmi/chains';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import { forgetWallet } from '@/lib/wallet/savedConnection';
 import { ConnectPill } from './ConnectPill';
+import { walletAsk } from '@/lib/wallet/walletAsk';
 import { WalletStep } from '../swap/WalletStep';
 import { useLang } from './Lang';
 import { useMode } from './Mode';
@@ -84,7 +85,10 @@ export function WalletConnectButton() {
       connectorName={connector?.name}
       onConnect={handleConnect}
       onDisconnect={handleDisconnect}
-      onSwitch={() => switchChain({ chainId: base.id })}
+      onSwitch={() => {
+        walletAsk.claim('header'); // it stays while the pages under it change
+        switchChain({ chainId: base.id });
+      }}
       switching={switching}
       switchFailed={!!switchError}
     />

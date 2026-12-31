@@ -27,3 +27,14 @@ export function WalletStep({ on, step = null, wide, children }: { on: boolean; s
     </>
   );
 }
+
+/** The same two on their own, for a panel whose buttons went away while the wallet is asked (another account was picked there). */
+export function WalletStepAlone({ on }: { on: boolean }) {
+  const ask = useSyncExternalStore(walletAsk.subscribe, walletAsk.shown, () => null);
+  if (!on || !ask) return null;
+  return (
+    <div className="basket-row">
+      <WalletStep on>{null}</WalletStep>
+    </div>
+  );
+}

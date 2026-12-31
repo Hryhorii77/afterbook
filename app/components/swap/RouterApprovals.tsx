@@ -8,7 +8,7 @@ import { STOCKS, USDC } from '@/lib/stocks/tokens';
 import { fmt } from './swapClient';
 import { useNotify } from '../notifications/notify';
 import { useSwapWallet, useTxRun } from './useSwapWallet';
-import { WalletStep } from './WalletStep';
+import { WalletStep, WalletStepAlone } from './WalletStep';
 
 // Portfolio: what KyberSwap's router (the only contract Afterbook's swaps approve) may still spend
 // from the connected wallet, for USDC and every tracked stock token, with a Revoke button that sets
@@ -97,6 +97,7 @@ export function RouterApprovals() {
           </button>
         </div>
       )}
+      <WalletStepAlone on={!!busy?.startsWith('revoke-') && (isLoading || isError || !open.some((t) => busy === `revoke-${t.symbol}`))} />
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
       <p className="geo-note">
         Router{' '}

@@ -145,6 +145,20 @@ it('hears the wallet after every return to the page, and while connecting', asyn
   expect(walletStopOf(await lost)?.kind).toBe('stopped');
   expect(await Promise.race([ask(), sleep(9_000).then(() => 'no answer')])).toBe(HASH);
 
+  // Signed while the connection died unnoticed: back on the page, the answer is heard without a tap.
+  answers = false;
+  const askedBefore = asked;
+  const unheard = ask();
+  while (asked === askedBefore) await sleep(50); // the wallet shows its next request a second after the last
+  const died = (site.core.relayer.provider as unknown as { connection: { socket: Record<string, () => void> } }).connection.socket;
+  for (const f of ['send', 'close', 'onmessage']) died[f] = () => {};
+  hidden = true;
+  change();
+  await wallet.respond({ topic: last.topic, response: { id: last.id, jsonrpc: '2.0', result: HASH } });
+  hidden = false;
+  change();
+  expect(await Promise.race([unheard, sleep(12_000).then(() => 'no answer')])).toBe(HASH);
+
   // The same with a wallet that waits for the person: it opens by itself, once, for this very request.
   answers = false;
   confirms = false;
