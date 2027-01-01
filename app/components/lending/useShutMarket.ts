@@ -70,7 +70,8 @@ export function useFeeds(stocks: AaveReserve[], oracle: `0x${string}`, enabled: 
     const feeds = new Map<number, FeedStatus>();
     stocks.forEach((s, i) => {
       const [params, reserve, source, round] = (read ?? []).slice(i * PER_STOCK, (i + 1) * PER_STOCK).map((r) => (r.status === 'success' ? r.result : null));
-      const pausedBy = (params as [bigint, boolean] | null)?.[1] ? 'Chainlink' : (reserve as { paused: boolean } | null)?.paused ? 'Aave' : null;
+      // Aave's first: with both paused it also refuses more of the stock, and the panel must not suggest adding it.
+      const pausedBy = (reserve as { paused: boolean } | null)?.paused ? 'Aave' : (params as [bigint, boolean] | null)?.[1] ? 'Chainlink' : null;
       const ours = typeof source === 'string' && source.toLowerCase() === CHAINLINK_FEEDS[s.symbol]?.toLowerCase();
       // Either pause is enough by itself; "not paused" needs every read.
       if (pausedBy) feeds.set(s.reserveId, { pausedBy, updatedAtMs: 0 });

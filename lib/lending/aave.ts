@@ -61,7 +61,11 @@ export interface AaveHubTotals {
 }
 
 export interface AaveStockLending {
+  /** The markets to show: open for new loans. */
   markets: StockLendingMarket[];
+  /** Every stock that can back a loan, the ones Aave has paused included: a wallet's loan still rests on those, so its health,
+   *  the borrow panel and the loan alerts read this list (2027-01-01). */
+  reserves: StockLendingMarket[];
   hub: AaveHubTotals;
   /** The spoke's USDC reserve (what every stock loan borrows). */
   usdcReserveId: number;
@@ -120,8 +124,8 @@ async function read(): Promise<AaveStockLending> {
 
   const byAddress = new Map(STOCKS.map((s) => [s.tokenAddress.toLowerCase(), s]));
   const stockIdx = reserves.map((r, i) => ({ r, i, stock: byAddress.get(r.underlying.toLowerCase()) })).filter((x) => x.stock);
-  const markets = await Promise.all(
-    stockIdx.map(async ({ r, i, stock }): Promise<StockLendingMarket | null> => {
+  const read = await Promise.all(
+    stockIdx.map(async ({ r, i, stock }): Promise<{ market: StockLendingMarket; paused: boolean } | null> => {
       const id = BigInt(i);
       const [cfg, dyn, supplied, spokeCfg] = await Promise.all([
         spoke<{ paused: boolean }>('getReserveConfig', [id]),
@@ -129,11 +133,10 @@ async function read(): Promise<AaveStockLending> {
         spoke<bigint>('getReserveSuppliedAssets', [id]),
         hubRead<{ addCap: bigint | number }>('getSpokeConfig', [BigInt(r.assetId), AAVE_MAG7_SPOKE]),
       ]);
-      // A paused reserve or one that is not collateral at all is not a market to show.
-      if (cfg.paused || dyn.collateralFactor === 0) return null;
+      if (dyn.collateralFactor === 0) return null; // not collateral at all
       const price = priceUsd(i);
       const addCap = Number(spokeCfg.addCap);
-      return {
+      const market: StockLendingMarket = {
         venue: 'aave',
         marketId: `aave:${i}`,
         symbol: stock!.symbol,
@@ -151,9 +154,11 @@ async function read(): Promise<AaveStockLending> {
         supplyApy: hub.supplyApr,
         url: aaveSpokeUrl,
       };
+      return { market, paused: cfg.paused };
     }),
   );
-  return { markets: markets.filter((m): m is StockLendingMarket => m != null), hub, usdcReserveId: usdcIdx, usdcAssetId: Number(usdcAsset) };
+  const all = read.filter((x) => x != null);
+  return { markets: all.filter((x) => !x.paused).map((x) => x.market), reserves: all.map((x) => x.market), hub, usdcReserveId: usdcIdx, usdcAssetId: Number(usdcAsset) };
 }
 
 // Same one-minute cache as lib/lending/morpho.ts: usage moves slowly, and it keeps

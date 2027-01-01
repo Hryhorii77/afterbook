@@ -65,9 +65,10 @@ export function feedStop(pos: AavePosition, change: LoanChange, feeds: Map<numbe
   const relied = (loan ? counted(withChange(pos, { ...change, withdrawRaw: ZERO })) : []).map((c) => c.reserve);
   const out = pos.collateral.find((c) => c.reserve.reserveId === change.reserveId)?.reserve;
   if ((change.withdrawRaw ?? ZERO) > ZERO && out && !relied.includes(out)) relied.push(out);
-  for (const r of relied) {
-    const by = feeds.get(r.reserveId)?.pausedBy;
-    if (by) return { why: 'paused', symbol: r.symbol, by };
+  // Aave's own pause is told first: it is the one that changes what can still be added.
+  for (const by of ['Aave', 'Chainlink'] as const) {
+    const r = relied.find((x) => feeds.get(x.reserveId)?.pausedBy === by);
+    if (r) return { why: 'paused', symbol: r.symbol, by };
   }
   if (!loan) return null;
   for (const r of relied) {

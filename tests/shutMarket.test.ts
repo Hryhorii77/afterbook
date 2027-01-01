@@ -81,6 +81,8 @@ describe('a paused, stuck or unread feed', () => {
       expect(stop(loan(10, 700), { addRaw: tokens(1) }, f)).toBeNull();
     }
     expect(feedStopText(stop(loan(10, 700), { borrowRaw: usdc(1) }, paused)!)).toContain('you can still repay and add collateral');
+    // With one stock paused by each, Aave's is told: it changes what can still be added.
+    expect(stop(loan(10, 100, 5), { borrowRaw: usdc(10) }, feeds({ pausedBy: 'Chainlink', updatedAtMs: 0 }, { pausedBy: 'Aave', updatedAtMs: 0 }))).toMatchObject({ symbol: 'AAPLc', by: 'Aave' });
     // Aave's own pause refuses more of that stock too.
     expect(feedStopText({ why: 'paused', symbol: 'NVDAc', by: 'Aave' })).toContain('add another stock as collateral');
   });
