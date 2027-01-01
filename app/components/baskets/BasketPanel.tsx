@@ -1,24 +1,24 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useAccount, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from 'wagmi';
+import { useAccount, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useSwitchChain, useWriteContract } from 'wagmi';
 import { base } from 'wagmi/chains';
-import { encodeFunctionData, erc20Abi, formatUnits, parseUnits, type Hex } from 'viem';
+import { erc20Abi, formatUnits, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { USDC } from '@/lib/stocks/tokens';
 import { deployedAccountProblem, deployedAccountStatus, depositAccountProblem } from '@/lib/baskets/depositAccount';
 import { ENROLLMENT_PAUSED, ENROLLMENT_PAUSED_MESSAGE } from '@/lib/baskets/enrollPause';
 import { askedStepOf, dismissAsked, onOpenSteps, openStep, signedStepOf, type Step } from '@/lib/baskets/openSteps';
-import { ifSignedLate } from '@/lib/wallet/walletRequests';
+import { ifSignedLate } from '@/lib/wallet/walletStop';
 import { withdrawalProblem } from '@/lib/baskets/withdrawCheck';
 import { signedFailureText } from '@/lib/baskets/signedAnswer';
 import { ownerActionMessage, startMessage } from '@/lib/baskets/startAuth';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { AfterSigningError } from '@/lib/swap/leftPage';
-import { askWithPanel, signs, signsTyped } from '@/lib/wallet/stillHere';
 import { useNotify } from '../notifications/notify';
 import { useOnScreen, useTxRun } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 interface Portfolio {
   portfolioId: string;
@@ -91,7 +91,8 @@ export function BasketPanel() {
 }
 
 function WalletBasketPanel() {
-  const { address } = useAccount();
+  const { address, chainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
   const { notify } = useNotify();
   const { signMessageAsync } = useSignMessage();
   const { signTypedDataAsync } = useSignTypedData();
@@ -103,7 +104,7 @@ function WalletBasketPanel() {
   // The run wrapper and the "still on screen" check every in-app swap uses: no signature or transfer is asked for once
   // this page is gone, and what a person signs after leaving is still submitted and told: a withdrawal and a USDC
   // transfer to their end (2026-12-24; the transfer's receipt since 2026-12-25).
-  const { hasLeft, mustBeOnScreen } = useOnScreen(LEFT, '/baskets');
+  const { hasLeft, mustBeOnScreen, maySwitch } = useOnScreen(LEFT, '/baskets');
   const { busy, error, setError, run: txRun, settled } = useTxRun({
     declined: 'Signature declined in your wallet — nothing was submitted.',
     declinedTitle: 'Signature declined',
@@ -226,16 +227,16 @@ function WalletBasketPanel() {
     return txRun(label, fn);
   };
   /** Asks the wallet for a deposit or a withdrawal: only while this panel is on screen and no other step this wallet signed is
-   *  still going on. Returns the answer and what to call when the step is over. `onLate`: a transaction signed after "Stop
-   *  waiting" is followed like any other (a withdrawal's signature isn't: it is never submitted then, so nothing moves). */
-  const askWallet = async <T,>(step: Step, about: Parameters<typeof askWithPanel>[0], request: () => Promise<T>, left?: string, onLate?: (hash: Hex) => Promise<void>): Promise<[T, () => void]> => {
+   *  still going on. Returns the answer and what to call when the step is over. `onLate`: a transaction signed after Cancel
+   *  is followed like any other (a withdrawal's signature isn't: it is never submitted then, so nothing moves). */
+  const askWallet = async <T,>(step: Step, request: () => Promise<T>, left?: string, onLate?: (hash: Hex) => Promise<void>): Promise<[T, () => void]> => {
     if (!address) throw new Error('Connect a wallet first.');
     const other = signedStepOf(address);
     if (other) throw new Error(`A ${other} you signed with this wallet is still being confirmed, so your wallet wasn\u2019t asked for this one.`);
     mustBeOnScreen(left);
     const open = openStep(address, step);
     try {
-      const answer = await askWithPanel(about, request);
+      const answer = await request();
       open.signed();
       return [answer, open.end];
     } catch (e) {
@@ -270,7 +271,7 @@ function WalletBasketPanel() {
       if (!review) return;
       if (ENROLLMENT_PAUSED) throw new Error(ENROLLMENT_PAUSED_MESSAGE);
       mustBeOnScreen();
-      const signature = await askWithPanel(signs({ raw: review.message.raw }), () => signMessageAsync({ message: { raw: review.message.raw } }));
+      const signature = await signMessageAsync({ message: { raw: review.message.raw } });
       await submitSigned(
         '/api/baskets/enroll',
         {
@@ -305,7 +306,7 @@ function WalletBasketPanel() {
       if (!address) throw new Error('Connect a wallet first.');
       const issuedAt = Date.now();
       mustBeOnScreen();
-      const signature = await askWithPanel(signs(startMessage(address, issuedAt)), () => signMessageAsync({ message: startMessage(address, issuedAt) }));
+      const signature = await signMessageAsync({ message: startMessage(address, issuedAt) });
       await submitSigned('/api/baskets/start', { owner: address, issuedAt, signature }, 'request to start automation');
       endNote('Basis Tilt', 'Automation started.');
       settled();
@@ -331,7 +332,12 @@ function WalletBasketPanel() {
       const link = (h: string) => `https://basescan.org/tx/${h}`;
       const REVERTED = 'The transfer didn\u2019t go through (it reverted or was cancelled), so your USDC didn\u2019t move; only the network fee was paid.';
       const confirmed = `Your transfer of ${sent} USDC to your Basis Tilt account confirmed. Your balance there updates once Glider has counted it.`;
-      const [hash, ended] = await askWallet('deposit', { kind: 'tx', to: USDC.address, data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value] }) }, () => writeContractAsync({ account: address, address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX }), undefined, async (late) => {
+      // On its own, before the check that this page is still open: inside the transfer's request it could be answered long after the person left.
+      if (chainId !== base.id) {
+        maySwitch();
+        await switchChainAsync({ chainId: base.id });
+      }
+      const [hash, ended] = await askWallet('deposit', () => writeContractAsync({ account: address, address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX }), undefined, async (late) => {
         // What Glider counts is read again once it has ended (the effect on `signedStep`).
         try {
           const mined = await waitOk(publicClient, address, late, REVERTED);
@@ -392,7 +398,7 @@ function WalletBasketPanel() {
         if (!address) throw new Error('Connect a wallet first.');
         const issuedAt = Date.now();
         mustBeOnScreen();
-        auth = { issuedAt, signature: await askWithPanel(signs(ownerActionMessage('withdraw-sell', address, issuedAt)), () => signMessageAsync({ account: address, message: ownerActionMessage('withdraw-sell', address, issuedAt) })) };
+        auth = { issuedAt, signature: await signMessageAsync({ account: address, message: ownerActionMessage('withdraw-sell', address, issuedAt) }) };
       }
       // Left after that first signature: don't even ask for the sale to be prepared.
       mustBeOnScreen();
@@ -415,7 +421,7 @@ function WalletBasketPanel() {
           : 'your Basis Tilt account is not loaded.';
       if (problem) throw new Error(`Refused: the withdrawal to sign is not the one you asked for: ${problem} Nothing was signed.`);
       const { domain, types, primaryType, message } = sig.typedData;
-      const [signature, ended] = await askWallet('withdrawal', signsTyped({ domain, types, primaryType, message }), () => signTypedDataAsync({ account: address, domain, types, primaryType, message } as Parameters<typeof signTypedDataAsync>[0]), LEFT_PREPARED);
+      const [signature, ended] = await askWallet('withdrawal', () => signTypedDataAsync({ account: address, domain, types, primaryType, message } as Parameters<typeof signTypedDataAsync>[0]), LEFT_PREPARED);
       const over = async () => {
         settled();
         ended();
@@ -513,12 +519,14 @@ function WalletBasketPanel() {
             Message hash: <code>{review.message.raw}</code>
           </p>
           <div className="basket-row">
+            <WalletStep on={busy === 'enroll'}>
             <button type="button" className="btn" onClick={confirmEnroll} disabled={locked}>
               {busy === 'enroll' ? 'Waiting for signature…' : 'Sign and enroll'}
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={locked}>
               Cancel
             </button>
+            </WalletStep>
           </div>
         </>
       )}
@@ -537,6 +545,7 @@ function WalletBasketPanel() {
               </>
             )}
           </p>
+          <WalletStepAlone on={(busy === 'deposit' && !depositAddr) || (busy === 'start' && portfolio.schedule.status !== 'paused')} />
           {depositAddr && (
             <div className="basket-deposit">
               <p className="geo-note" style={{ marginTop: 0 }}>
@@ -564,9 +573,11 @@ function WalletBasketPanel() {
                 >
                   Max
                 </button>
+                <WalletStep on={busy === 'deposit'}>
                 <button type="button" className="btn" onClick={() => sendUsdc(depositAddr)} disabled={locked || !canSend}>
                   {busy === 'deposit' ? (depositSent ? 'Confirming onchain…' : 'Confirm in wallet…') : 'Send USDC'}
                 </button>
+                </WalletStep>
               </div>
               {overBalance && (
                 <p className="geo-note geo-note-blocked" style={{ marginTop: 0 }}>
@@ -617,13 +628,17 @@ function WalletBasketPanel() {
           )}
           <div className="basket-row">
             {portfolio.schedule.status === 'paused' && (
+              <WalletStep on={busy === 'start'}>
               <button type="button" className="btn" onClick={startAutomation} disabled={locked || !withdrawable || !depositAddr}>
                 {busy === 'start' ? 'Starting…' : 'Start automation'}
               </button>
+              </WalletStep>
             )}
+            <WalletStep on={busy === 'withdraw'}>
             <button type="button" className="btn btn-secondary" onClick={() => withdrawAll(true)} disabled={locked || !withdrawable}>
               {busy === 'withdraw' ? 'Withdrawing…' : 'Withdraw as USDC'}
             </button>
+            </WalletStep>
             <button type="button" className="btn btn-secondary" onClick={() => withdrawAll(false)} disabled={locked || !withdrawable}>
               Withdraw as tokens
             </button>

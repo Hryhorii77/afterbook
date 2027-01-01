@@ -1,48 +1,106 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readStore, recordLateRun, writeStore } from '../lib/agent/ruleStore';
-import type { Rule, RuleRun } from '../lib/agent/rules';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { addNewSwap, finishRun, ruleState, runWith, runWithout, spentUsd, type Rule } from '../lib/agent/rules';
 
-const H = (c: string) => `0x${c.repeat(64)}`;
-const slot = '2026-12-30';
-const rule: Rule = { id: 'rule_1', symbol: 'NVDAc', usd: 100, cadence: { kind: 'weekly', weekday: 3 }, capUsd: null, maxPremiumBp: 100, maxCostBp: 100, earningsDays: 0, paused: false, startKey: '2026-12-01', createdAt: 1 };
-const basket: Rule = { ...rule, id: 'rule_2', symbol: 'basket', kind: 'rebalance', targets: [{ symbol: 'NVDAc', weightPct: 50 }, { symbol: 'METAc', weightPct: 50 }] };
-const run: RuleRun = { ruleId: 'rule_1', symbol: 'NVDAc', slot, at: 1, outcome: 'pending', usd: 100, hash: H('a') };
+let { forgetAsked, holdAsked, noteAsked, readStore, writeStore } = await import('../lib/agent/ruleStore');
+/** The page loads again: storage stays, memory doesn't. */
+const reload = async () => {
+  vi.resetModules();
+  ({ forgetAsked, holdAsked, noteAsked, readStore, writeStore } = await import('../lib/agent/ruleStore'));
+};
 
-describe('a rule\u2019s buy signed after the page was reloaded', () => {
-  beforeEach(() => {
-    const kept = new Map<string, string>();
-    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
-    vi.stubGlobal('window', new EventTarget());
-  });
-  afterEach(() => vi.unstubAllGlobals());
+const storage = () => {
+  const m = new Map<string, string>();
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+};
+const rule: Rule = { id: 'rule_1', symbol: 'NVDAc', usd: 25, cadence: { kind: 'weekly', weekday: 5 }, capUsd: null, maxPremiumBp: 100, maxCostBp: 50, earningsDays: 0, paused: false, startKey: '2027-01-01', createdAt: 1 };
+const asked = { ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 5, usd: 25 };
 
-  it('is held for its run and counted once', () => {
-    writeStore([rule], []);
-    recordLateRun({ ruleId: 'rule_1', slot, usd: 100 }, null, 2);
-    recordLateRun({ ruleId: 'rule_1', slot, usd: 100 }, H('b'), 3);
-    expect(readStore().runs).toMatchObject([{ outcome: 'pending', usd: 100, hash: H('b') }]);
-    recordLateRun({ ruleId: 'rule_1', slot, usd: 100 }, H('b'), 4);
-    expect(readStore().runs).toHaveLength(1);
-    expect(readStore().runs[0].usd).toBe(100);
+beforeEach(async () => {
+  await reload();
+  vi.stubGlobal('localStorage', storage());
+  vi.stubGlobal('sessionStorage', storage());
+  writeStore([rule], []);
+});
+
+describe('a rule’s buy the wallet had when the page was reloaded', () => {
+  it('holds the run once, until the person says it didn’t go through', async () => {
+    expect(readStore().rules).toHaveLength(1);
+    noteAsked(asked);
+    await reload();
+    holdAsked();
+    holdAsked();
+    const { rules, runs } = readStore();
+    expect(runs).toMatchObject([{ ruleId: 'rule_1', slot: '2027-01-01', outcome: 'pending', usd: 25 }]);
+    expect(runs[0].hash).toBeUndefined();
+    expect(ruleState(rules[0], runs, '2027-01-01').kind).not.toBe('due');
+    expect(runWithout(runs[0], undefined)).toBeNull();
   });
-  it('joins another buy of the same run', () => {
-    writeStore([rule], [run]);
-    recordLateRun({ ruleId: 'rule_1', slot, usd: 100 }, H('b'), 2);
-    expect(readStore().runs).toMatchObject([{ outcome: 'pending', usd: 200 }]);
-  });
-  it('is in a basket run\u2019s amount already', () => {
-    writeStore([basket], [{ ...run, ruleId: 'rule_2', hashes: [H('a')], whole: true }]);
-    recordLateRun({ ruleId: 'rule_2', slot, usd: 50 }, H('b'), 2);
-    expect(readStore().runs).toMatchObject([{ usd: 100, hash: H('a') }]);
-  });
-  it('is added to a basket run that had stopped part way, whose amount is what it really paid', () => {
-    writeStore([basket], [{ ...run, ruleId: 'rule_2', outcome: 'bought', usd: 50, hashes: [H('a')], note: 'Stopped part way: META not bought this run.' }]);
-    recordLateRun({ ruleId: 'rule_2', slot, usd: 50 }, H('b'), 2);
-    expect(readStore().runs).toMatchObject([{ outcome: 'pending', usd: 100, hash: H('b'), note: 'stopped part way; one more swap was signed later' }]);
-  });
-  it('changes nothing for a rule that is gone', () => {
-    writeStore([], []);
-    recordLateRun({ ruleId: 'rule_1', slot, usd: 100 }, H('b'), 2);
+  it.each(['ended', 'skipped'])('holds nothing when the request had %s', async (how) => {
+    const over = noteAsked(asked);
+    if (how === 'ended') over();
+    else forgetAsked('rule_1', asked.slot);
+    await reload();
+    holdAsked();
     expect(readStore().runs).toEqual([]);
+  });
+  it('keeps one request’s note when another one ends, of the same run or another rule’s', async () => {
+    noteAsked(asked); // expired in the wallet, so it can still be signed
+    noteAsked({ ...asked, at: 6 })();
+    noteAsked({ ...asked, ruleId: 'rule_2', at: 7 })();
+    await reload();
+    holdAsked();
+    expect(readStore().runs).toMatchObject([{ ruleId: 'rule_1', outcome: 'pending', usd: 25 }]);
+  });
+  it('counts a cancelled request beside the buy made on a second try, and keeps the run when that one fails', async () => {
+    const B = `0x${'ab'.repeat(32)}`;
+    noteAsked(asked);
+    writeStore([rule], [{ ...asked, outcome: 'pending', hash: B }]);
+    await reload();
+    holdAsked();
+    const [run] = readStore().runs;
+    expect(run).toMatchObject({ outcome: 'pending', usd: 50, hash: B }); // the one with a hash is followed first
+    expect(spentUsd('rule_1', [run])).toBe(50);
+    const failed = runWithout(run, B)!;
+    expect(failed).toMatchObject({ outcome: 'pending', usd: 25 });
+    expect(ruleState(rule, [failed], '2027-01-01').kind).not.toBe('due');
+    const bought = runWith(run, B);
+    expect(bought).toMatchObject({ outcome: 'pending', usd: 50 });
+    expect(runWithout(bought, undefined)).toMatchObject({ outcome: 'bought', usd: 25, hash: B });
+  });
+  it('counts a basket’s later stock once: in the planned total while the run’s end is unknown, on its own after it stopped', async () => {
+    const A = `0x${'ab'.repeat(32)}`;
+    const whole = { ...asked, outcome: 'pending' as const, usd: 100, hash: A, hashes: [A], whole: true as const };
+    noteAsked({ ...asked, usd: 50, later: true });
+    writeStore([rule], [whole]);
+    await reload();
+    holdAsked();
+    expect(readStore().runs).toEqual([whole]);
+    noteAsked({ ...asked, usd: 50, later: true });
+    writeStore([rule], [finishRun(whole, { ...asked, outcome: 'bought', usd: 50, hash: A, hashes: [A] })]);
+    await reload();
+    holdAsked();
+    const [run] = readStore().runs;
+    expect(run).toMatchObject({ outcome: 'pending', usd: 100 });
+    expect(runWithout(run, undefined)).toMatchObject({ outcome: 'bought', usd: 50, hash: A });
+  });
+  it('keeps two requests without a hash apart, and each answer is about one', async () => {
+    noteAsked(asked);
+    noteAsked({ ...asked, at: 6 });
+    await reload();
+    holdAsked();
+    holdAsked();
+    const [run] = readStore().runs;
+    expect(run).toMatchObject({ outcome: 'pending', usd: 50 });
+    const one = runWith(run, undefined);
+    expect(one).toMatchObject({ outcome: 'pending', usd: 50 });
+    expect(runWithout(one, undefined)).toMatchObject({ outcome: 'bought', usd: 25 });
+    expect(runWithout(runWithout(run, undefined)!, undefined)).toBeNull();
+  });
+  it('holds nothing when the person only went to another page and back: the run still says itself how it ends', () => {
+    noteAsked(asked);
+    holdAsked();
+    expect(readStore().runs).toEqual([]);
+    const sent = addNewSwap(readStore().runs[0], { ...asked, outcome: 'pending', hash: `0x${'ab'.repeat(32)}` });
+    expect(sent.usd).toBe(25);
   });
 });

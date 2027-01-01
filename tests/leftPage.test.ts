@@ -34,8 +34,8 @@ describe('what a basket says after the person left it', () => {
     expect(leftAfterApproval(new Error('User rejected the request.'))).toMatch(/^You declined the swap in your wallet\. The swap wasn’t sent, but the approval you signed stays/);
   });
   it('never says nothing was sent when something was, nor that a request still open in the wallet has ended', () => {
-    const left = new WalletStopError('left');
-    const open = new WalletStopError('stopped', 7);
+    const left = new LeftPageError(LEFT_PAGE);
+    const open = new WalletStopError('expired', 'trade');
     const at = (e: unknown, done: string[]) => leftBasketText({ side: 'buy', done, notDone: ['AAPLc', 'METAc'], open: openInWallet(e) ? 'AAPLc' : null, reason: stopReason(e, 'AAPLc'), approved: '60 USDC' });
     expect(at(left, ['NVDAc'])).toBe('You bought NVDAc. Not bought: AAPLc, METAc. The router may still be approved to spend 60 USDC; you can revoke it on Portfolio.');
     expect(at(open, [])).toBe('Your wallet may still show the request for AAPLc, and signing it there still sends it. If you already signed it, check your wallet’s activity. Not bought: METAc. The router may still be approved to spend 60 USDC; you can revoke it on Portfolio.');

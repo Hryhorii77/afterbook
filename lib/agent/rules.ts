@@ -83,7 +83,7 @@ export interface RuleRun {
   reason?: string;
   /** A rebalance run: every swap's hash (`hash` is the first, which settles a pending run). */
   hashes?: string[];
-  /** Every swap this run made, only when one was signed after "Stop waiting": `usd`, `hash`, `hashes` and `outcome` above are
+  /** Every swap this run made, only when one was signed after Cancel: `usd`, `hash`, `hashes` and `outcome` above are
    *  then worked out from these (withSwaps), never added to by hand. */
   swaps?: RunSwap[];
   /** A basket run written down at its first swap with its whole planned amount, until its end is known: its later swaps are in
@@ -99,7 +99,7 @@ export interface RunSwap {
   usd: number;
   hashes: string[];
   state: 'sent' | 'bought';
-  /** Signed after "Stop waiting". Without a hash the person says what became of it. */
+  /** Signed after Cancel. Without a hash the person says what became of it. */
   late?: true;
 }
 const swapsOf = (r: RuleRun | undefined): RunSwap[] =>
@@ -123,18 +123,24 @@ function withSwaps(run: RuleRun, swaps: RunSwap[]): RuleRun {
   };
 }
 
-/** A swap signed after "Stop waiting" joins what the slot already holds: a newer buy of the same run is never lost, or the run
+/** A swap signed after Cancel joins what the slot already holds: a newer buy of the same run is never lost, or the run
  *  would be due again. `late` holds only its own swap. */
 export function addLateSwap(was: RuleRun | undefined, late: RuleRun): RuleRun {
   const swaps = swapsOf(was);
   const next: RunSwap = { usd: late.usd ?? 0, hashes: late.hash ? [late.hash] : [], state: 'sent', late: true };
   if (was && swaps.some((s) => (late.hash ? has(s, late.hash) : s.late && has(s, undefined)))) return was;
-  // The same swap, told before without its hash; the person may have said since what became of it.
-  const told = swaps.find((s) => s.late && has(s, undefined));
-  if (was && told) return withSwaps(was, swaps.map((s) => (s === told ? { ...s, hashes: next.hashes } : s)));
+  // One without a hash is another request (addHeldSwap): a rule's late swap always comes with its own.
   const note = late.note ?? (was?.outcome === 'skipped' ? undefined : was?.note);
   return withSwaps({ ...late, ...(note ? { note } : {}), ...(was?.whole ? { whole: true as const } : {}) }, [...swaps, next]);
 }
+/** A buy the wallet still had when the page was reloaded or after Cancel: on its own beside whatever the run holds already, also
+ *  another one without a hash, since each of them can have been signed. */
+export const addHeldSwap = (was: RuleRun | undefined, held: RuleRun): RuleRun => {
+  const swaps = swapsOf(was);
+  return withSwaps(was && swaps.length ? was : held, [...swaps, { usd: held.usd ?? 0, hashes: [], state: 'sent', late: true }]);
+};
+/** How many of a run's buys only the person can say the outcome of. */
+export const unknownBuys = (run: RuleRun) => swapsOf(run).filter((s) => s.state === 'sent' && has(s, undefined));
 /** A new swap just sent, also when a late one was written down while the wallet was asked. */
 export function addNewSwap(was: RuleRun | undefined, sent: RuleRun): RuleRun {
   const swaps = swapsOf(was).filter((s) => !has(s, sent.hash));
@@ -151,15 +157,26 @@ export function finishRun(was: RuleRun | undefined, done: RuleRun): RuleRun {
   const note = done.note ?? was?.note;
   return withSwaps({ ...done, ...(note ? { note } : {}) }, [...rest, { ...own, ...(mine?.late ? { late: true as const } : {}) }]);
 }
-/** What a run becomes when one of its swaps (no hash: the one signed late without it) is known not to have gone through: null
+/** The swap with this hash; without one, the first the person hasn't spoken for: each answer is about one buy. */
+const isIt = (swaps: RunSwap[], hash: string | undefined) => {
+  const first = swaps.find((s) => s.state === 'sent' && has(s, undefined));
+  return (s: RunSwap) => (hash ? has(s, hash) : s === first);
+};
+/** What a run becomes when one of its swaps (no hash: one signed late without it) is known not to have gone through: null
  *  when that was all of it, so it is due again. */
 export function runWithout(run: RuleRun, hash: string | undefined): RuleRun | null {
-  const swaps = swapsOf(run).filter((s) => !(s.state === 'sent' && has(s, hash)));
+  const all = swapsOf(run);
+  const it = isIt(all, hash);
+  const swaps = all.filter((s) => !(s.state === 'sent' && it(s)));
   const { whole: _whole, ...rest } = run;
   return swaps.length ? { ...withSwaps(rest, swaps), note: 'One swap didn\u2019t go through.' } : null;
 }
 /** And when it did. */
-export const runWith = (run: RuleRun, hash: string | undefined): RuleRun => withSwaps(run, swapsOf(run).map((s) => (has(s, hash) ? { ...s, state: 'bought' } : s)));
+export const runWith = (run: RuleRun, hash: string | undefined): RuleRun => {
+  const swaps = swapsOf(run);
+  const it = isIt(swaps, hash);
+  return withSwaps(run, swaps.map((s) => (it(s) ? { ...s, state: 'bought' } : s)));
+};
 /** Whether that swap is still waited for. */
 export const waitsFor = (run: RuleRun | undefined, hash: string) => swapsOf(run).some((s) => s.state === 'sent' && has(s, hash));
 

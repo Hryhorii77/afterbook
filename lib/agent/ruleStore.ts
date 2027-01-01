@@ -1,12 +1,9 @@
-// Where /rules keeps its rules and runs: this browser only (owner choice, 2026-11-11). Also written from outside the page, for a
-// run's buy signed after a reload, when the panel that asked for it is gone (recordLateRun).
+// Where /rules keeps its rules and runs: this browser only (owner choice, 2026-11-11).
 import { getStock } from '@/lib/stocks/tokens';
-import { addLateSwap, cleanRules, cleanRuns, isRebalance, runSymbol, type Rule, type RuleRun } from './rules';
+import { addHeldSwap, cleanRules, cleanRuns, type Rule, type RuleRun } from './rules';
 
 export const RULES_KEY = 'afterbook-rules';
 export const RUNS_KEY = 'afterbook-rule-runs';
-/** On `window`, when recordLateRun wrote a run: the browser's own `storage` event reaches only other tabs. */
-export const RUNS_CHANGED = 'afterbook-rule-runs-changed';
 
 export const known = (s: string) => !!getStock(s);
 export const liveIds = (rules: Rule[]) => new Set(rules.map((r) => r.id));
@@ -31,22 +28,59 @@ export function writeStore(rules: Rule[], runs: RuleRun[]): boolean {
   }
 }
 
-/** The run a wallet request buys for, and what that swap spends: kept with the open request (lib/wallet/openRequests.ts). */
-export interface RunOf {
-  ruleId: string;
-  slot: string;
-  usd: number;
+/** The buys runs asked the wallet for that may still be signed, one note per request. In this tab's own storage: it outlives a reload
+ *  (iPhones reload a page left for the wallet), and another tab never takes a request still open here for a lost one. The limit of that:
+ *  once the tab is closed, or in another one, the run is due again although the wallet can still sign the request. */
+const ASKED_KEY = 'afterbook-rule-asked';
+/** `later`: a basket's stock after its first one was sent. Until that run's end is known, its amount has this one in it already. */
+type AskedRun = Pick<RuleRun, 'ruleId' | 'symbol' | 'slot' | 'at'> & { usd: number; later?: true };
+type Note = AskedRun & { id: string };
+
+function notes(): Note[] {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(ASKED_KEY) ?? '[]') as unknown;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return []; // Not ours, or blocked storage.
+  }
+}
+function keepNotes(list: Note[]) {
+  try {
+    if (list.length) sessionStorage.setItem(ASKED_KEY, JSON.stringify(list.slice(-20)));
+    else sessionStorage.removeItem(ASKED_KEY);
+  } catch {
+    // Blocked storage: as without them.
+  }
 }
 
-/** A run's buy signed after its page was reloaded: held and counted toward the cap like any late swap (addLateSwap). */
-export function recordLateRun(of: RunOf, hash: string | null, now = Date.now()): void {
-  const { rules, runs } = readStore();
-  const rule = rules.find((r) => r.id === of.ruleId);
-  if (!rule) return;
-  const mine = (r: RuleRun) => r.ruleId === of.ruleId && r.slot === of.slot;
-  const was = runs.find(mine);
-  if (was?.whole) return;
-  const run = addLateSwap(was, { ruleId: of.ruleId, symbol: runSymbol(rule), slot: of.slot, at: now, outcome: 'pending', usd: Math.round(of.usd * 100) / 100, ...(hash ? { hash } : {}), ...(was?.note && isRebalance(rule) ? { note: 'stopped part way; one more swap was signed later' } : {}) });
-  writeStore(rules, cleanRuns([run, ...runs.filter((r) => !mine(r))], liveIds(rules)));
-  window.dispatchEvent(new Event(RUNS_CHANGED));
+/** Notes from this page load: their runs still go on in memory, also behind another page of the site, and say themselves how they end. */
+const stillHere = new Set<string>();
+
+/** Written right before the wallet is asked; what it returns takes away this request's own note. */
+export function noteAsked(run: AskedRun): () => void {
+  const id = `${run.at}-${Math.random().toString(36).slice(2)}`;
+  stillHere.add(id);
+  keepNotes([...notes(), { ...run, id }]);
+  return () => {
+    stillHere.delete(id);
+    keepNotes(notes().filter((n) => n.id !== id));
+  };
 }
+
+/** After a reload: a run whose request was open or cancelled is held until the person says what became of it, so it can't be bought
+ *  twice. One bought on a later try too: the first request can have been signed as well, and then counts toward the cap. */
+export function holdAsked() {
+  const lost = notes().filter((n) => !stillHere.has(n.id));
+  if (!lost.length) return;
+  const { rules, runs } = readStore();
+  let next = runs;
+  for (const { id: _id, later, ...run } of lost) {
+    const was = next.find((r) => r.ruleId === run.ruleId && r.slot === run.slot);
+    if (later && was?.whole) continue;
+    next = [addHeldSwap(was, { ...run, outcome: 'pending' }), ...next.filter((r) => r !== was)];
+  }
+  if (writeStore(rules, cleanRuns(next, liveIds(rules)))) keepNotes(notes().filter((n) => stillHere.has(n.id)));
+}
+
+/** The person skipped the run after its request had expired: nothing to hold. */
+export const forgetAsked = (ruleId: string, slot: string) => keepNotes(notes().filter((n) => n.ruleId !== ruleId || n.slot !== slot));

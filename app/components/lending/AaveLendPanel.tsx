@@ -22,6 +22,8 @@ import { afterFeeReserve, FEE_RESERVE_NOTE, leavesNoFeeRoom, parseAmount, useBus
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
+import { useTurns } from './oneAtATime';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 // Lend USDC into Aave V4's Equities pool through the MAG7 spoke, from the visitor's own wallet (real
 // money; lib/lending/aaveBorrow.ts has the verified contract facts). Two actions:
@@ -42,6 +44,8 @@ export interface AaveLendProps {
   utilization: number;
   /** Lets the page lock its eligibility box while a step is with the wallet (unticking it closes this panel). */
   onBusy?: (busy: boolean) => void;
+  /** The page's other Aave panel is working: this one can't start meanwhile. */
+  locked?: boolean;
 }
 
 const HERE = '/borrow#lend-here';
@@ -50,19 +54,20 @@ type Tab = 'deposit' | 'withdraw';
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const ZERO = BigInt(0);
 
-export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBusy }: AaveLendProps) {
+export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBusy, locked = false }: AaveLendProps) {
   const { address } = useAccount();
   const { notify } = useNotify();
   const wallet = useSwapWallet();
   const publicClient = usePublicClient({ chainId: base.id });
   const { writeContractAsync } = useWriteContract();
-  const { busy, setBusy, error, run, settled } = useTxRun({
+  const { busy, setBusy, error, run: txRun, settled } = useTxRun({
     declined: 'Declined in your wallet. That step was not submitted.',
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
     failedTitle: 'Lending stopped',
     leftTitle: 'You left during a lending step',
   });
+  const run = useTurns('lend', txRun);
   useBusySignal(busy !== null, onBusy);
 
   const [tab, setTab] = useState<Tab>('deposit');
@@ -123,11 +128,22 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
       <>
         <p className="geo-note" style={{ marginTop: 0 }}>Connect a wallet on Base to lend USDC here.</p>
         <WalletConnectButton />
+        <WalletStepAlone on={busy !== null} />
       </>
     );
   }
-  if (isLoading || !state) return <p className="geo-note">{isLoading ? 'Reading your Aave deposit…' : 'Could not read your Aave deposit right now. Try again in a moment.'}</p>;
-  if (state.mismatch) return <p className="geo-note geo-note-blocked">Lending here is paused: {state.mismatch}. Nothing was sent.</p>;
+  if (isLoading || !state || state.mismatch) {
+    return (
+      <>
+        {isLoading || !state ? (
+          <p className="geo-note">{isLoading ? 'Reading your Aave deposit…' : 'Could not read your Aave deposit right now. Try again in a moment.'}</p>
+        ) : (
+          <p className="geo-note geo-note-blocked">Lending here is paused: {state.mismatch}. Nothing was sent.</p>
+        )}
+        <WalletStepAlone on={busy !== null} />
+      </>
+    );
+  }
 
   const { frozen, supplied, balance, liquidity } = state;
   const withdrawLimit = maxLendWithdrawRaw(supplied, liquidity);
@@ -307,9 +323,11 @@ export function AaveLendPanel({ usdc, usdcAssetId, supplyApr, utilization, onBus
 
       {problem && <p className="geo-note geo-note-blocked">{problem}</p>}
       <div className="basket-row">
-        <button type="button" className="btn" onClick={tab === 'deposit' ? doDeposit : doWithdraw} disabled={busy !== null || !changed || !!problem}>
+        <WalletStep on={busy !== null}>
+        <button type="button" className="btn" onClick={tab === 'deposit' ? doDeposit : doWithdraw} disabled={busy !== null || locked || !changed || !!problem}>
           {busyLabel ?? (tab === 'deposit' ? 'Lend USDC' : 'Withdraw USDC')}
         </button>
+        </WalletStep>
       </div>
       <p className="geo-note">
         {tab === 'deposit'

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   RULE_LIMITS,
   cadenceText,
-  addLateSwap,
+  addHeldSwap, addLateSwap,
   addNewSwap,
   cleanRuns,
   finishRun,
@@ -185,12 +185,13 @@ describe('a swap signed after "Stop waiting"', () => {
     expect(run).toMatchObject({ outcome: 'pending', usd: 100, hash: H('b') });
     expect(finishRun(run, own(50, 'c', 'bought'))).toMatchObject({ outcome: 'pending', usd: 100 });
   });
-  it('counts once when it is told without its hash first, or marked by the person', () => {
-    const told = addLateSwap(undefined, { ...late, hash: undefined });
-    expect(told.hash).toBeUndefined();
-    expect(addLateSwap(told, late)).toMatchObject({ outcome: 'pending', usd: 50, hash: H('b') });
-    const marked = { ...runWith(told, undefined), note: MARKED_NOTE };
-    expect(addLateSwap(saved(marked)[0], late)).toMatchObject({ outcome: 'bought', usd: 50, hash: H('b') });
+  it('counts beside a held buy of another request (two tabs), also one the person answered for, and once when told twice', () => {
+    const held = addHeldSwap(undefined, { ...late, hash: undefined });
+    const both = addLateSwap(held, late);
+    expect(both).toMatchObject({ outcome: 'pending', usd: 100, hash: H('b') });
+    expect(runWithout(both, H('b'))).toMatchObject({ outcome: 'pending', usd: 50 }); // the held one can still be signed
+    const marked = { ...runWith(held, undefined), note: MARKED_NOTE };
+    expect(addLateSwap(saved(marked)[0], late)).toMatchObject({ outcome: 'pending', usd: 100, hash: H('b') });
     const run = addLateSwap(undefined, late);
     expect(addLateSwap(run, late)).toBe(run);
   });

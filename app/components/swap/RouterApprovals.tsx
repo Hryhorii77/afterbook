@@ -8,6 +8,7 @@ import { STOCKS, USDC } from '@/lib/stocks/tokens';
 import { fmt } from './swapClient';
 import { useNotify } from '../notifications/notify';
 import { useSwapWallet, useTxRun } from './useSwapWallet';
+import { WalletStep, WalletStepAlone } from './WalletStep';
 
 // Portfolio: what KyberSwap's router (the only contract Afterbook's swaps approve) may still spend
 // from the connected wallet, for USDC and every tracked stock token, with a Revoke button that sets
@@ -39,7 +40,7 @@ export function RouterApprovals() {
     query: { enabled: !!address },
   });
 
-  if (!address) return null;
+  if (!address) return <WalletStepAlone on={!!busy?.startsWith('revoke-')} />;
 
   const open = TOKENS.map((t, i) => ({ ...t, amount: (data?.[i]?.result as bigint | undefined) ?? BigInt(0) })).filter((t) => t.amount > BigInt(0));
   const failedReads = data?.filter((d) => d.status === 'failure').length ?? 0;
@@ -74,9 +75,13 @@ export function RouterApprovals() {
               <span className="approval-text">
                 <strong>{t.symbol}</strong> {t.amount >= UNLIMITED ? 'unlimited' : `up to ${fmt(t.amount, t.decimals, t.decimals)}`}
               </span>
+              <span className="approval-actions">
+              <WalletStep on={busy === `revoke-${t.symbol}`}>
               <button type="button" className="btn btn-secondary" onClick={() => revoke(t)} disabled={busy !== null}>
                 {busy === `revoke-${t.symbol}` ? 'Confirm in wallet…' : busy === `confirm-${t.symbol}` ? 'Confirming onchain…' : 'Revoke'}
               </button>
+              </WalletStep>
+              </span>
             </li>
           ))}
         </ul>
@@ -92,6 +97,7 @@ export function RouterApprovals() {
           </button>
         </div>
       )}
+      <WalletStepAlone on={!!busy?.startsWith('revoke-') && (isLoading || isError || !open.some((t) => busy === `revoke-${t.symbol}`))} />
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
       <p className="geo-note">
         Router{' '}

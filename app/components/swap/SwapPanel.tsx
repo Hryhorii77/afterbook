@@ -17,6 +17,7 @@ import { ethAfterReserve, ethBuysEnabled, NATIVE_ETH } from '@/lib/swap/ethPay';
 import { LITTLE_USDC_NOTE, NETWORK_FEE_NOTE, USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { useEthBalance, useEthReserve } from './useEthPay';
+import { WalletStep, WalletStepAlone } from './WalletStep';
 
 // Buy or sell a tracked stock token with USDC from the visitor's own wallet, routed by KyberSwap.
 // The server (lib/swap/swap.ts) builds the transaction and refuses it unless every field matches the
@@ -36,6 +37,7 @@ export function SwapPanel({
   buyOnly = false,
   maxUsd,
   maxLabel = 'This run',
+  onBuyAsked,
   onBuySent,
   onBought,
   onBuyReverted,
@@ -53,6 +55,8 @@ export function SwapPanel({
   maxUsd?: number;
   /** Names what `maxUsd` caps in the over-cap note: a rule's run, or an agent's plan link. */
   maxLabel?: string;
+  /** The wallet is being asked for the buy; what it returns runs once that request has ended. */
+  onBuyAsked?: (usd: number) => () => void;
   onBuySent?: (usd: number, hash: Hex | null, late?: boolean) => void;
   onBought?: (usd: number, hash: Hex) => void;
   onBuyReverted?: (hash: Hex) => void;
@@ -115,7 +119,7 @@ export function SwapPanel({
   const ethShort = payEth && amountIn !== null && balance !== undefined && amountIn <= balance && amountIn + ethReserve > balance;
   const ethTooLittle = payEth && balance !== undefined && balance > BigInt(0) && ethAfterReserve(balance, ethReserve) === BigInt(0);
 
-  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc, hasLeft } = useReviewedSwap({
+  const { address, busy, step, error, review, setReview, done, setDone, startReview, confirm, reset, oneSignature: batched, canBatch: paysFeeInUsdc, hasLeft } = useReviewedSwap({
     oneSignature: oneSignature && !onBuySent,
     build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps, source, ...(planId ? { planId } : {}), ...(payEth ? { payWith: 'ETH' } : {}) }),
     sameTrade: (tx, reviewed) => tx.quote.amountIn === reviewed.quote.amountIn && tx.quote.symbol === reviewed.quote.symbol && tx.quote.side === reviewed.quote.side && tx.tokenIn === reviewed.tokenIn,
@@ -132,6 +136,7 @@ export function SwapPanel({
     onSent: (tx, hash, late) => {
       if (tx.quote.side === 'buy') onBuySent?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals)), hash, late);
     },
+    onAsk: (tx) => (tx.quote.side === 'buy' ? onBuyAsked?.(Number(formatUnits(BigInt(tx.quote.amountIn), USDC.decimals))) : undefined),
     onSendFailed: (tx, hash) => {
       if (tx.quote.side === 'buy') onBuyReverted?.(hash);
     },
@@ -180,6 +185,7 @@ export function SwapPanel({
       <>
         <p className="geo-note" style={{ marginTop: 0 }}>{noMarket ? `${noMarketText(stock.symbol)}, and buying it is off. Connect a wallet on Base to sell it.` : `Connect a wallet on Base to buy or sell ${stock.symbol} here.`}</p>
         <WalletConnectButton />
+        <WalletStepAlone on={busy !== null} />
       </>
     );
   }
@@ -282,9 +288,12 @@ export function SwapPanel({
           Max
         </button>
         {!review && (
-          <button type="button" className="btn" onClick={startReview} disabled={busy !== null || !amountIn || overBalance || overMax || !quote}>
-            {busy ? busyLabel[busy] : 'Review'}
-          </button>
+          // The card can go while the wallet is asked (another account there): the way to open it or cancel must not.
+          <WalletStep on={busy !== null} step={step}>
+            <button type="button" className="btn" onClick={startReview} disabled={busy !== null || !amountIn || overBalance || overMax || !quote}>
+              {busy ? busyLabel[busy] : 'Review'}
+            </button>
+          </WalletStep>
         )}
       </div>
       {overBalance && <p className="geo-note">That is more {inToken.symbol} than your wallet holds on Base.</p>}
@@ -364,12 +373,14 @@ export function SwapPanel({
             )}
           </p>
           <div className="basket-row">
+            <WalletStep on={busy !== null} step={step}>
             <button type="button" className="btn" onClick={confirm} disabled={busy !== null}>
               {busy ? busyLabel[busy] : side === 'buy' ? `Buy ${stock.symbol}` : `Sell ${stock.symbol}`}
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={busy !== null}>
               Cancel
             </button>
+            </WalletStep>
           </div>
         </div>
       )}

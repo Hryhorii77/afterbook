@@ -45,9 +45,10 @@
 
 /* Portfolio → Approvals (RouterApprovals.tsx): one row per token the router may still spend. */
 .approval-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
-.approval-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 6px 12px; border-radius: 12px; background: var(--inset); }
-.approval-text { font-size: 14px; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
-.approval-row .btn { flex: none; }
+.approval-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 6px 12px; border-radius: 12px; background: var(--inset); }
+.approval-text { font-size: 14px; color: var(--text); flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; }
+.approval-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%; }
+.approval-actions .btn { min-width: 0; white-space: normal; }
 
 /* Swap panels: the slippage chips under the amount row (slippage.tsx). Chips are data controls (12px corners). */
 .slippage-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }

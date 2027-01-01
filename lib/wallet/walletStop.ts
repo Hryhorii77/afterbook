@@ -1,26 +1,23 @@
-// A WalletConnect request that ended here, not in the wallet (lib/wallet/walletGuard.ts). viem wraps whatever a wallet request
+// A WalletConnect request that ended here, not in the wallet (lib/wallet/walletAsk.ts). viem wraps whatever a wallet request
 // throws ("An unknown RPC error occurred."), so the panels look for this inside.
 
-export const WALLET_STOPPED = 'You stopped waiting. If you already signed this request, check your wallet’s activity before trying again. If your wallet shows it now or later, decline it there.';
-export const WALLET_RECONNECTED = 'Your wallet is connected again. If you already signed an earlier request, check your wallet’s activity first. If it still shows one, decline it. Then check the numbers and confirm once more.';
-export const WALLET_SENT_EARLIER = 'An earlier request from Afterbook went through in your wallet, so this one wasn’t sent. Check your balance before trying again.';
+export const WALLET_STOPPED = 'You cancelled. If you already signed this request, check your wallet’s activity before trying again. If your wallet shows it now or later, decline it there.';
 export const WALLET_EXPIRED = 'Your wallet didn’t answer in time. If you already signed this request, check your wallet’s activity first. If your wallet still shows it, decline it there before trying again.';
+/** The panel went away or the wallet changed account in the seconds a new connection took: it was never sent. */
+export const WALLET_UNSENT = 'The page or your account changed before your wallet was asked, so this wasn’t sent. Review it and try again.';
+/** Cancelled in those same seconds. */
+export const WALLET_EARLY = 'You cancelled before your wallet was asked, so this request wasn’t sent.';
+/** WalletConnect's session is over. */
+export const WALLET_LOST = 'Your wallet’s connection has ended, so this request wasn’t sent. Connect your wallet again.';
 
-export const WALLET_SETTLED = 'Nothing new was sent yet. Check the numbers and confirm once more.';
-
-export const WALLET_LEFT = 'You left before your wallet was asked, so nothing was sent.';
-
-export const WALLET_HELD = 'An earlier request is still on its way to your wallet, so this one wasn’t sent. Reload the page and try again.';
-
-/** For a request the person left and nobody waits for here any more. */
-export const WALLET_STILL_OPEN = 'Your wallet may still show the request you left. Signing it there still sends it; decline it there if you don’t want it. If you already signed it, check your wallet’s activity.';
-
-export type WalletStopKind = 'held' | 'left' | 'stopped' | 'reconnected' | 'settled' | 'sent-earlier' | 'expired';
-const SAID: Record<WalletStopKind, string> = { held: WALLET_HELD, left: WALLET_LEFT, stopped: WALLET_STOPPED, reconnected: WALLET_RECONNECTED, settled: WALLET_SETTLED, 'sent-earlier': WALLET_SENT_EARLIER, expired: WALLET_EXPIRED };
+const SAID = { stopped: WALLET_STOPPED, expired: WALLET_EXPIRED, unsent: WALLET_UNSENT, early: WALLET_EARLY, lost: WALLET_LOST };
+/** What was asked: an approval, one that takes a permission away, any other transaction, or something that moves nothing. */
+export type AskKind = 'approve' | 'revoke' | 'trade' | 'other';
 
 export class WalletStopError extends Error {
-  /** `requestId`: the wallet was already asked, and may still answer (whenAnswered in walletGuard.ts). */
-  constructor(readonly kind: WalletStopKind, readonly requestId: number | null = null) {
+  /** `late`: the transaction's hash if it is signed after all while this page is open (null: a one-signature batch). It never fails.
+   *  `declined`: the wallet refused it after all. */
+  constructor(readonly kind: keyof typeof SAID, readonly asked: AskKind = 'other', readonly late: Promise<`0x${string}` | null> | null = null, readonly declined: Promise<void> | null = null) {
     super(SAID[kind]);
     this.name = 'WalletStopError';
   }
@@ -34,3 +31,9 @@ export function walletStopOf(e: unknown): WalletStopError | null {
   }
   return null;
 }
+
+/** After a transaction ended here while the wallet still had it: `fn` runs if it is signed after all, so whoever asked can still
+ *  write it down. */
+export const ifSignedLate = (e: unknown, fn: (hash: `0x${string}` | null) => void) => void walletStopOf(e)?.late?.then(fn);
+/** And `fn` if the wallet refuses it after all: it can't be signed any more. */
+export const ifDeclinedLate = (e: unknown, fn: () => void) => void walletStopOf(e)?.declined?.then(fn);

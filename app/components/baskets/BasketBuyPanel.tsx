@@ -10,7 +10,6 @@ import { basketAmountProblem, legFloor, splitBasketUsdc, type BasketLegAmount } 
 import { basketBatchCalls } from '@/lib/swap/basketBatch';
 import { leftBasketText, LeftPageError, openInWallet, stopReason } from '@/lib/swap/leftPage';
 import { walletStopOf } from '@/lib/wallet/walletStop';
-import { useReconnects } from '../layout/WalletRequest';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash, usd, venueNames } from '../swap/swapClient';
@@ -18,6 +17,7 @@ import { ACCOUNT_CHANGED, afterFeeReserve, BATCH_FAILED, FEE_RESERVE_NOTE, leave
 import { GetUsdcGuide } from '../swap/GetUsdcGuide';
 import { SlippageControl, useSlippage } from '../swap/slippage';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
+import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
 // Buy a /build basket in one go: one USDC amount, split by the basket's weights, one KyberSwap swap
 // per stock. Every leg is built and checked by the server exactly like a single swap (lib/swap/swap.ts);
@@ -72,6 +72,7 @@ export function BasketBuyPanel({
   defaultUsd,
   maxUsd,
   maxLabel = 'This run',
+  onRunAsked,
   onRunSent,
   onRunDone,
   onRunNothing,
@@ -93,9 +94,12 @@ export function BasketBuyPanel({
   /** Bookkeeping for a rule run (nothing here changes what is built, approved or signed). The wallet
    *  sent the run's first swap: the run is pending from here, so a closed tab can't invite a second. */
   onRunSent?: (totalUsd: number, hash: Hex) => void;
+  /** The wallet is being asked for one of the run's swaps (`later`: the first was sent already); what it returns runs once that
+   *  request can't be signed any more, or its hash is known. */
+  onRunAsked?: (usd: number, later: boolean) => () => void;
   /** The run ended with at least one swap mined: what was paid (a swap sent but not known to have failed
    *  counts), every hash, and the stocks not bought. Also called after a one-signature batch succeeds. */
-  /** `late`: the last swap was signed after "Stop waiting" and isn't known to be mined; `paidUsd` counts it, `hashes` doesn't. */
+  /** `late`: the last swap was signed after Cancel and isn't known to be mined; `paidUsd` counts it, `hashes` doesn't. */
   onRunDone?: (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => void;
   /** The run's first swap was mined and reverted, or cancelled in the wallet: nothing was bought. */
   onRunNothing?: (firstSwap: Hex) => void;
@@ -114,7 +118,7 @@ export function BasketBuyPanel({
   const { notify } = useNotify();
   const wallet = useSwapWallet();
   const { address } = wallet;
-  const { busy, setBusy, error, run } = useTxRun({
+  const { busy, setBusy, error, run, whenIdle } = useTxRun({
     declined: 'Declined in your wallet. That step was not submitted.',
     declinedTitle: 'Declined',
     declinedBody: 'That step was not submitted.',
@@ -132,7 +136,7 @@ export function BasketBuyPanel({
   const [approvedFor, setApprovedFor] = useState<BasketLegAmount[] | null>(null);
   /** The one stock whose swap was sent with an outcome that couldn't be read (one swap at a time): never told as not bought. */
   const [unknownSymbol, setUnknownSymbol] = useState<string | null>(null);
-  /** Stocks signed after "Stop waiting": never offered as the rest while this panel is open, only in the whole basket. */
+  /** Stocks signed after Cancel: never offered as the rest while this panel is open, only in the whole basket. */
   const [late, setLate] = useState<string[]>([]);
   /** How many late answers came in: a review being prepared meanwhile is dropped. */
   const lates = useRef(0);
@@ -145,9 +149,7 @@ export function BasketBuyPanel({
   // A review is only valid for the slippage limit it was built with.
   useEffect(() => setReview(null), [slippageBps]);
   // ...and for the account it was built for (each swap pays that account).
-  // ...and not once the wallet was connected again in the middle: the prices are checked again first.
-  const reconnects = useReconnects();
-  useEffect(() => setReview(null), [address, reconnects]);
+  useEffect(() => setReview(null), [address]);
   // A card reviewed before one of its stocks lost its market must not be signed: the first legs would be bought, the rest refused.
   const hasEmpty = (l: BasketLegAmount[]) => l.some((x) => emptySymbols.includes(x.symbol));
   const reviewOff = busy === null && !!review && hasEmpty(review.legs.map((l) => l.plan));
@@ -228,10 +230,10 @@ export function BasketBuyPanel({
           signed = true;
           setBusy('confirm-batch');
         }, () => {
-          // Signed after "Stop waiting": it may have bought the basket, so this one isn't offered again.
+          // Signed after Cancel: it may have bought the basket, so this one isn't offered again.
           lates.current++;
           setMaybeSent(true);
-          setReview(null);
+          whenIdle(() => setReview(null));
           onUnknown?.();
         });
         review.legs.forEach(({ plan: leg }, i) => {
@@ -247,7 +249,7 @@ export function BasketBuyPanel({
         // bought. Accepted, anything else: it may have gone through.
         if (!signed) {
           setProgress(null);
-          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], open: openInWallet(e) ? 'the basket' : null, reason: stopReason(e, 'the basket') }), undefined, openInWallet(e));
+          if (wallet.hasLeft()) throw new LeftPageError(leftBasketText({ side: 'buy', done: [], notDone: [], open: openInWallet(e) ? 'the basket' : null, reason: stopReason(e, 'the basket') }), undefined, openInWallet(e), e);
           throw e;
         }
         setProgress(review.legs.map((l) => ({ symbol: l.plan.symbol, status: 'stopped' })));
@@ -295,7 +297,7 @@ export function BasketBuyPanel({
           const reverted = (e as Error).message === approvalReverted;
           if (reverted) setApprovedFor(null);
           // The person left: the notification has to say nothing was bought, and what the router may still spend.
-          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left') {
+          if (wallet.hasLeft()) {
             throw new LeftPageError(
               leftBasketText({
                 side: 'buy',
@@ -346,9 +348,9 @@ export function BasketBuyPanel({
               }
             },
             approvalBlock,
-            // Signed after "Stop waiting": counted as bought, as any swap whose outcome isn't known.
+            // Signed after Cancel: counted as bought, as any swap whose outcome isn't known.
             (h) => {
-              setReview(null);
+              whenIdle(() => setReview(null));
               setMaybeSent(true);
               lates.current++;
               setLate((l) => [...l, leg.symbol]);
@@ -360,6 +362,7 @@ export function BasketBuyPanel({
                 notBought: legsLeft().map((l) => l.symbol).filter((s) => s !== leg.symbol),
               });
             },
+            () => onRunAsked?.(Number(leg.amountIn) / 1e6, firstSent !== null),
           );
           minedHashes.push(hash);
           paidRaw += leg.amountIn;
@@ -398,7 +401,7 @@ export function BasketBuyPanel({
           // The person left: the list above is gone with the page, so the notification has to say it all.
           // So has the error after an account switch: a rule run's page closes this panel for the new account.
           const switched = msg === ACCOUNT_CHANGED;
-          if (wallet.hasLeft() || walletStopOf(e)?.kind === 'left' || switched) {
+          if (wallet.hasLeft() || switched) {
             const left = legsLeft();
             const open = left.reduce((s, l) => s + l.amountIn, BigInt(0));
             const text = leftBasketText({
@@ -410,7 +413,7 @@ export function BasketBuyPanel({
               reason: maybe ? null : switched ? SWITCHED : msg === SWAP_CANCELLED ? `You cancelled ${leg.symbol}’s swap in your wallet` : stopReason(e, leg.symbol),
               approved: open > BigInt(0) ? `${fmt(open, USDC.decimals, 2)} USDC${switched ? ' from the first account' : ''}` : null,
             });
-            throw switched ? new Error(text) : new LeftPageError(text, undefined, !maybe && openInWallet(e));
+            throw switched ? new Error(text) : new LeftPageError(text, undefined, !maybe && openInWallet(e), e);
           }
           throw e;
         }
@@ -427,6 +430,7 @@ export function BasketBuyPanel({
       <>
         <p className="geo-note" style={{ marginTop: 0 }}>Connect a wallet on Base to buy this basket.</p>
         <WalletConnectButton />
+        <WalletStepAlone on={busy !== null} />
       </>
     );
   }
@@ -480,9 +484,12 @@ export function BasketBuyPanel({
           Max
         </button>
         {!review && (
-          <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax || emptySymbols.length > 0}>
-            {label ?? 'Review'}
-          </button>
+          // The card can go while the wallet is asked (another account there): the way to open it or cancel must not.
+          <WalletStep on={busy !== null}>
+            <button type="button" className="btn" onClick={() => plan && startReview(plan)} disabled={busy !== null || !plan || !!problem || overBalance || overMax || emptySymbols.length > 0}>
+              {label ?? 'Review'}
+            </button>
+          </WalletStep>
         )}
       </div>
       {overBalance && <p className="geo-note">That is more USDC than your wallet holds on Base.</p>}
@@ -541,12 +548,14 @@ export function BasketBuyPanel({
             </p>
           )}
           <div className="basket-row">
+            <WalletStep on={busy !== null}>
             <button type="button" className="btn" onClick={oneSignature ? confirmBatch : confirm} disabled={busy !== null || reviewOff}>
               {label ?? `Buy ${legCount} ${legCount === 1 ? 'stock' : 'stocks'}`}
             </button>
             <button type="button" className="btn btn-secondary" onClick={() => setReview(null)} disabled={busy !== null}>
               Cancel
             </button>
+            </WalletStep>
           </div>
         </div>
       )}

@@ -13,10 +13,11 @@ import { BASE_ACCOUNT_FEE_USD, buyChoices, centsOf, dollarsOf, highCostShare, of
 import { ethAfterReserve, ethBuysEnabled } from '@/lib/swap/ethPay';
 import { routeGasOf } from '@/lib/swap/dryRun';
 import { USDC_FEE_RESERVE_RAW } from '@/lib/wallet/feeReserve';
-import { WALLET_EXPIRED, WALLET_HELD, WALLET_RECONNECTED, WALLET_SENT_EARLIER, WALLET_SETTLED, WALLET_STILL_OPEN, WALLET_STOPPED } from '@/lib/wallet/walletStop';
+import { WALLET_EARLY, WALLET_EXPIRED, WALLET_LOST, WALLET_STOPPED, WALLET_UNSENT } from '@/lib/wallet/walletStop';
 import { useLang } from '../layout/Lang';
 import { useNotify } from '../notifications/notify';
 import { fmt, logSwapHash } from '../swap/swapClient';
+import { WalletStep } from '../swap/WalletStep';
 import {
   ACCOUNT_CHANGED,
   ACCOUNT_CHANGED_AFTER_APPROVAL,
@@ -60,12 +61,10 @@ function knownError(msg: string, text: Strings['simple']['trade'], name: string)
   if (msg === ACCOUNT_CHANGED) return text.accountChanged;
   if (msg === ACCOUNT_CHANGED_AFTER_APPROVAL) return text.accountChangedApproved;
   if (msg === WALLET_STOPPED) return text.stopped;
-  if (msg === WALLET_RECONNECTED) return text.reconnected;
-  if (msg === WALLET_SETTLED) return text.settled;
-  if (msg === WALLET_HELD) return text.held;
-  if (msg === WALLET_STILL_OPEN) return text.stillOpen;
-  if (msg === WALLET_SENT_EARLIER) return text.sentEarlier;
   if (msg === WALLET_EXPIRED) return text.expired;
+  if (msg === WALLET_UNSENT) return text.unsent;
+  if (msg === WALLET_EARLY) return text.early;
+  if (msg === WALLET_LOST) return text.lost;
   if (msg === TX_UNKNOWN || msg === SWAP_REPLACED) return text.unknown;
   if (msg === ROUTE_WOULD_FAIL) return text.wouldFail;
   if (msg === ROUTE_WOULD_FAIL_AFTER_APPROVAL) return text.wouldFailApproved;
@@ -173,7 +172,7 @@ export function SimpleSwap({
   /** The wallet has sent this trade and nothing says it failed: any error from here on leaves its outcome unknown. */
   const sent = useRef(false);
   const words = (msg: string) => (sent.current ? text.unknown : knownError(msg, text, name));
-  const { address, busy, error, review, setReview, done, setDone, startReview, confirm, reset, canBatch, hasLeft } = useReviewedSwap({
+  const { address, busy, step, error, review, setReview, done, setDone, startReview, confirm, reset, canBatch, hasLeft } = useReviewedSwap({
     oneSignature: true,
     build: async () => buildSwap({ symbol: stock.symbol, side, amountIn: amountKey, account: address, slippageBps: SLIPPAGE_BPS, source: 'stock', ...(payEth ? { payWith: 'ETH' } : {}) }),
     sameTrade: (tx, reviewed) => tx.quote.amountIn === reviewed.quote.amountIn && tx.quote.symbol === reviewed.quote.symbol && tx.quote.side === reviewed.quote.side && tx.tokenIn === reviewed.tokenIn,
@@ -188,7 +187,6 @@ export function SimpleSwap({
       approvalReverted: text.approvalReverted,
       reverted: text.reverted,
     },
-    onNewCard: onReview,
     onStarted: (_, late) => {
       // An earlier try signed late says nothing about this one.
       if (!late) sent.current = true;
@@ -387,6 +385,7 @@ export function SimpleSwap({
             {!canBatch && !payEth && ` ${text.twoSteps}`}
           </p>
           {eligibility}
+          <WalletStep on={busy !== null} step={step} wide>
           <button type="button" className="btn simple-wide-btn" onClick={() => {
               if (!eligible) return;
               sent.current = false;
@@ -404,6 +403,7 @@ export function SimpleSwap({
           <button type="button" className="btn btn-secondary simple-wide-btn" onClick={() => setReview(null)} disabled={busy !== null}>
             {text.change}
           </button>
+          </WalletStep>
         </>
       ) : (
         <>
@@ -497,18 +497,20 @@ export function SimpleSwap({
           {cantAfford && !other && !otherUnread && !(payEth && !usdcShort) && balance !== undefined && address && busy === null && <AddUsdc address={address} refetch={() => (refetchBalance(), ethAllowed && refetchEth())} feeShort={centsOf(balance, 1, USDC.decimals) >= MIN_BUY_CENTS} />}
           {/* Also while a trade is with the wallet: buying with everything leaves a balance under the minimum. */}
           {(busy !== null || (!cantAfford && !nothing)) && (
-            <button
-              type="button"
-              className="btn simple-wide-btn"
-              onClick={() => {
-                sent.current = false;
-                onReview();
-                void startReview();
-              }}
-              disabled={busy !== null || amountIn === null || belowMin || overBalance || !quote || (payEth && !ethUsd)}
-            >
-              {busy ? text.busy[busy as keyof typeof text.busy] : text.next}
-            </button>
+            <WalletStep on={busy !== null} step={step} wide>
+              <button
+                type="button"
+                className="btn simple-wide-btn"
+                onClick={() => {
+                  sent.current = false;
+                  onReview();
+                  void startReview();
+                }}
+                disabled={busy !== null || amountIn === null || belowMin || overBalance || !quote || (payEth && !ethUsd)}
+              >
+                {busy ? text.busy[busy as keyof typeof text.busy] : text.next}
+              </button>
+            </WalletStep>
           )}
         </>
       )}
