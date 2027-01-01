@@ -1,0 +1,129 @@
+// Borrowing while the US market is shut (lib/lending/shutMarket.ts) and the hours of the feeds behind Aave's prices.
+import { describe, expect, it } from 'vitest';
+import { maxBorrowRaw, SAFE_HEALTH, type AavePosition, type AaveReserve } from '../lib/lending/aaveBorrow';
+import { baseConfirm, feedStop, feedStopText, healthAtBase, type BasePrices, type FeedStatus } from '../lib/lending/shutMarket';
+import { longBreakText } from '../lib/lending/loanHealth';
+import { feedHoursText, feedsResumeAt, feedsRunning, feedStuck } from '../lib/market/marketClock';
+
+const NVDA: AaveReserve = { reserveId: 5, symbol: 'NVDAc', token: '0xb20000000000000000000078ee7ce2fe4908108c', decimals: 8, collateralFactor: 0.7 };
+const AAPL: AaveReserve = { reserveId: 0, symbol: 'AAPLc', token: '0xb200000000000000000000c2e324d24d7eecd1fb', decimals: 8, collateralFactor: 0.78 };
+const tokens = (n: number) => BigInt(Math.round(n * 1e8));
+const usdc = (n: number) => BigInt(Math.round(n * 1e6));
+const SATURDAY = Date.parse('2027-01-09T15:00:00Z');
+const FRIDAY_LAST = Date.parse('2027-01-08T20:30:00Z'); // Friday 15:30 in New York
+
+/** NVDAc posted (at $200, counts 70%) and USDC owed. */
+const loan = (posted: number, debt: number, aapl = 0): AavePosition => ({
+  collateral: [
+    { reserve: NVDA, suppliedRaw: tokens(posted), enabled: posted > 0, priceUsd: 200 },
+    { reserve: AAPL, suppliedRaw: tokens(aapl), enabled: aapl > 0, priceUsd: 300 },
+  ],
+  debtRaw: usdc(debt),
+});
+const baseAt = (share: number, fetchedAt = SATURDAY): BasePrices => ({ prices: new Map([['NVDAc', 200 * share], ['AAPLc', 300 * share]]), fetchedAt });
+const borrow = (usd: number, add = 0) => ({ reserveId: NVDA.reserveId, addRaw: tokens(add), borrowRaw: usdc(usd) });
+
+describe('health at Base’s price', () => {
+  it('a weekend with Base 10% lower: the loan now, and what is being typed', () => {
+    expect(healthAtBase(loan(10, 700), baseAt(0.9), SATURDAY)).toEqual({ kind: 'known', health: expect.closeTo(1.8) });
+    // 1,400 / 1,050 = 1.33 at Aave's price, 1.2 at Base's.
+    expect(baseConfirm(loan(10, 700), borrow(350), baseAt(0.9), SATURDAY)).toEqual({ level: 'low', health: expect.closeTo(1.2) });
+    // At the 1.5 limit, 10% lower is still 1.35: nothing to confirm.
+    expect(baseConfirm(loan(10, 700), borrow(233), baseAt(0.9), SATURDAY)).toBeNull();
+  });
+  it('a first loan: nothing owed yet, so only the typed amount has a health', () => {
+    const none = loan(0, 0);
+    expect(healthAtBase(none, baseAt(0.9), SATURDAY)).toEqual({ kind: 'hidden' });
+    expect(baseConfirm(none, borrow(1000, 10), baseAt(0.8), SATURDAY)).toEqual({ level: 'low', health: expect.closeTo(1.12) });
+    expect(baseConfirm(none, borrow(1000, 10), baseAt(0.7), SATURDAY)).toEqual({ level: 'sold', health: expect.closeTo(0.98) });
+  });
+  it('an old, missing or partial tape says so instead of hiding the line', () => {
+    const at = (b: BasePrices | null) => healthAtBase(loan(10, 700), b, SATURDAY).kind;
+    expect(at(baseAt(0.9, SATURDAY - 90_000))).toBe('known');
+    expect(at(baseAt(0.9, SATURDAY - 90_001))).toBe('unknown');
+    expect(at(null)).toBe('unknown');
+    expect(at({ prices: new Map([['AAPLc', 300]]), fetchedAt: SATURDAY })).toBe('unknown');
+    // It can't be known to be low, so there is nothing to confirm: Aave's limits still hold.
+    expect(baseConfirm(loan(10, 700), borrow(350), null, SATURDAY)).toBeNull();
+  });
+  it('is hidden while the real stocks trade', () => {
+    const monday = Date.parse('2027-01-11T16:00:00Z');
+    expect(healthAtBase(loan(10, 700), baseAt(0.9, monday), monday).kind).toBe('hidden');
+  });
+  it('asks before a withdrawal, never before repaying, adding, or taking out what backs no loan', () => {
+    const at = (pos: AavePosition, change: object) => baseConfirm(pos, { reserveId: NVDA.reserveId, ...change }, baseAt(0.9), SATURDAY);
+    expect(at(loan(10, 700), { withdrawRaw: tokens(3.5) })).toEqual({ level: 'low', health: expect.closeTo(1.17) }); // 910 x 0.9 / 700
+    expect(at(loan(10, 1390), { repayRaw: usdc(10) })).toBeNull();
+    expect(at(loan(10, 1390), { addRaw: tokens(0.1) })).toBeNull();
+    expect(at(loan(10, 0), { withdrawRaw: tokens(10) })).toBeNull();
+  });
+  it('never moves the limit, which stays on Aave’s price', () => {
+    expect(Number(maxBorrowRaw(loan(10, 0), 1e6, SAFE_HEALTH)) / 1e6).toBeCloseTo(1400 / 1.5, 3);
+  });
+});
+
+describe('a paused, stuck or unread feed', () => {
+  const ok: FeedStatus = { pausedBy: null, updatedAtMs: FRIDAY_LAST };
+  const feeds = (nvda: FeedStatus | null, aapl: FeedStatus | null = ok) => new Map([[NVDA.reserveId, nvda], [AAPL.reserveId, aapl]].filter((x): x is [number, FeedStatus] => x[1] != null));
+  const paused = feeds({ pausedBy: 'Chainlink', updatedAtMs: FRIDAY_LAST });
+  const stop = (pos: AavePosition, change: object, f: Map<number, FeedStatus>, now = SATURDAY) => feedStop(pos, { reserveId: NVDA.reserveId, ...change }, f, now);
+
+  it('paused: no borrow or withdrawal, including against another stock in the same loan', () => {
+    expect(stop(loan(10, 0), { borrowRaw: usdc(10) }, paused)).toMatchObject({ why: 'paused', symbol: 'NVDAc', by: 'Chainlink' });
+    expect(stop(loan(0, 0), { addRaw: tokens(1), borrowRaw: usdc(10) }, paused)?.why).toBe('paused');
+    expect(stop(loan(10, 100), { withdrawRaw: tokens(1) }, paused)?.why).toBe('paused');
+    expect(stop(loan(10, 100, 5), { reserveId: AAPL.reserveId, withdrawRaw: tokens(1) }, paused)?.symbol).toBe('NVDAc');
+    expect(stop(loan(10, 0), { borrowRaw: usdc(10) }, feeds({ pausedBy: 'Aave', updatedAtMs: 0 }))?.by).toBe('Aave');
+  });
+  it('paused: repaying and adding collateral always go ahead, unread feeds too', () => {
+    for (const f of [paused, new Map<number, FeedStatus>()]) {
+      expect(stop(loan(10, 700), { repayRaw: usdc(700) }, f)).toBeNull();
+      expect(stop(loan(10, 700), { addRaw: tokens(1) }, f)).toBeNull();
+    }
+    expect(feedStopText(stop(loan(10, 700), { borrowRaw: usdc(1) }, paused)!)).toContain('you can still repay and add collateral');
+    // Aave's own pause refuses more of that stock too.
+    expect(feedStopText({ why: 'paused', symbol: 'NVDAc', by: 'Aave' })).toContain('add another stock as collateral');
+  });
+  it('a pause of a stock that isn’t behind the loan doesn’t stop it', () => {
+    expect(stop(loan(0, 0, 5), { reserveId: AAPL.reserveId, borrowRaw: usdc(10) }, paused)).toBeNull();
+  });
+  it('an old update over a weekend is normal; a day of running time without one is not', () => {
+    expect(stop(loan(10, 0), { borrowRaw: usdc(10) }, feeds(ok))).toBeNull();
+    expect(stop(loan(10, 0), { borrowRaw: usdc(10) }, feeds(ok), Date.parse('2027-01-12T20:00:00Z'))?.why).toBe('stuck');
+  });
+  it('unread stops what relies on it, and never the way out with no loan', () => {
+    expect(stop(loan(10, 0), { borrowRaw: usdc(10) }, feeds(null))?.why).toBe('unread');
+    expect(stop(loan(10, 700), { withdrawRaw: tokens(1) }, feeds(null))?.why).toBe('unread');
+    expect(stop(loan(10, 0), { withdrawRaw: tokens(1) }, feeds(null))).toBeNull();
+  });
+});
+
+describe('the hours of Chainlink’s feeds', () => {
+  const at = (iso: string) => new Date(iso);
+  it('Sunday before and after 20:00 in New York', () => {
+    const before = at('2027-01-11T00:59:00Z');
+    const after = at('2027-01-11T01:01:00Z');
+    expect([feedsRunning(before), feedsRunning(after)]).toEqual([false, true]);
+    expect(feedsResumeAt(before).toISOString()).toBe('2027-01-11T01:00:00.000Z');
+    expect(feedHoursText('Aave’s stock prices', before)).toBe("Aave’s stock prices stand still until Sunday at 20:00 New York time, when Chainlink's feeds start again, before the market opens");
+    expect(feedHoursText('Aave’s stock prices', after)).toContain('moving now');
+  });
+  it('a holiday: the evening before the next trading day (read on Base: Labor Day, Thanksgiving)', () => {
+    expect(feedsResumeAt(at('2026-09-05T12:00:00Z')).toISOString()).toBe('2026-09-08T00:00:00.000Z'); // Monday 20:00, summer time
+    expect(feedsResumeAt(at('2026-11-26T15:00:00Z')).toISOString()).toBe('2026-11-27T01:00:00.000Z'); // Thursday 20:00
+    expect(feedHoursText('Prices', at('2027-01-01T15:00:00Z'))).toContain('Sunday at 20:00');
+  });
+  it('across the change to summer time it is still 20:00 there', () => {
+    expect(feedsResumeAt(at('2027-03-13T15:00:00Z')).toISOString()).toBe('2027-03-15T00:00:00.000Z');
+  });
+  it('real quiet spells read from the feeds are not stuck', () => {
+    expect(feedStuck(Date.parse('2026-09-04T15:38:00Z'), at('2026-09-07T23:59:00Z'))).toBe(false); // MSFTc over Labor Day
+    expect(feedStuck(Date.parse('2026-12-28T14:34:00Z'), at('2026-12-29T14:35:00Z'))).toBe(false); // 24 hours, mid-week
+  });
+  it('the weekend heads-up uses the same words', () => {
+    const l = { venue: 'aave' as const, collateral: [{ symbol: 'NVDAc', amount: 10, oraclePriceUsd: 200, aeroPriceUsd: 180, collateralFactor: 0.7 }], debtUsd: 700, healthFactor: 2 };
+    const text = longBreakText('0x1111111111111111111111111111111111111111', [l], 'Monday', 1.2, null, new Date(SATURDAY));
+    expect(text).toContain("Lenders' stock prices stand still until Sunday at 20:00 New York time");
+    expect(text).toContain("at Base's price, health 1.80 (2.00 now)");
+  });
+});

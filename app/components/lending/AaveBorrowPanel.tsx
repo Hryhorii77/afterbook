@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useAccount, useConfig, usePublicClient, useReadContracts, useWriteContract } from 'wagmi';
 import { readContracts } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
@@ -11,7 +11,6 @@ import {
   AAVE_PRICE_DECIMALS,
   borrowCalls,
   fallToLiquidation,
-  healthAtPrices,
   healthFactor,
   LIMIT_MARGIN,
   MAX_BORROW_USD,
@@ -28,6 +27,8 @@ import {
   type AavePosition,
   type AaveReserve,
 } from '@/lib/lending/aaveBorrow';
+import { feedHoursText } from '@/lib/market/marketClock';
+import { baseConfirm, feedStop, feedStopText, healthAtBase, NO_BASE_PRICE, type LoanChange } from '@/lib/lending/shutMarket';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { LoanRescue } from './LoanRescue';
 import { fmt, usd } from '../swap/swapClient';
@@ -36,6 +37,7 @@ import { FEE_RESERVE_NOTE, parseAmount, useBusySignal, useSwapWallet, useTxRun }
 import { sendAaveOneSignature } from './aaveOneSignature';
 import { sendAaveTwoSteps } from './aaveTwoSteps';
 import { NETWORK_FEE_NOTE } from '@/lib/wallet/feeReserve';
+import { useBasePrices, useFeeds } from './useShutMarket';
 import { useTurns } from './oneAtATime';
 import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 
@@ -47,6 +49,9 @@ import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
 // - Withdraw: take collateral back.
 // A borrow or withdrawal leaves the loan at a health of at least 1.5, or 1.25 with "Higher risk" ticked (typed amounts
 // too), checked again on a fresh read of the loan and the prices before each request to the wallet.
+// While the US market is shut, a borrow or withdrawal whose health at Base's price would be under 1.25 needs one more tick
+// (the limits stay on Aave's price), and one that relies on a paused, stuck or unread Chainlink feed waits. Repaying and
+// adding collateral never do (lib/lending/shutMarket.ts, 2027-01-01).
 // The rescue planner (LoanRescue.tsx) only fills the Repay or Add field; these buttons do the rest.
 // Every call is on behalf of the signer and carries the Builder Code. Before acting, each reserve's
 // token and the oracle are checked against what the page expects; any mismatch stops everything.
@@ -68,55 +73,13 @@ export interface AaveBorrowProps {
   locked?: boolean;
 }
 
+/** Rounded down, for a health that is under a line: 0.996 must not read "1.00, under 1". */
+const hfDown = (hf: number) => (Math.floor(hf * 100) / 100).toFixed(2);
 const HERE = '/borrow#borrow-here';
 
 type Tab = 'borrow' | 'repay' | 'withdraw';
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const hfText = (hf: number) => (Number.isFinite(hf) ? hf.toFixed(2) : 'no loan');
-
-/** Base's price per token (the pool's per-share mid times the multiplier) while the cash market is fully shut
- *  (overnight, weekend, holiday), from the tape; null while it trades (pre-market included) or when the tape is
- *  unreadable, carried over or old.
- *  Display only (2026-11-22): the "if Monday opens at Base's price" line, never an amount or a limit. */
-function useClosedMarketPrices(enabled: boolean) {
-  const [state, setState] = useState<{ prices: Map<string, number>; nextOpenDay: string } | null>(null);
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    let shut = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      try {
-        const res = await fetch('/api/tape');
-        if (!res.ok) throw new Error();
-        const tape = (await res.json()) as {
-          rows: { symbol: string; tokenUsd?: number | null }[];
-          session: { state: string; nextOpenIso: string };
-          fetchedAt: number;
-          error?: string;
-        };
-        if (!live) return;
-        shut = tape.session.state.startsWith('closed');
-        // Only while the cash market is fully shut, and never from a carried-over or old tape (no stale "Base price").
-        if (!shut || !tape.session.nextOpenIso || tape.error || Date.now() - tape.fetchedAt > 90_000) return setState(null);
-        const prices = new Map<string, number>();
-        for (const r of tape.rows) if (r.tokenUsd != null) prices.set(r.symbol, r.tokenUsd);
-        const nextOpenDay = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'long' }).format(new Date(tape.session.nextOpenIso));
-        setState({ prices, nextOpenDay });
-      } catch {
-        if (live) setState(null);
-      }
-      // A minute while the market is shut; while it trades, only a slow check for the close.
-      if (live) timer = setTimeout(load, shut ? 60_000 : 10 * 60_000);
-    };
-    void load();
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [enabled]);
-  return enabled ? state : null;
-}
 
 export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrowApr, onBusy, locked = false }: AaveBorrowProps) {
   const { address } = useAccount();
@@ -145,7 +108,10 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   /** "Higher risk" is ticked for one wallet and one tab, and only until that action went through. */
   const [riskyFor, setRiskyFor] = useState<string | null>(null);
   const [done, setDone] = useState<{ hash: string; text: string } | null>(null);
-  const closed = useClosedMarketPrices(!!address);
+  /** The extra tick for a low health at Base's price: for one wallet, one exact action and one level of it. */
+  const [okAtBase, setOkAtBase] = useState<string | null>(null);
+  const { base: basePrices, read: readBasePrices } = useBasePrices(!!address);
+  const { feeds, readNow: readFeedsNow } = useFeeds(stocks, oracle, !!address);
 
   const ids = [...stocks.map((s) => BigInt(s.reserveId)), BigInt(usdc.reserveId)];
   const acct = address ?? '0x0000000000000000000000000000000000000000';
@@ -240,7 +206,8 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const borrowRaw = tab === 'borrow' ? parseAmount(borrowText, 6) ?? BigInt(0) : BigInt(0);
   const repayRaw = tab === 'repay' ? (repayAll ? position.debtRaw : parseAmount(repayText, 6) ?? BigInt(0)) : BigInt(0);
   const withdrawRaw = tab === 'withdraw' ? parseAmount(withdrawText, sel.s.decimals) ?? BigInt(0) : BigInt(0);
-  const next = withChange(position, { reserveId: sel.s.reserveId, addRaw, borrowRaw, repayRaw, withdrawRaw });
+  const change: LoanChange = { reserveId: sel.s.reserveId, addRaw, borrowRaw, repayRaw, withdrawRaw };
+  const next = withChange(position, change);
   // The most this action can take from `pos` with its health still at least `minHealth`.
   const mostAt = (pos: AavePosition, minHealth: number) =>
     tab === 'withdraw' ? maxWithdrawRaw(pos, sel.s.reserveId, minHealth) : maxBorrowRaw(withChange(pos, { reserveId: sel.s.reserveId, addRaw }), poolLiquidityUsd, minHealth);
@@ -277,11 +244,26 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const nextHf = healthFactor(next);
   const nextFall = fallToLiquidation(next);
   const nowFall = fallToLiquidation(position);
-  // Aave's own health scaled by the collateral's value at Base's price over its value at the oracle (as the
-  // alerts' healthAtAero does), so the line starts from the chain's figure, not the panel's model of it.
-  const modelAtBase = owes && closed ? healthAtPrices(position, (r) => closed.prices.get(r.symbol) ?? null) : null;
+  // The loan as it is: Aave's own health scaled by the collateral's value at Base's price over its value at the oracle (as
+  // the alerts' healthAtAero does), so the line starts from the chain's figure, not the panel's model of it.
   const modelNow = healthFactor(position);
-  const atBase = modelAtBase != null && Number.isFinite(chainHf) && Number.isFinite(modelNow) && modelNow > 0 ? chainHf * (modelAtBase / modelNow) : null;
+  const nowAtBase = healthAtBase(position, basePrices);
+  const atBase = nowAtBase.kind === 'known' && Number.isFinite(chainHf) && modelNow > 0 ? chainHf * (nowAtBase.health / modelNow) : null;
+  // And as the change being typed would leave it, a first loan included.
+  const nextAtBase = healthAtBase(next, basePrices);
+
+  // A paused or stuck feed, said as soon as the tab is open; it only stops a borrow or a withdrawal. One that couldn't be read
+  // is left to the fresh read below.
+  const waits = (() => {
+    const one = BigInt(1);
+    const stop = tab === 'repay' ? null : feedStop(position, { ...change, ...(tab === 'borrow' ? { borrowRaw: borrowRaw || one } : { withdrawRaw: withdrawRaw || one }) }, feeds);
+    return stop && stop.why !== 'unread' ? stop : null;
+  })();
+  const blocked = waits != null && (borrowRaw > BigInt(0) || withdrawRaw > BigInt(0));
+
+  const confirm = problem || blocked ? null : baseConfirm(position, change, basePrices);
+  const confirmKey = (level: string) => [address, tab, sel.s.symbol, addRaw, borrowRaw, withdrawRaw, level].join(':');
+  const confirmed = confirm != null && okAtBase === confirmKey(confirm.level);
 
   // ---- wallet steps
   const finish = async (hash: `0x${string}`, text: string, title: string) => {
@@ -294,6 +276,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     setRepayAll(false);
     setWithdrawText('');
     setRiskyFor(null);
+    setOkAtBase(null);
     await refetch();
   };
 
@@ -318,11 +301,19 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     return now && stock ? { position: now.position, stock } : null;
   };
   const checkHealthNow = async (raw: bigint, nothing = 'Nothing was sent.') => {
-    const now = await readNow(15_000, nothing);
+    const [now, feedsNow, baseNow] = await Promise.all([readNow(15_000, nothing), readFeedsNow(), readBasePrices()]);
     if (!now) throw new Error(`Could not check your loan right now. ${nothing} Try again in a moment.`);
     if (raw > mostAt(now.position, minHealth)) void refetch(); // so Max shows the amount now
     if (tab === 'withdraw' && raw > now.stock.supplied) throw new Error(`That is more ${sel.s.symbol} than you have posted now. ${nothing}`);
     if (raw > mostAt(now.position, minHealth)) throw new Error(`Aave’s prices or your loan changed: that amount would now leave its health under ${minHealth}. ${nothing} Tap Max for the amount now.`);
+    const stop = feedStop(now.position, change, feedsNow);
+    if (stop || baseConfirm(now.position, change, baseNow)) void refetch(); // so the note and its box are drawn from the loan now
+    if (stop) throw new Error(`${feedStopText(stop)} ${nothing}`);
+    // The limits are on Aave's price; this only asks for the tick when Base's price has moved since the page showed it.
+    const low = baseConfirm(now.position, change, baseNow);
+    if (low && okAtBase !== confirmKey(low.level) && okAtBase !== confirmKey('sold')) {
+      throw new Error(`At Base's price your loan's health would now be ${hfDown(low.health)}. ${nothing} Read the note above the button, tick its box and try again.`);
+    }
     return now;
   };
 
@@ -453,11 +444,11 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
             {hfText(chainHf)}
             {nowFall != null && ` · liquidated if your collateral falls ${pct(nowFall)} together`}
           </dd>
-          {atBase != null && closed && (
+          {owes && nowAtBase.kind !== 'hidden' && (
             <>
-              <dt>If {closed.nextOpenDay} opens at Base&apos;s price</dt>
-              <dd className={atBase < 1.2 ? 'basis-neg' : undefined}>
-                health {hfText(atBase)} · Aave&apos;s stock prices follow the cash market, which is shut until then, while Base keeps trading
+              <dt>At Base&apos;s price</dt>
+              <dd className={atBase != null && atBase < 1.2 ? 'basis-neg' : undefined}>
+                {atBase != null ? `health ${hfText(atBase)} · ${feedHoursText('Aave’s stock prices')}; Base keeps trading` : NO_BASE_PRICE}
               </dd>
             </>
           )}
@@ -582,7 +573,24 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
           After this: health {hfText(nextHf)}
           {nextFall != null ? `, liquidated if your collateral falls ${pct(nextFall)} together.` : '.'}
           {Number.isFinite(nextHf) && nextHf < 1.25 && ' That is close to the limit: a normal day’s move could liquidate part of it.'}
+          {nextAtBase.kind === 'known' && ` At Base’s price: health ${hfText(nextAtBase.health)}.`}
+          {nextAtBase.kind === 'unknown' && ` ${NO_BASE_PRICE}.`}
         </p>
+      )}
+      {waits && <p className="geo-note geo-note-blocked">{feedStopText(waits)}</p>}
+      {confirm && (
+        <>
+          <p className="geo-note geo-note-blocked">
+            Your collateral trades lower on Base than at Aave&apos;s price. {feedHoursText('Aave’s stock prices')}. If they move to Base&apos;s price,{' '}
+            {confirm.level === 'sold'
+              ? `your loan’s health would be ${hfDown(confirm.health)}, under 1, and part of your collateral could be sold straight away.`
+              : `your loan’s health would be ${hfDown(confirm.health)}, and a further fall of about ${pct(1 - 1 / confirm.health)} could get part of your collateral sold.`}
+          </p>
+          <label className="eligibility loan-risk">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setOkAtBase(e.target.checked ? confirmKey(confirm.level) : null)} disabled={busy !== null} />
+            <span>I understand, and want to {tab === 'withdraw' ? 'withdraw' : 'borrow'} anyway.</span>
+          </label>
+        </>
       )}
       <div className="basket-row">
         <WalletStep on={busy !== null}>
@@ -590,7 +598,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
           type="button"
           className="btn"
           onClick={tab === 'borrow' ? doBorrow : tab === 'repay' ? doRepay : doWithdraw}
-          disabled={busy !== null || locked || !changed || !!problem}
+          disabled={busy !== null || locked || !changed || !!problem || blocked || (confirm != null && !confirmed)}
         >
           {busyLabel ?? actionLabel}
         </button>
@@ -606,7 +614,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
               ? `One signature: the USDC approval${repayAll ? ' (what you owe plus 0.01% for interest until it is mined; only what is owed is taken)' : ''} (if needed) and the repay, together or not at all. `
               : `Your wallet asks to approve the USDC${repayAll ? ' (what you owe plus 0.01% for interest until it is mined; only what is owed is taken)' : ''}, then the repay. `
             : 'One transaction; it reverts if it would put your loan over Aave’s limit. '}
-        Aave&apos;s stock prices can stop updating while the stock market is closed, and interest keeps running all weekend. {NETWORK_FEE_NOTE}
+        Aave&apos;s stock prices come from Chainlink and stand still over weekends and holidays, until 20:00 New York time the evening before the next trading day; interest keeps running. {NETWORK_FEE_NOTE}
       </p>
       {error && <p className="geo-note geo-note-blocked">{error}</p>}
       {done && (

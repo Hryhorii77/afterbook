@@ -50,7 +50,7 @@ export const SPOKE_ABI = parseAbi([
   'function setUsingAsCollateral(uint256 reserveId, bool usingAsCollateral, address onBehalfOf)',
   'function multicall(bytes[] data) returns (bytes[])',
 ]);
-export const AAVE_ORACLE_ABI = parseAbi(['function getReservesPrices(uint256[] reserveIds) view returns (uint256[])']);
+export const AAVE_ORACLE_ABI = parseAbi(['function getReservesPrices(uint256[] reserveIds) view returns (uint256[])', 'function getReserveSource(uint256 reserveId) view returns (address)']);
 /** The spoke's oracle answers in 8 decimals. */
 export const AAVE_PRICE_DECIMALS = 8;
 
@@ -92,8 +92,8 @@ export function healthFactor(pos: AavePosition): number {
 }
 
 /** Health with the collateral priced at `priceOf` instead of the oracle (the debt as it is): with Base's prices,
- *  what the loan would show if the next open matched them (the borrow panel, 2026-11-22). null when a counted,
- *  posted stock has no price. Display only: never a limit or an amount. */
+ *  what the loan would show if Aave's prices moved to them (lib/lending/shutMarket.ts). null when a counted,
+ *  posted stock has no price. Never a limit or an amount. */
 export function healthAtPrices(pos: AavePosition, priceOf: (reserve: AaveReserve) => number | null): number | null {
   const counted = pos.collateral.filter((c) => c.enabled && c.suppliedRaw > BigInt(0));
   const prices = counted.map((c) => priceOf(c.reserve));

@@ -2,10 +2,11 @@
 // replay test all use the same rules. A loan is liquidatable below health 1.00; health is
 // collateral value x its collateral factor (Aave V4) or LLTV (Morpho), over the debt.
 //
-// The edge Afterbook has: lending oracles follow the cash market, which is shut nights and
-// weekends, while Aerodrome keeps trading. Health worked out at Aerodrome's price shows where a
-// loan is heading before the oracle catches up at the open.
+// The edge Afterbook has: the lenders price stocks with Chainlink's feeds, which stand still over weekends and
+// holidays until 20:00 New York time the evening before the next trading day (feedsRunning in marketClock.ts),
+// while Aerodrome keeps trading. Health worked out at Aerodrome's price shows where a loan is heading before then.
 import { getAddress, isAddress } from 'viem';
+import { feedHoursText, feedsRunning } from '../market/marketClock';
 import type { LendingVenue } from './lendingMarket';
 
 export interface LoanCollateral {
@@ -136,12 +137,12 @@ export function loansReplyText(wallet: string, loans: WalletLoan[], threshold: n
 }
 
 /** `links`: an Aave loan's links to the in-app panel with the rescue planner preset (lib/lending/rescueLink.ts). */
-export function loanAlertText(wallet: string, loans: WalletLoan[], threshold: number, links?: { repayUrl: string; addUrl: string } | null): string {
+export function loanAlertText(wallet: string, loans: WalletLoan[], threshold: number, links?: { repayUrl: string; addUrl: string } | null, now = new Date()): string {
   const worst = Math.min(...loans.map(worstHealth));
   // Only Aerodrome's price is below the line: the oracle still looks fine, which is the early warning.
   const byAero = loans.every((l) => l.healthFactor >= threshold);
   const why = byAero
-    ? `Health at Aero's price is below ${hf(threshold)}: the lending oracle may follow when the cash market moves.`
+    ? `Health at Aero's price is below ${hf(threshold)}. ${feedHoursText("Lenders' stock prices", now)}${feedsRunning(now) ? ' and may follow' : ''}.`
     : `Health is below ${hf(threshold)}.`;
   const act = links
     ? [
@@ -154,13 +155,13 @@ export function loanAlertText(wallet: string, loans: WalletLoan[], threshold: nu
 }
 
 /** The heads-up after the close that starts a weekend or holiday (2026-11-22; the alerts cron, once per such
- *  close per watched wallet with a loan): the lenders' prices follow the cash market and can sit still until the
- *  next open while Base keeps trading, so each loan's health at Base's price is what it would show if the open
- *  matched it. `links`: the Aave loan's rescue links, as in a warning. */
-export function longBreakText(wallet: string, loans: WalletLoan[], nextOpenDay: string, threshold: number, links?: { repayUrl: string; addUrl: string } | null): string {
+ *  close per watched wallet with a loan): the lenders' Chainlink prices stand still until 20:00 New York time the
+ *  evening before the next trading day while Base keeps trading, so each loan's health at Base's price is what it
+ *  would show if they then moved there. `links`: the Aave loan's rescue links, as in a warning. */
+export function longBreakText(wallet: string, loans: WalletLoan[], nextOpenDay: string, threshold: number, links?: { repayUrl: string; addUrl: string } | null, now = new Date()): string {
   const lines = loans.map((l) => {
     const aero = healthAtAero(l);
-    const ifOpen = aero == null ? `Base's price couldn't be read for every stock, health ${hf(l.healthFactor)} now` : `if ${nextOpenDay} opens at Base's price, health ${hf(aero)} (${hf(l.healthFactor)} now)`;
+    const ifOpen = aero == null ? `Base's price couldn't be read for every stock, health ${hf(l.healthFactor)} now` : `at Base's price, health ${hf(aero)} (${hf(l.healthFactor)} now)`;
     return `• ${venueLabel[l.venue]} ${l.collateral.map((c) => c.symbol).join(' + ')}, ${usd(l.debtUsd)} borrowed: ${ifOpen}. Liquidated below 1.00.`;
   });
   // Urgent only near the person's own line (owner, 2026-11-22): the lower of health now and at Base's price
@@ -169,7 +170,7 @@ export function longBreakText(wallet: string, loans: WalletLoan[], nextOpenDay: 
   const { lowest } = n;
   if (!n.near) {
     return [
-      `Market break check for ${short(wallet)}: nothing urgent. Lowest health ${hf(lowest)}, well above your alert at ${hf(threshold)}. The cash market is shut until ${nextOpenDay}'s open; lenders' stock prices may barely move until then while Base keeps trading.`,
+      `Market break check for ${short(wallet)}: nothing urgent. Lowest health ${hf(lowest)}, well above your alert at ${hf(threshold)}. The cash market is shut until ${nextOpenDay}'s open. ${feedHoursText("Lenders' stock prices", now)}; Base keeps trading.`,
       ...lines,
       'Not advice. Afterbook never touches your funds.',
     ].join('\n');
@@ -177,7 +178,7 @@ export function longBreakText(wallet: string, loans: WalletLoan[], nextOpenDay: 
   // Per loan, as /loans (loanNearness).
   const act = nearNextSteps(n, links, 'To repay or add collateral on the Aave loan before then (the panel works the amount out from the wallet you connect; you check it and sign):');
   return [
-    `Heads-up for ${short(wallet)}: lowest health ${hf(lowest)}, ${lowest < threshold ? 'below' : 'close to'} your alert at ${hf(threshold)}. The cash market is shut until ${nextOpenDay}'s open; lenders' stock prices may barely move until then while Base keeps trading, and interest keeps running.`,
+    `Heads-up for ${short(wallet)}: lowest health ${hf(lowest)}, ${lowest < threshold ? 'below' : 'close to'} your alert at ${hf(threshold)}. The cash market is shut until ${nextOpenDay}'s open. ${feedHoursText("Lenders' stock prices", now)}; Base keeps trading, and interest keeps running.`,
     ...lines,
     ...act,
     'Not advice. Afterbook never touches your funds.',

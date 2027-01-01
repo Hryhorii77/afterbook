@@ -136,6 +136,40 @@ export function isNightSession(now: Date): boolean {
   return isTradingDay(day, new Date(`${day}T12:00:00.000Z`).getUTCDay());
 }
 
+/** Chainlink's stock feeds, which Aave and the listed Morpho markets price stock collateral with, move from 8 pm in New York
+ *  the evening before a trading day until after-hours ends on it, and hold their last value over a weekend or holiday. Read
+ *  from the feeds' own rounds on Base (2027-01-01): after every weekend since September, Labor Day and Thanksgiving the first
+ *  new price came within two minutes of 20:00. (Chainlink's docs say 18:00 on Sunday; no feed has moved before 20:00.) */
+export function feedsRunning(now: Date = new Date()): boolean {
+  return isNightSession(now) || isCashMarketLive(sessionStateAt(now));
+}
+
+/** When the feeds start again, asked while they stand still: 8 pm in New York the evening before the next trading day. */
+export function feedsResumeAt(now: Date = new Date()): Date {
+  return new Date(getNextOpen(now).getTime() - (24 * 60 - NIGHT_START + OPEN_START) * 60_000);
+}
+
+/** The feeds' rule in words, the same everywhere a loan's health is shown (panel, alerts). `who`: whose prices, plural. */
+export function feedHoursText(who: string, now: Date = new Date()): string {
+  if (feedsRunning(now)) return `${who} come from Chainlink, whose feeds are moving now`;
+  const day = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'long' }).format(feedsResumeAt(now));
+  return `${who} stand still until ${day} at 20:00 New York time, when Chainlink's feeds start again, before the market opens`;
+}
+
+/** While they run, the feeds update at least once a day (the longest gap read was 24.0 hours of running time, five months to
+ *  2027-01-01). One that ran longer than this without an update is stuck. */
+const FEED_MAX_RUNNING_HOURS = 26;
+
+/** A feed's last update is too old to trust. Hours over a weekend or holiday don't count: old then is normal. */
+export function feedStuck(updatedAtMs: number, now: Date = new Date()): boolean {
+  const end = now.getTime();
+  // Past the listed holidays a holiday would look like a stuck feed.
+  if (Number(nyDateKey(now).slice(0, 4)) > LAST_LISTED_YEAR) return false;
+  let hours = 0;
+  for (let t = updatedAtMs; t < end; t += 3_600_000) if (feedsRunning(new Date(t)) && ++hours > FEED_MAX_RUNNING_HOURS) return true;
+  return false;
+}
+
 /** When the session open at `now` closes (4 pm in New York, 1 pm on an early-close day). */
 export function sessionClose(now: Date): Date {
   const { dateKey } = nyNow(now);
@@ -209,8 +243,8 @@ const AFTER_HOURS_SPAN = 4 * 60;
 /** The close (its NY date) that starts a long break, when `now` is inside that break: the market closed on a
  *  trading day and the next trading day is not the next calendar day (a weekend, a holiday, or both). null
  *  while the market is open or in pre-market, during the close day's after-hours, and on a plain weeknight. For the loan heads-up before such a
- *  break (2026-11-22): lending oracles follow the cash market, so a loan's oracle health can't move until the
- *  next open while Base's price keeps trading. */
+ *  break (2026-11-22): the lenders' Chainlink feeds stand still until 8 pm the evening before the next trading day
+ *  (feedsRunning), so a loan's oracle health can't move until then while Base's price keeps trading. */
 export function longBreakClose(now: Date = new Date()): string | null {
   const session = getSessionInfo(now);
   if (session.state === 'open' || session.state === 'pre-market') return null;
@@ -231,7 +265,7 @@ export function longBreakClose(now: Date = new Date()): string | null {
   return nextOpenKey !== addDaysToDateKey(key, 1) ? key : null;
 }
 
-/** The weekday of the next open in New York ("Monday"), for "if Monday opens at Base's price". */
+/** The weekday of the next open in New York ("Monday"), for the loan heads-up. */
 export function nextOpenWeekday(now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'long' }).format(getNextOpen(now));
 }
