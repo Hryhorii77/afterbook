@@ -23,6 +23,27 @@ const EXPIRY_MS = 5 * 60_000;
 export const FORGET_MS = 25 * 60_000;
 const REQUEST_TAG = 1108;
 
+/** What a panel is about to ask the wallet for, so that the request is known as its own (`claim`). */
+export type Asked =
+  | { kind: 'tx'; to: string; data: string }
+  | { kind: 'batch'; calls: readonly { to: string; data: string }[] }
+  /** The message's bytes as hex. */
+  | { kind: 'text'; hex: string }
+  /** A value only this typed data has, such as its nonce. */
+  | { kind: 'typed'; has: string };
+
+const low = (v: unknown) => String(v ?? '').toLowerCase();
+/** The same contract and calldata; what is sent can have the Builder Code after it. */
+const sameCall = (sent: { to?: unknown; data?: unknown } | undefined, a: { to: string; data: string }) => low(sent?.to) === low(a.to) && low(sent?.data).startsWith(low(a.data));
+function isAsked(a: Asked, method: string, params: unknown): boolean {
+  const p = (Array.isArray(params) ? params : []) as unknown[];
+  if (a.kind === 'tx') return /^(eth|wallet)_sendTransaction$/.test(method) && sameCall(p[0] as { to?: string }, a);
+  if (a.kind === 'text') return method === 'personal_sign' && low(p[0]) === low(a.hex);
+  if (a.kind === 'typed') return method.startsWith('eth_signTypedData') && low(typeof p[1] === 'string' ? p[1] : JSON.stringify(p[1])).includes(low(a.has));
+  const calls = method === 'wallet_sendCalls' ? (p[0] as { calls?: { to?: string }[] } | undefined)?.calls : undefined;
+  return !!calls && calls.length === a.calls.length && calls.every((c, i) => sameCall(c, a.calls[i]));
+}
+
 type Fn = (...a: never[]) => void;
 interface Events {
   on(event: string, fn: Fn): unknown;
@@ -132,6 +153,13 @@ export function createWalletAsk(page: AskPage) {
   const seen = new WeakSet<WcProvider>();
   /** Who asks next, kept apart for a network switch: the header can ask for one between a panel's claim and its trade reaching us. */
   const owner: Record<'switch' | 'other', unknown> = { switch: null, other: null };
+  /** The latest requests announced with what they are (`claim`'s `asked`). One reaches us a moment after its claim, and another panel
+   *  can have claimed by then: whose it is goes by its contents first, and only then by who asked last. */
+  const announced: { by: unknown; asked: Asked }[] = [];
+  const ownerOf = (method: string, params: unknown): unknown => {
+    if (/EthereumChain$/.test(method)) return owner.switch;
+    return (announced.findLast((a) => isAsked(a.asked, method, params)) ?? { by: owner.other }).by;
+  };
   /** Panels that are gone: nothing they still had on its way here goes out. */
   const left = new WeakSet<object>();
   const isGone = (by: unknown) => typeof by === 'object' && by !== null && left.has(by);
@@ -233,7 +261,7 @@ export function createWalletAsk(page: AskPage) {
         taken: false,
         answered: false,
         away: false,
-        owner: owner[/EthereumChain$/.test(args.method) ? 'switch' : 'other'],
+        owner: ownerOf(args.method, args.params),
         onAnswer: (r) => {
           call.answered = true;
           drop();
@@ -363,10 +391,14 @@ export function createWalletAsk(page: AskPage) {
       return () => void heard.delete(fn);
     },
     shown: () => shown,
-    /** Right before asking: the requests (or network switches) from here on are this one's. */
-    claim: (by: unknown, what: 'switch' | 'other' = 'other') => {
+    /** Right before asking: the requests (or network switches) from here on are this one's. `asked`: what it is, so that it is known
+     *  as this one's whoever claims next. */
+    claim: (by: unknown, what: 'switch' | 'other' = 'other', asked?: Asked) => {
       if (typeof by === 'object' && by !== null) left.delete(by);
       owner[what] = by;
+      if (!asked) return;
+      announced.push({ by, asked });
+      if (announced.length > 50) announced.shift();
     },
     /** `by` is gone: its requests can still be answered, but no other panel's button may stand for them. */
     hide: (by: unknown) => {
@@ -377,6 +409,10 @@ export function createWalletAsk(page: AskPage) {
         if (c.owner !== by) return;
         c.gone = true;
         c.shown = false;
+        // As after Cancel. One not written down yet stays: it is what keeps the library from still sending it.
+        setTimeout(() => {
+          if (c.id !== null && calls.includes(c)) calls.splice(calls.indexOf(c), 1);
+        }, FORGET_MS);
       });
       tell();
     },

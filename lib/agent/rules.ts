@@ -146,6 +146,19 @@ export function addNewSwap(was: RuleRun | undefined, sent: RuleRun): RuleRun {
   const swaps = swapsOf(was).filter((s) => !has(s, sent.hash));
   return swaps.length ? withSwaps(sent, [...swaps, ...swapsOf(sent)]) : sent;
 }
+/** A run this tab couldn't save (`mine`, made from the saved `base`) and what is saved for it now: a buy another tab wrote down since
+ *  joins it, so both count. This tab's own stays last, where finishRun looks for it. */
+export function joinRuns(mine: RuleRun, theirs: RuleRun | undefined, base: RuleRun | undefined): RuleRun {
+  const own = swapsOf(mine);
+  const seen = swapsOf(base);
+  const more = swapsOf(theirs).filter((s) => {
+    const i = seen.findIndex((b) => (s.hashes.length ? s.hashes.some((h) => b.hashes.includes(h)) : !b.hashes.length && b.usd === s.usd));
+    if (i >= 0) return void seen.splice(i, 1);
+    return !s.hashes.some((h) => own.some((o) => o.hashes.includes(h)));
+  });
+  if (!own.length) return theirs && swapsOf(theirs).length ? theirs : mine; // a skip never covers a buy
+  return more.length ? withSwaps(mine, [...more, ...own]) : mine;
+}
 /** The run's own buy ended, with what it really paid: that takes the place of what was written down for it. */
 export function finishRun(was: RuleRun | undefined, done: RuleRun): RuleRun {
   const swaps = swapsOf(was);
@@ -198,7 +211,7 @@ const KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
 
 export function isDayKey(v: unknown): v is string {
-  return typeof v === 'string' && KEY_RE.test(v) && keyOf(dayMs(v)) === v;
+  return typeof v === 'string' && KEY_RE.test(v) && Number.isFinite(dayMs(v)) && keyOf(dayMs(v)) === v;
 }
 /** A day key as UTC midnight milliseconds (only for arithmetic between keys). */
 const dayMs = (key: string) => Date.parse(`${key}T00:00:00Z`);
