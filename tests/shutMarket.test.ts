@@ -1,7 +1,8 @@
 // Borrowing while the US market is shut (lib/lending/shutMarket.ts) and the hours of the feeds behind Aave's prices.
 import { describe, expect, it } from 'vitest';
 import { maxBorrowRaw, SAFE_HEALTH, type AavePosition, type AaveReserve } from '../lib/lending/aaveBorrow';
-import { baseConfirm, feedStop, feedStopText, healthAtBase, type BasePrices, type FeedStatus } from '../lib/lending/shutMarket';
+import { addable, addRefused, baseConfirm, feedStop, feedStopText, healthAtBase, type BasePrices, type FeedStatus } from '../lib/lending/shutMarket';
+import { planRescue } from '../lib/lending/rescue';
 import { longBreakText } from '../lib/lending/loanHealth';
 import { feedHoursText, feedsResumeAt, feedsRunning, feedStuck } from '../lib/market/marketClock';
 
@@ -85,6 +86,17 @@ describe('a paused, stuck or unread feed', () => {
     expect(stop(loan(10, 100, 5), { borrowRaw: usdc(10) }, feeds({ pausedBy: 'Chainlink', updatedAtMs: 0 }, { pausedBy: 'Aave', updatedAtMs: 0 }))).toMatchObject({ symbol: 'AAPLc', by: 'Aave' });
     // Aave's own pause refuses more of that stock too.
     expect(feedStopText({ why: 'paused', symbol: 'NVDAc', by: 'Aave' })).toContain('add another stock as collateral');
+  });
+  it('only Aave’s own pause refuses more of a stock, and the rescue planner leaves that stock out', () => {
+    const aave = feeds({ pausedBy: 'Aave', updatedAtMs: 0 });
+    expect([addRefused(NVDA.reserveId, aave), addRefused(AAPL.reserveId, aave), addRefused(NVDA.reserveId, paused), addRefused(NVDA.reserveId, new Map())]).toEqual([true, false, false, false]);
+    const held = new Map([[NVDA.reserveId, tokens(50)], [AAPL.reserveId, tokens(50)]]);
+    const adds = (f: Map<number, FeedStatus>) => {
+      const plan = planRescue(loan(10, 1000), { fall: 0.2, target: 1.5, chainHealth: 1.4, balances: addable(held, f), usdcBalance: BigInt(0) });
+      return plan.kind === 'plan' ? plan.adds.map((a) => a.reserve.symbol) : plan.kind;
+    };
+    expect(adds(paused)).toEqual(['NVDAc', 'AAPLc']);
+    expect(adds(aave)).toEqual(['AAPLc']);
   });
   it('a pause of a stock that isn’t behind the loan doesn’t stop it', () => {
     expect(stop(loan(0, 0, 5), { reserveId: AAPL.reserveId, borrowRaw: usdc(10) }, paused)).toBeNull();

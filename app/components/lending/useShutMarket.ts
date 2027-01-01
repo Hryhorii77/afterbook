@@ -57,8 +57,8 @@ export function useBasePrices(enabled: boolean): { base: BasePrices | null; read
 const PER_STOCK = 4;
 
 /** Per stock reserve, whether its feed is paused (Coinbase's registry) or Aave paused the stock itself, and when the feed last
- *  changed. A stock whose reads failed, or that Aave prices with another feed than ours, is missing from the map. */
-export function useFeeds(stocks: AaveReserve[], oracle: `0x${string}`, enabled: boolean): { feeds: Map<number, FeedStatus>; readNow: () => Promise<Map<number, FeedStatus>> } {
+ *  changed; `asked` once the first read has ended, well or not. A stock whose reads failed, or that Aave prices with another feed than ours, is missing from the map. */
+export function useFeeds(stocks: AaveReserve[], oracle: `0x${string}`, enabled: boolean): { feeds: Map<number, FeedStatus>; asked: boolean; readNow: (waitMs?: number) => Promise<Map<number, FeedStatus>> } {
   const config = useConfig();
   const contracts = stocks.flatMap((s) => [
     { address: FEED_REGISTRY, abi: REGISTRY_ABI, functionName: 'getOracleParams', args: [s.token], chainId: base.id },
@@ -79,10 +79,10 @@ export function useFeeds(stocks: AaveReserve[], oracle: `0x${string}`, enabled: 
     });
     return feeds;
   };
-  const { data } = useReadContracts({ contracts, query: { enabled, refetchInterval: 60_000 } });
-  const readNow = async () => {
-    const late = new Promise<undefined>((r) => setTimeout(() => r(undefined), 15_000));
+  const { data, isFetched } = useReadContracts({ contracts, query: { enabled, refetchInterval: 60_000 } });
+  const readNow = async (waitMs = 15_000) => {
+    const late = new Promise<undefined>((r) => setTimeout(() => r(undefined), waitMs));
     return decode(await Promise.race([readContracts(config, { contracts }).catch(() => undefined), late]));
   };
-  return { feeds: decode(data), readNow };
+  return { feeds: decode(data), asked: isFetched, readNow };
 }

@@ -28,7 +28,7 @@ import {
   type AaveReserve,
 } from '@/lib/lending/aaveBorrow';
 import { feedHoursText } from '@/lib/market/marketClock';
-import { baseConfirm, feedStop, feedStopText, healthAtBase, NO_BASE_PRICE, type LoanChange } from '@/lib/lending/shutMarket';
+import { addable, addRefused, baseConfirm, feedStop, feedStopText, healthAtBase, NO_BASE_PRICE, type LoanChange } from '@/lib/lending/shutMarket';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { LoanRescue } from './LoanRescue';
 import { fmt, usd } from '../swap/swapClient';
@@ -111,7 +111,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   /** The extra tick for a low health at Base's price: for one wallet, one exact action and one level of it. */
   const [okAtBase, setOkAtBase] = useState<string | null>(null);
   const { base: basePrices, read: readBasePrices } = useBasePrices(!!address);
-  const { feeds, readNow: readFeedsNow } = useFeeds(stocks, oracle, !!address);
+  const { feeds, asked: feedsAsked, readNow: readFeedsNow } = useFeeds(stocks, oracle, !!address);
 
   const ids = [...stocks.map((s) => BigInt(s.reserveId)), BigInt(usdc.reserveId)];
   const acct = address ?? '0x0000000000000000000000000000000000000000';
@@ -252,14 +252,15 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   // And as the change being typed would leave it, a first loan included.
   const nextAtBase = healthAtBase(next, basePrices);
 
-  // A paused or stuck feed, said as soon as the tab is open; it only stops a borrow or a withdrawal. One that couldn't be read
+  // A paused or stuck feed, said as soon as the tab is open; it only stops a borrow or a withdrawal,
+  // and adding a stock Aave itself has paused, which Aave would refuse after the approval. One that couldn't be read
   // is left to the fresh read below.
   const waits = (() => {
     const one = BigInt(1);
     const stop = tab === 'repay' ? null : feedStop(position, { ...change, ...(tab === 'borrow' ? { borrowRaw: borrowRaw || one } : { withdrawRaw: withdrawRaw || one }) }, feeds);
     return stop && stop.why !== 'unread' ? stop : null;
   })();
-  const blocked = waits != null && (borrowRaw > BigInt(0) || withdrawRaw > BigInt(0));
+  const blocked = waits != null && (borrowRaw > BigInt(0) || withdrawRaw > BigInt(0) || (addRaw > BigInt(0) && addRefused(sel.s.reserveId, feeds)));
 
   const confirm = problem || blocked ? null : baseConfirm(position, change, basePrices);
   const confirmKey = (level: string) => [address, tab, sel.s.symbol, addRaw, borrowRaw, withdrawRaw, level].join(':');
@@ -322,7 +323,8 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       setDone(null);
       await wallet.ensureBase();
       // Only adding collateral (it can be saving a loan) never waits long for this read, or stops when it fails.
-      const now = borrowRaw > BigInt(0) ? await checkHealthNow(borrowRaw) : await readNow(3000);
+      const [now, feedsNow] = borrowRaw > BigInt(0) ? [await checkHealthNow(borrowRaw), null] : await Promise.all([readNow(3000), readFeedsNow(3000)]);
+      if (feedsNow && addRefused(sel.s.reserveId, feedsNow)) throw new Error(`${feedStopText({ why: 'paused', symbol: sel.s.symbol, by: 'Aave' })} Nothing was sent.`);
       const calls = borrowCalls(address, { stock: sel.s, addRaw, enableCollateral: !(now?.stock ?? sel).enabled, usdc, borrowRaw });
       const reverted = 'The transaction reverted onchain (the price or the limit may have moved). Nothing changed except the network fee.';
       const needsApproval = addRaw > BigInt(0) && (now?.stock ?? sel).allowance < addRaw;
@@ -459,7 +461,8 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
         <LoanRescue
           position={position}
           chainHealth={chainHf}
-          balances={new Map(perStock.map((x) => [x.s.reserveId, x.balance]))}
+          balances={addable(new Map(perStock.map((x) => [x.s.reserveId, x.balance])), feeds)}
+          balancesKnown={feedsAsked}
           usdcBalance={usdcBalance}
           disabled={busy !== null}
           onRepay={(raw, all) => {

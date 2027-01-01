@@ -338,7 +338,8 @@ check passes, say so in one short line; do not pad.
   action (`baseConfirm`), and one that relies on a paused, stuck or unread
   feed is refused (`feedStop`), both again in `checkHealthNow`. Base's price
   setting a limit or an amount, either check reaching a repay or an
-  add-collateral-only action, or the feed or tape read joining the loan's own
+  add-collateral-only action (except adding a stock Aave itself has paused,
+  `addRefused`, which the rescue planner must leave out too), or the feed or tape read joining the loan's own
   read (whose failure hides the form), is a finding. A new spoke function or ABI change needs the deployed
   source re-checked (the `verify-deployed-contract-version` skill).
 - In-app Aave lending (`AaveLendPanel.tsx`, the lending part of

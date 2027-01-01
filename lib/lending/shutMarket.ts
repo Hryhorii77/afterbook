@@ -79,6 +79,13 @@ export function feedStop(pos: AavePosition, change: LoanChange, feeds: Map<numbe
   return null;
 }
 
+/** Aave itself has paused the stock, so it refuses more of it as collateral: the one case where adding can't be offered. Only a
+ *  pause that was read counts: an unread one never stops adding collateral. */
+export const addRefused = (reserveId: number, feeds: Map<number, FeedStatus>): boolean => feeds.get(reserveId)?.pausedBy === 'Aave';
+
+/** What the wallet holds that Aave takes now, for the rescue planner. */
+export const addable = (balances: Map<number, bigint>, feeds: Map<number, FeedStatus>): Map<number, bigint> => new Map([...balances].filter(([id]) => !addRefused(id, feeds)));
+
 export function feedStopText(stop: NonNullable<ReturnType<typeof feedStop>>): string {
   // Aave's own pause also refuses more of that stock, so adding it would only cost the network fee.
   if (stop.by === 'Aave') return `Aave has paused ${stop.symbol}. Borrowing and withdrawing wait until it is back; you can still repay, or add another stock as collateral.`;
