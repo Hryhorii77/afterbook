@@ -69,6 +69,11 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
   const [eligible, setEligible] = useState(false);
   /** The swap panel is preparing, approving or sending: nothing here may replace it until it ends. */
   const [buying, setBuying] = useState(false);
+  const [basketBuying, setBasketBuying] = useState(false);
+  /** One buy at a time: a wallet's request is shown on the button of the panel on screen, so the tabs wait for it. */
+  const tabsLocked = buying || basketBuying;
+  const lockedNow = useRef(tabsLocked);
+  lockedNow.current = tabsLocked;
   const [log, setLog] = useState<LoggedPlan[]>([]);
   const [mode, setMode] = useState<'pick' | 'brief'>('pick');
   const resultRef = useRef<HTMLElement>(null);
@@ -79,7 +84,7 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
   // /plan#basket opens "Describe a basket" (the home page links to it). Read after mount, like other URL state.
   useEffect(() => {
     const fromHash = () => {
-      if (window.location.hash === '#basket') setMode('brief');
+      if (window.location.hash === '#basket' && !lockedNow.current) setMode('brief');
     };
     fromHash();
     window.addEventListener('hashchange', fromHash);
@@ -203,6 +208,7 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
             type="button"
             role="tab"
             aria-selected={mode === m}
+            disabled={tabsLocked && mode !== m}
             className={mode === m ? 'carry-direction-tab carry-direction-tab-active' : 'carry-direction-tab'}
             onClick={() => {
               setMode(m);
@@ -217,7 +223,7 @@ export function PlanClient({ initialTape, geo }: { initialTape: TapeResult; geo:
 
       {/* Both stay mounted (hidden, not removed), so a buy in progress in either is never lost. */}
       <div hidden={mode !== 'brief'}>
-        <BriefClient geo={geo} />
+        <BriefClient geo={geo} onBuying={setBasketBuying} />
       </div>
       <div hidden={mode !== 'pick'} className="plan-pick">
 

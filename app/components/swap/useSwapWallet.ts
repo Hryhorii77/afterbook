@@ -288,7 +288,7 @@ export function useSwapWallet() {
    *  was mined (a wallet's "Speed up" mines the same swap under a new hash). `onSigned` runs once the
    *  wallet has sent it. A wallet "Cancel" is a failure (SWAP_CANCELLED), not a swap; another replacement
    *  is reported as SWAP_REPLACED, since what it did is unknown. `onAsk`: the wallet is being asked; what it returns
-   *  runs once that request has ended. */
+   *  runs once that request can't be signed any more. */
   const sendSwap = async (tx: SwapTx, revertedMessage: string, onSigned?: (hash: Hex) => void, approvalBlock?: bigint, onLate?: (hash: Hex | null) => void, onAsk?: () => (() => void) | void): Promise<Hex> => {
     if (getAddress(tx.to) !== KYBER_ROUTER) throw new Error('Refused: unexpected contract.');
     const data = concat([tx.data, BUILDER_CODE_SUFFIX]);
@@ -302,8 +302,8 @@ export function useSwapWallet() {
     const sent = (id: Hex) => void (address && swapSent({ id, kind: 'tx', wallet: address, at: Date.now(), ...(unlisted ? { unlisted: true as const } : {}) }));
     const over = onAsk?.();
     const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) }).catch((e) => {
-      // Not answered in time: it can still be signed, also after a reload.
-      if (walletStopOf(e)?.kind !== 'expired') over?.();
+      // Cancelled here or not answered in time: it can still be signed, also after a reload.
+      if (!openInWallet(e)) over?.();
       // Cancelled here, signed in the wallet after all: it is a trade like any other.
       ifSignedLate(e, (late) => {
         if (late) {
@@ -626,7 +626,7 @@ export function useReviewedSwap(opts: {
   /** Bookkeeping only: the wallet has sent the swap (not yet mined). No hash: signed after the person stopped waiting (`late`),
    *  and only the person says so. */
   onSent?: (tx: SwapTx, hash: Hex | null, late?: boolean) => void;
-  /** Bookkeeping only: the wallet is being asked for the swap; what it returns runs once that request has ended. */
+  /** Bookkeeping only: the wallet is being asked for the swap; what it returns runs once that request can't be signed any more. */
   onAsk?: (tx: SwapTx) => (() => void) | void;
   /** Bookkeeping only: a sent swap was mined and reverted, or cancelled in the wallet (nothing swapped). */
   onSendFailed?: (tx: SwapTx, hash: Hex) => void;

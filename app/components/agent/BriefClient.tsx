@@ -32,7 +32,7 @@ interface Result {
   explainedBy: 'claude' | 'fixed';
 }
 
-export function BriefClient({ geo }: { geo: GeoInfo }) {
+export function BriefClient({ geo, onBuying }: { geo: GeoInfo; onBuying?: (buying: boolean) => void }) {
   const [theme, setTheme] = useState<string>('Any');
   const [exclude, setExclude] = useState<Sector[]>([]);
   const [minStocks, setMinStocks] = useState(3);
@@ -345,6 +345,7 @@ export function BriefClient({ geo }: { geo: GeoInfo }) {
                       stocks={stocks} defaultUsd={brief.investedUsd}
                       onBusy={(b) => {
                         setBuying(b);
+                        onBuying?.(b);
                         if (b) setRan(true);
                       }}
                     />

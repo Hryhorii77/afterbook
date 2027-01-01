@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useAccount, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useWriteContract } from 'wagmi';
+import { useAccount, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useSwitchChain, useWriteContract } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { erc20Abi, formatUnits, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
@@ -91,7 +91,8 @@ export function BasketPanel() {
 }
 
 function WalletBasketPanel() {
-  const { address } = useAccount();
+  const { address, chainId } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
   const { notify } = useNotify();
   const { signMessageAsync } = useSignMessage();
   const { signTypedDataAsync } = useSignTypedData();
@@ -103,7 +104,7 @@ function WalletBasketPanel() {
   // The run wrapper and the "still on screen" check every in-app swap uses: no signature or transfer is asked for once
   // this page is gone, and what a person signs after leaving is still submitted and told: a withdrawal and a USDC
   // transfer to their end (2026-12-24; the transfer's receipt since 2026-12-25).
-  const { hasLeft, mustBeOnScreen } = useOnScreen(LEFT, '/baskets');
+  const { hasLeft, mustBeOnScreen, maySwitch } = useOnScreen(LEFT, '/baskets');
   const { busy, error, setError, run: txRun, settled } = useTxRun({
     declined: 'Signature declined in your wallet — nothing was submitted.',
     declinedTitle: 'Signature declined',
@@ -331,6 +332,11 @@ function WalletBasketPanel() {
       const link = (h: string) => `https://basescan.org/tx/${h}`;
       const REVERTED = 'The transfer didn\u2019t go through (it reverted or was cancelled), so your USDC didn\u2019t move; only the network fee was paid.';
       const confirmed = `Your transfer of ${sent} USDC to your Basis Tilt account confirmed. Your balance there updates once Glider has counted it.`;
+      // On its own, before the check that this page is still open: inside the transfer's request it could be answered long after the person left.
+      if (chainId !== base.id) {
+        maySwitch();
+        await switchChainAsync({ chainId: base.id });
+      }
       const [hash, ended] = await askWallet('deposit', () => writeContractAsync({ account: address, address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX }), undefined, async (late) => {
         // What Glider counts is read again once it has ended (the effect on `signedStep`).
         try {
