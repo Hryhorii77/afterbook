@@ -58,6 +58,8 @@ export interface FeedStatus {
   pausedBy: 'Chainlink' | 'Aave' | null;
   /** Aave has frozen it: no more of it is taken as collateral, while borrowing, repaying and withdrawing go on. */
   frozen?: boolean;
+  /** Only the freeze is known: another read failed, so its price can't be relied on. */
+  unread?: boolean;
   updatedAtMs: number;
 }
 
@@ -79,7 +81,7 @@ export function feedStop(pos: AavePosition, change: LoanChange, feeds: Map<numbe
   if (!loan) return null;
   for (const r of relied) {
     const f = feeds.get(r.reserveId);
-    if (!f) return { why: 'unread', symbol: r.symbol };
+    if (!f || f.unread) return { why: 'unread', symbol: r.symbol };
     if (feedStuck(f.updatedAtMs, new Date(now))) return { why: 'stuck', symbol: r.symbol };
   }
   return null;
@@ -110,8 +112,10 @@ export const addRefusedText = (symbol: string) => `Aave takes no more ${symbol} 
 export const healthDown = (hf: number) => (Math.floor(hf * 100) / 100).toFixed(2);
 
 /** The last word before the wallet is asked, on reads made just then: why this change can't be sent, or null. `ticked` is what the
- *  person confirmed on screen; a read that failed (null, or a feed missing from the map) is never taken for a good one. */
-export function signRefusal(pos: AavePosition, change: LoanChange, fresh: { feeds: Map<number, FeedStatus>; base: BasePrices | null }, ticked: ConfirmLevel | null, now = Date.now()): string | null {
+ *  person confirmed on screen; a read that failed (null, or a feed missing from the map) is never taken for a good one. `now` is Base's own time, from the
+ *  same read as the feeds (null when it couldn't be read): a device's clock can be wrong, and would hide the warning. */
+export function signRefusal(pos: AavePosition, change: LoanChange, fresh: { feeds: Map<number, FeedStatus>; base: BasePrices | null }, ticked: ConfirmLevel | null, now: number | null): string | null {
+  if (now == null) return weakens(pos, change) ? "Base couldn't be read just now. Try again in a moment." : null;
   const stop = feedStop(pos, change, fresh.feeds, now);
   if (stop) return feedStopText(stop);
   const added = pos.collateral.find((c) => c.reserve.reserveId === change.reserveId)?.reserve;
@@ -143,6 +147,8 @@ export function feedStatuses(stocks: AaveReserve[], read: readonly { status: str
     // Either pause is enough by itself; "not paused" needs every read.
     if (pausedBy) feeds.set(s.reserveId, { pausedBy, updatedAtMs: 0, ...frozen });
     else if (params && reserve && same && answer > ZERO && updatedAt > ZERO) feeds.set(s.reserveId, { pausedBy, updatedAtMs: Number(updatedAt) * 1000, ...frozen });
+    // A freeze that was read is told whatever else failed: it is what stops a wasted approval.
+    else if ('frozen' in frozen) feeds.set(s.reserveId, { pausedBy: null, updatedAtMs: 0, frozen: true, unread: true });
   });
   return feeds;
 }

@@ -107,8 +107,10 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   const [done, setDone] = useState<{ hash: string; text: string } | null>(null);
   /** The extra tick for a low health at Base's price: for one wallet, one exact action and one level of it. */
   const [okAtBase, setOkAtBase] = useState<string | null>(null);
-  const { base: basePrices, readNow: readBasePrices } = useBasePrices(!!address);
-  const { feeds, asked: feedsAsked, readNow: readFeedsNow } = useFeeds(stocks, oracle, !!address);
+  const { feeds, asked: feedsAsked, offsetMs, readNow: readFeedsNow } = useFeeds(stocks, oracle, !!address);
+  const { base: basePrices, readNow: readBasePrices } = useBasePrices(!!address, offsetMs);
+  /** Base's time, not the device's. */
+  const clock = Date.now() + offsetMs;
 
   const ids = [...stocks.map((s) => BigInt(s.reserveId)), BigInt(usdc.reserveId)];
   const acct = address ?? '0x0000000000000000000000000000000000000000';
@@ -250,22 +252,22 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
   // The loan as it is: Aave's own health scaled by the collateral's value at Base's price over its value at the oracle (as
   // the alerts' healthAtAero does), so the line starts from the chain's figure, not the panel's model of it.
   const modelNow = healthFactor(position);
-  const nowAtBase = healthAtBase(position, basePrices);
+  const nowAtBase = healthAtBase(position, basePrices, clock);
   const atBase = nowAtBase.kind === 'known' && Number.isFinite(chainHf) && modelNow > 0 ? chainHf * (nowAtBase.health / modelNow) : null;
   // And as the change being typed would leave it, a first loan included.
-  const nextAtBase = healthAtBase(next, basePrices);
+  const nextAtBase = healthAtBase(next, basePrices, clock);
 
   // A paused, stuck or unread feed, said as soon as the tab is open; it only stops a borrow or a withdrawal. Adding a stock
   // Aave itself has paused or frozen is stopped apart: Aave would refuse it after the approval.
   const refused = addRaw > BigInt(0) && addRefused(sel.s.reserveId, feeds);
   const waits = (() => {
     const one = BigInt(1);
-    const stop = tab === 'repay' ? null : feedStop(position, { ...change, ...(tab === 'borrow' ? { borrowRaw: borrowRaw || one } : { withdrawRaw: withdrawRaw || one }) }, feeds);
+    const stop = tab === 'repay' ? null : feedStop(position, { ...change, ...(tab === 'borrow' ? { borrowRaw: borrowRaw || one } : { withdrawRaw: withdrawRaw || one }) }, feeds, clock);
     return stop && (stop.why !== 'unread' || feedsAsked) ? stop : null;
   })();
   const blocked = waits != null && (borrowRaw > BigInt(0) || withdrawRaw > BigInt(0));
 
-  const confirm = problem || blocked || refused ? null : baseConfirm(position, change, basePrices);
+  const confirm = problem || blocked || refused ? null : baseConfirm(position, change, basePrices, clock);
   const confirmKey = (level: ConfirmLevel) => [address, tab, sel.s.symbol, addRaw, borrowRaw, withdrawRaw, level].join(':');
   const confirmed = confirm != null && okAtBase === confirmKey(confirm.level);
   /** What the tick on screen covers, for the check just before signing. */
@@ -309,13 +311,13 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
     return now && stock ? { position: now.position, stock } : null;
   };
   const checkHealthNow = async (raw: bigint, nothing = 'Nothing was sent.') => {
-    const [now, feedsNow, baseNow] = await Promise.all([readNow(15_000, nothing), readFeedsNow(), owes || borrowRaw > BigInt(0) ? readBasePrices() : null]);
+    const [now, { feeds: feedsNow, now: chainNow }, baseNow] = await Promise.all([readNow(15_000, nothing), readFeedsNow(), owes || borrowRaw > BigInt(0) ? readBasePrices() : null]);
     if (!now) throw new Error(`Could not check your loan right now. ${nothing} Try again in a moment.`);
     if (raw > mostAt(now.position, minHealth)) void refetch(); // so Max shows the amount now
     if (tab === 'withdraw' && raw > now.stock.supplied) throw new Error(`That is more ${sel.s.symbol} than you have posted now. ${nothing}`);
     if (raw > mostAt(now.position, minHealth)) throw new Error(`Aave’s prices or your loan changed: that amount would now leave its health under ${minHealth}. ${nothing} Tap Max for the amount now.`);
     // The limits are on Aave's price; this is the feeds, and the tick for Base's price, on what was just read.
-    const refusal = signRefusal(now.position, change, { feeds: feedsNow, base: baseNow }, ticked);
+    const refusal = signRefusal(now.position, change, { feeds: feedsNow, base: baseNow }, ticked, chainNow);
     if (refusal) {
       void refetch(); // so the note and its box are drawn from the loan now
       throw new Error(`${refusal} ${nothing}`);
@@ -329,7 +331,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
       await wallet.ensureBase();
       // Only adding collateral (it can be saving a loan) never waits long for this read, or stops when it fails.
       const [now, feedsNow] = borrowRaw > BigInt(0) ? [await checkHealthNow(borrowRaw), null] : await Promise.all([readNow(3000), readFeedsNow(3000)]);
-      if (feedsNow && addRefused(sel.s.reserveId, feedsNow)) throw new Error(`${addRefusedText(sel.s.symbol)} Nothing was sent.`);
+      if (feedsNow && addRefused(sel.s.reserveId, feedsNow.feeds)) throw new Error(`${addRefusedText(sel.s.symbol)} Nothing was sent.`);
       const calls = borrowCalls(address, { stock: sel.s, addRaw, enableCollateral: !(now?.stock ?? sel).enabled, usdc, borrowRaw });
       const reverted = 'The transaction reverted onchain (the price or the limit may have moved). Nothing changed except the network fee.';
       const needsApproval = addRaw > BigInt(0) && (now?.stock ?? sel).allowance < addRaw;
@@ -344,7 +346,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
         const recheck = async () => {
           if (borrowRaw === BigInt(0)) {
             // Adding only: nothing but Aave's own pause stops it, and the read is waited for 3 seconds at most.
-            if (addRefused(sel.s.reserveId, await readFeedsNow(3000))) throw new Error(`${addRefusedText(sel.s.symbol)} ${stopped}`);
+            if (addRefused(sel.s.reserveId, (await readFeedsNow(3000)).feeds)) throw new Error(`${addRefusedText(sel.s.symbol)} ${stopped}`);
             return;
           }
           const again = await checkHealthNow(borrowRaw, stopped);
@@ -460,7 +462,7 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
             <>
               <dt>At Base&apos;s price</dt>
               <dd className={atBase != null && atBase < 1.2 ? 'basis-neg' : undefined}>
-                {atBase != null ? `health ${hfText(atBase)} · ${feedHoursText('Aave’s stock prices')}; Base keeps trading` : NO_BASE_PRICE}
+                {atBase != null ? `health ${hfText(atBase)} · ${feedHoursText('Aave’s stock prices', new Date(clock))}; Base keeps trading` : NO_BASE_PRICE}
               </dd>
             </>
           )}
@@ -596,12 +598,12 @@ export function AaveBorrowPanel({ stocks, usdc, oracle, poolLiquidityUsd, borrow
           <p className="geo-note geo-note-blocked">
             {confirm.level === 'unknown' ? (
               <>
-                {NO_BASE_PRICE}, so we can&apos;t tell what your loan&apos;s health would be there. {feedHoursText('Aave’s stock prices')}. If stocks
+                {NO_BASE_PRICE}, so we can&apos;t tell what your loan&apos;s health would be there. {feedHoursText('Aave’s stock prices', new Date(clock))}. If stocks
                 trade lower on Base, your loan can be closer to being sold than Aave&apos;s price shows.
               </>
             ) : (
               <>
-                Your collateral trades lower on Base than at Aave&apos;s price. {feedHoursText('Aave’s stock prices')}. If they move to Base&apos;s
+                Your collateral trades lower on Base than at Aave&apos;s price. {feedHoursText('Aave’s stock prices', new Date(clock))}. If they move to Base&apos;s
                 price,{' '}
                 {confirm.level === 'sold'
                   ? `your loan’s health would be ${healthDown(confirm.health)}, under 1, and part of your collateral could be sold straight away.`

@@ -137,6 +137,11 @@ describe('just before signing', () => {
     expect(sign(risky, null, 'unknown')).toBeNull();
     expect(sign(risky, baseAt(0.9), 'unknown')).toContain('would now be');
   });
+  it('without Base’s own time a borrow or withdrawal waits; repaying and adding don’t', () => {
+    const at = (change: object) => signRefusal(loan(10, 700), { reserveId: NVDA.reserveId, ...change }, { feeds: good, base: baseAt(1) }, 'sold', null);
+    expect([at(risky), at({ withdrawRaw: tokens(1) })]).toEqual([expect.stringContaining("couldn't be read"), expect.stringContaining("couldn't be read")]);
+    expect([at({ repayRaw: usdc(1) }), at({ addRaw: tokens(1) })]).toEqual([null, null]);
+  });
   it('failed feed reads stop a borrow whatever is ticked, and never a repay or more collateral', () => {
     expect(sign(risky, baseAt(1), 'sold', new Map())).toContain("couldn't be checked");
     expect(sign({ repayRaw: usdc(10) }, null, null, new Map())).toBeNull();
@@ -169,6 +174,14 @@ describe('decoding the reads', () => {
     const sign = (change: object) => signRefusal(loan(10, 700), { reserveId: NVDA.reserveId, ...change }, { feeds: frozen, base: baseAt(1) }, null, SATURDAY);
     expect(sign({ addRaw: tokens(1), borrowRaw: usdc(10) })).toContain('takes no more NVDAc');
     expect([sign({ borrowRaw: usdc(10) }), sign({ withdrawRaw: tokens(0.1) })]).toEqual([null, null]);
+  });
+  it('a freeze counts even when another read failed, and the price is then still unread', () => {
+    for (const bad of [{ 0: { status: 'failure' } }, { 2: ok(NVDA.token) }, { 3: { status: 'failure' } }]) {
+      const s = one({ 1: ok({ paused: false, frozen: true }), ...bad })!;
+      const map = new Map([[NVDA.reserveId, s]]);
+      expect(addRefused(NVDA.reserveId, map)).toBe(true);
+      expect(feedStop(loan(10, 700), { reserveId: NVDA.reserveId, borrowRaw: usdc(1) }, map, SATURDAY)?.why).toBe('unread');
+    }
   });
   it('a pause counts even when other reads failed; Aave’s is told first', () => {
     const failed = { status: 'failure' };
