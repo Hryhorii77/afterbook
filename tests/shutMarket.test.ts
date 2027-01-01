@@ -1,10 +1,10 @@
 // Borrowing while the US market is shut (lib/lending/shutMarket.ts) and the hours of the feeds behind Aave's prices.
 import { describe, expect, it } from 'vitest';
 import { maxBorrowRaw, SAFE_HEALTH, type AavePosition, type AaveReserve } from '../lib/lending/aaveBorrow';
-import { addable, addRefused, baseConfirm, feedStop, feedStopText, healthAtBase, type BasePrices, type FeedStatus } from '../lib/lending/shutMarket';
+import { addable, addRefused, baseConfirm, basePricesOf, feedStatuses, feedStop, feedStopText, healthAtBase, healthDown, signRefusal, type BasePrices, type FeedStatus } from '../lib/lending/shutMarket';
 import { planRescue } from '../lib/lending/rescue';
 import { longBreakText } from '../lib/lending/loanHealth';
-import { feedHoursText, feedsResumeAt, feedsRunning, feedStuck } from '../lib/market/marketClock';
+import { feedHoursText, feedsResumeAt, feedsRunning, feedStuck, LAST_LISTED_YEAR } from '../lib/market/marketClock';
 
 const NVDA: AaveReserve = { reserveId: 5, symbol: 'NVDAc', token: '0xb20000000000000000000078ee7ce2fe4908108c', decimals: 8, collateralFactor: 0.7 };
 const AAPL: AaveReserve = { reserveId: 0, symbol: 'AAPLc', token: '0xb200000000000000000000c2e324d24d7eecd1fb', decimals: 8, collateralFactor: 0.78 };
@@ -44,8 +44,9 @@ describe('health at Base’s price', () => {
     expect(at(baseAt(0.9, SATURDAY - 90_001))).toBe('unknown');
     expect(at(null)).toBe('unknown');
     expect(at({ prices: new Map([['AAPLc', 300]]), fetchedAt: SATURDAY })).toBe('unknown');
-    // It can't be known to be low, so there is nothing to confirm: Aave's limits still hold.
-    expect(baseConfirm(loan(10, 700), borrow(350), null, SATURDAY)).toBeNull();
+    // It can't be known to be safe either, so it is asked about; repaying never is.
+    expect(baseConfirm(loan(10, 700), borrow(350), null, SATURDAY)).toEqual({ level: 'unknown' });
+    expect(baseConfirm(loan(10, 700), { reserveId: NVDA.reserveId, repayRaw: usdc(10) }, null, SATURDAY)).toBeNull();
   });
   it('is hidden while the real stocks trade', () => {
     const monday = Date.parse('2027-01-11T16:00:00Z');
@@ -110,9 +111,82 @@ describe('a paused, stuck or unread feed', () => {
     expect(stop(loan(10, 700), { withdrawRaw: tokens(1) }, feeds(null))?.why).toBe('unread');
     expect(stop(loan(10, 0), { withdrawRaw: tokens(1) }, feeds(null))).toBeNull();
   });
+  it('with no loan a paused feed doesn’t hold anyone’s stock; Aave’s own pause does, as Aave won’t pay it out', () => {
+    expect(stop(loan(10, 0), { withdrawRaw: tokens(1) }, paused)).toBeNull();
+    expect(stop(loan(10, 0), { withdrawRaw: tokens(1) }, feeds({ pausedBy: 'Aave', updatedAtMs: 0 }))?.by).toBe('Aave');
+  });
+});
+
+describe('just before signing', () => {
+  const good = new Map<number, FeedStatus>([[NVDA.reserveId, { pausedBy: null, updatedAtMs: FRIDAY_LAST }]]);
+  const sign = (change: object, base: BasePrices | null, ticked: Parameters<typeof signRefusal>[3] = null, feeds = good, pos = loan(10, 700)) =>
+    signRefusal(pos, { reserveId: NVDA.reserveId, ...change }, { feeds, base }, ticked, SATURDAY);
+  const risky = { borrowRaw: usdc(350) };
+
+  it('a price that fell since the page showed it asks for the tick it needs', () => {
+    expect(sign(risky, baseAt(1))).toBeNull();
+    expect(sign(risky, baseAt(0.9))).toContain('would now be 1.2');
+    expect(healthDown(0.996)).toBe('0.99'); // never rounded up to the line it is under
+    expect(sign(risky, baseAt(0.9), 'low')).toBeNull();
+    expect(sign(risky, baseAt(0.7), 'low')).toContain('would now be 0.93');
+    expect(sign(risky, baseAt(0.9), 'sold')).toBeNull();
+  });
+  it('a failed price read is asked about, and no other tick covers it', () => {
+    expect(sign(risky, null)).toContain("can't be checked");
+    expect(sign(risky, null, 'low')).toContain("can't be checked");
+    expect(sign(risky, null, 'unknown')).toBeNull();
+    expect(sign(risky, baseAt(0.9), 'unknown')).toContain('would now be');
+  });
+  it('failed feed reads stop a borrow whatever is ticked, and never a repay or more collateral', () => {
+    expect(sign(risky, baseAt(1), 'sold', new Map())).toContain("couldn't be checked");
+    expect(sign({ repayRaw: usdc(10) }, null, null, new Map())).toBeNull();
+    expect(sign({ addRaw: tokens(1) }, null, null, new Map())).toBeNull();
+  });
+});
+
+describe('decoding the reads', () => {
+  const FEED = '0x47B87f45bD4b579c39384BfDEc9B22aF43946E23' as const;
+  // NFLXc: on Aave, and not in the tape's own list of feeds.
+  const NFLX: AaveReserve = { reserveId: 9, symbol: 'NFLXc', token: NVDA.token, decimals: 8, collateralFactor: 0.6, feed: FEED };
+  const ok = (result: unknown) => ({ status: 'success', result });
+  const reads = (over: Record<number, unknown> = {}) =>
+    [ok([BigInt(1e18), false]), ok({ paused: false }), ok(FEED.toLowerCase()), ok([BigInt(1), BigInt(62e8), BigInt(0), BigInt(FRIDAY_LAST / 1000), BigInt(1)])].map((r, i) => (over[i] as typeof r) ?? r);
+  const one = (over?: Record<number, unknown>, s = NFLX) => feedStatuses([s], reads(over)).get(9);
+
+  it('uses the feed Aave named, whichever stock it is', () => {
+    expect(one()).toEqual({ pausedBy: null, updatedAtMs: FRIDAY_LAST });
+  });
+  it('any failed read, another feed, no feed or a price of zero is no feed', () => {
+    for (const i of [0, 1, 2, 3]) expect(one({ [i]: { status: 'failure' } })).toBeUndefined();
+    expect(one({ 2: ok(NVDA.token) })).toBeUndefined();
+    expect(one({}, { ...NFLX, feed: null })).toBeUndefined();
+    for (const price of [BigInt(0), BigInt(-1)]) expect(one({ 3: ok([BigInt(1), price, BigInt(0), BigInt(1), BigInt(1)]) })).toBeUndefined();
+    expect(feedStatuses([NFLX], undefined).size).toBe(0);
+  });
+  it('a stock Aave has frozen can’t be added, alone or with a borrow, and still backs a borrow or comes out', () => {
+    const frozen = new Map([[NVDA.reserveId, { ...feedStatuses([NFLX], reads({ 1: ok({ paused: false, frozen: true }) })).get(9)! }]]);
+    expect(addRefused(NVDA.reserveId, frozen)).toBe(true);
+    const sign = (change: object) => signRefusal(loan(10, 700), { reserveId: NVDA.reserveId, ...change }, { feeds: frozen, base: baseAt(1) }, null, SATURDAY);
+    expect(sign({ addRaw: tokens(1), borrowRaw: usdc(10) })).toContain('takes no more NVDAc');
+    expect([sign({ borrowRaw: usdc(10) }), sign({ withdrawRaw: tokens(0.1) })]).toEqual([null, null]);
+  });
+  it('a pause counts even when other reads failed; Aave’s is told first', () => {
+    const failed = { status: 'failure' };
+    expect(one({ 0: ok([BigInt(1e18), true]), 2: failed, 3: failed })?.pausedBy).toBe('Chainlink');
+    expect(one({ 0: ok([BigInt(1e18), true]), 1: ok({ paused: true }) })?.pausedBy).toBe('Aave');
+  });
+  it('a tape that failed, was carried over or has no price is not Base’s price now', () => {
+    const tape = { rows: [{ symbol: 'NVDAc', tokenUsd: 180 }, { symbol: 'AAPLc', tokenUsd: null }, { symbol: 'TSLAc', tokenUsd: 0 }], fetchedAt: SATURDAY };
+    expect(basePricesOf(true, tape)).toEqual({ prices: new Map([['NVDAc', 180]]), fetchedAt: SATURDAY });
+    expect([basePricesOf(false, tape), basePricesOf(true, null), basePricesOf(true, { error: 'x' }), basePricesOf(true, { ...tape, error: 'carried over' })]).toEqual([null, null, null, null]);
+  });
 });
 
 describe('the hours of Chainlink’s feeds', () => {
+  it('the holiday list has at least three months left: add the next year’s NYSE holidays and early closes when this fails', () => {
+    // Past it the stuck-feed check and the weekend heads-up go quiet.
+    expect(Date.now()).toBeLessThan(Date.UTC(LAST_LISTED_YEAR, 9, 1));
+  });
   const at = (iso: string) => new Date(iso);
   it('Sunday before and after 20:00 in New York', () => {
     const before = at('2027-01-11T00:59:00Z');

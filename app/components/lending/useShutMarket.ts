@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useConfig, useReadContracts } from 'wagmi';
 import { readContracts } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
 import { zeroAddress, type ContractFunctionParameters } from 'viem';
 import { AAVE_MAG7_SPOKE, AAVE_ORACLE_ABI, SPOKE_ABI, type AaveReserve } from '@/lib/lending/aaveBorrow';
-import { BASE_PRICE_MAX_AGE_MS, type BasePrices, type FeedStatus } from '@/lib/lending/shutMarket';
-import { CHAINLINK_FEEDS, FEED_ABI, FEED_REGISTRY, REGISTRY_ABI } from '@/lib/market/chainlinkFeeds';
+import { BASE_PRICE_MAX_AGE_MS, basePricesOf, feedStatuses, type BasePrices, type FeedStatus } from '@/lib/lending/shutMarket';
+import { FEED_ABI, FEED_REGISTRY, REGISTRY_ABI } from '@/lib/market/chainlinkFeeds';
 import { getSessionInfo } from '@/lib/market/marketClock';
 
 // What the borrow panel reads besides the loan itself: Base's prices while the US market is shut, and the state of the
@@ -16,32 +16,30 @@ import { getSessionInfo } from '@/lib/market/marketClock';
 
 const shutNow = () => getSessionInfo().state.startsWith('closed');
 
+const readTape = async (): Promise<BasePrices | null> => {
+  try {
+    const res = await fetch('/api/tape', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    return basePricesOf(res.ok, await res.json());
+  } catch {
+    return null;
+  }
+};
+
 /** Base's price per token (the pool's per-share mid times the multiplier) from the tape, read every 30 s and only while the
- *  market is shut. The last good one is kept with its time: healthAtBase decides when it is too old. `read` asks again now. */
-export function useBasePrices(enabled: boolean): { base: BasePrices | null; read: () => Promise<BasePrices | null> } {
-  const last = useRef<BasePrices | null>(null);
+ *  market is shut. On screen the last good one is kept with its time: healthAtBase decides when it is too old. `readNow` is for
+ *  just before signing: a new answer (asked twice at most) or null, never the kept one, and the screen then shows the same. */
+export function useBasePrices(enabled: boolean): { base: BasePrices | null; readNow: () => Promise<BasePrices | null> } {
+  const [base, setBase] = useState<BasePrices | null>(null);
   const [, redraw] = useState(0);
-  const read = async () => {
-    if (!shutNow()) return last.current;
-    try {
-      const res = await fetch('/api/tape', { signal: AbortSignal.timeout(8000) });
-      const tape = (await res.json()) as { rows: { symbol: string; tokenUsd?: number | null }[]; fetchedAt: number; error?: string };
-      // A carried-over tape is not Base's price now.
-      if (res.ok && !tape.error && tape.fetchedAt >= (last.current?.fetchedAt ?? 0)) {
-        last.current = { prices: new Map(tape.rows.flatMap((r) => (r.tokenUsd != null ? [[r.symbol, r.tokenUsd] as const] : []))), fetchedAt: tape.fetchedAt };
-      }
-    } catch {
-      // Kept as it was.
-    }
-    return last.current;
-  };
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
-      await read();
+      const got = shutNow() ? await readTape() : null;
       if (!live) return;
+      // Two answers can come from different servers: keep the newer.
+      if (got) setBase((last) => (last && last.fetchedAt > got.fetchedAt ? last : got));
       redraw((n) => n + 1); // also when nothing came: the last one gets older, and the market opens
       timer = setTimeout(tick, BASE_PRICE_MAX_AGE_MS / 3);
     };
@@ -51,35 +49,33 @@ export function useBasePrices(enabled: boolean): { base: BasePrices | null; read
       clearTimeout(timer);
     };
   }, [enabled]);
-  return { base: last.current, read };
+  const readNow = async () => {
+    if (!shutNow()) return null; // nothing is asked of Base's price while the real stocks trade
+    const got = (await readTape()) ?? (await readTape());
+    setBase(got);
+    return got;
+  };
+  return { base, readNow };
 }
 
-const PER_STOCK = 4;
-
 /** Per stock reserve, whether its feed is paused (Coinbase's registry) or Aave paused the stock itself, and when the feed last
- *  changed; `asked` once the first read has ended, well or not. A stock whose reads failed, or that Aave prices with another feed than ours, is missing from the map. */
-export function useFeeds(stocks: AaveReserve[], oracle: `0x${string}`, enabled: boolean): { feeds: Map<number, FeedStatus>; asked: boolean; readNow: (waitMs?: number) => Promise<Map<number, FeedStatus>> } {
+ *  changed; `asked` once the first read has ended, well or not. A stock whose reads failed, or that Aave now prices with another feed than the page was given, is missing from the map. */
+export function useFeeds(listed: AaveReserve[], oracle: `0x${string}`, enabled: boolean): { feeds: Map<number, FeedStatus>; asked: boolean; readNow: (waitMs?: number) => Promise<Map<number, FeedStatus>> } {
   const config = useConfig();
+  // Which feed Aave uses, asked here too: one the server couldn't read, or that Aave has changed since, is put right without a reload.
+  const sources = useReadContracts({
+    contracts: listed.map((s) => ({ address: oracle, abi: AAVE_ORACLE_ABI, functionName: 'getReserveSource', args: [BigInt(s.reserveId)], chainId: base.id }) as const),
+    query: { enabled, refetchInterval: 60_000 },
+  });
+  const stocks = listed.map((s, i) => ({ ...s, feed: (sources.data?.[i]?.result as `0x${string}` | undefined) ?? s.feed }));
   const contracts = stocks.flatMap((s) => [
     { address: FEED_REGISTRY, abi: REGISTRY_ABI, functionName: 'getOracleParams', args: [s.token], chainId: base.id },
     { address: AAVE_MAG7_SPOKE, abi: SPOKE_ABI, functionName: 'getReserveConfig', args: [BigInt(s.reserveId)], chainId: base.id },
     { address: oracle, abi: AAVE_ORACLE_ABI, functionName: 'getReserveSource', args: [BigInt(s.reserveId)], chainId: base.id },
-    { address: CHAINLINK_FEEDS[s.symbol] ?? zeroAddress, abi: FEED_ABI, functionName: 'latestRoundData', chainId: base.id },
+    { address: s.feed ?? zeroAddress, abi: FEED_ABI, functionName: 'latestRoundData', chainId: base.id },
   ]) as unknown as readonly ContractFunctionParameters[];
-  const decode = (read: readonly { status: string; result?: unknown }[] | undefined) => {
-    const feeds = new Map<number, FeedStatus>();
-    stocks.forEach((s, i) => {
-      const [params, reserve, source, round] = (read ?? []).slice(i * PER_STOCK, (i + 1) * PER_STOCK).map((r) => (r.status === 'success' ? r.result : null));
-      // Aave's first: with both paused it also refuses more of the stock, and the panel must not suggest adding it.
-      const pausedBy = (reserve as { paused: boolean } | null)?.paused ? 'Aave' : (params as [bigint, boolean] | null)?.[1] ? 'Chainlink' : null;
-      const ours = typeof source === 'string' && source.toLowerCase() === CHAINLINK_FEEDS[s.symbol]?.toLowerCase();
-      // Either pause is enough by itself; "not paused" needs every read.
-      if (pausedBy) feeds.set(s.reserveId, { pausedBy, updatedAtMs: 0 });
-      else if (params && reserve && ours && round) feeds.set(s.reserveId, { pausedBy, updatedAtMs: Number((round as readonly bigint[])[3]) * 1000 });
-    });
-    return feeds;
-  };
-  const { data, isFetched } = useReadContracts({ contracts, query: { enabled, refetchInterval: 60_000 } });
+  const decode = (read: Parameters<typeof feedStatuses>[1]) => feedStatuses(stocks, read);
+  const { data, isFetched } = useReadContracts({ contracts, query: { enabled, refetchInterval: (q) => ((q.state.data as { status: string }[] | undefined)?.every((d) => d.status === 'success') ? 60_000 : 15_000) } });
   const readNow = async (waitMs = 15_000) => {
     const late = new Promise<undefined>((r) => setTimeout(() => r(undefined), waitMs));
     return decode(await Promise.race([readContracts(config, { contracts }).catch(() => undefined), late]));

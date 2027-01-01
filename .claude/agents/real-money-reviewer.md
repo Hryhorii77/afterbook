@@ -334,9 +334,11 @@ check passes, say so in one short line; do not pad.
   (`checkHealthNow`, 2026-12-28); lowering either, or removing the
   region/eligibility gate, is a finding. While the US market is shut
   (`lib/lending/shutMarket.ts`, `useShutMarket.ts`, 2027-01-01) a borrow or
-  withdrawal under 1.25 at Base's price needs one more tick for that exact
-  action (`baseConfirm`), and one that relies on a paused, stuck or unread
-  feed is refused (`feedStop`), both again in `checkHealthNow`. Base's price
+  withdrawal under 1.25 at Base's price, or with that price unread, needs one
+  more tick for that exact action (`baseConfirm`), and one that relies on a paused, stuck or unread
+  feed is refused (`feedStop`), both again in `checkHealthNow`
+  (`signRefusal`) on reads made then, where a failed read counts as failed.
+  The feeds are the ones Aave names (`getReserveSource`), never a fixed list. Base's price
   setting a limit or an amount, either check reaching a repay or an
   add-collateral-only action (except adding a stock Aave itself has paused,
   `addRefused`, which the rescue planner must leave out too), or the feed or tape read joining the loan's own

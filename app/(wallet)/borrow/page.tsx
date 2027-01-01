@@ -62,7 +62,7 @@ export default async function BorrowPage() {
   // The in-app Aave loan: the spoke's stock reserves, paused ones too (the panel says so and keeps the loan whole; marketId 'aave:<reserveId>') and its USDC reserve.
   const aaveStocks: AaveReserve[] = (aave?.reserves ?? []).flatMap((m) => {
     const stock = getStock(m.symbol);
-    return stock ? [{ reserveId: Number(m.marketId.split(':')[1]), symbol: m.symbol, token: stock.tokenAddress, decimals: stock.decimals, collateralFactor: m.lltv }] : [];
+    return stock ? [{ reserveId: Number(m.marketId.split(':')[1]), symbol: m.symbol, token: stock.tokenAddress, decimals: stock.decimals, collateralFactor: m.lltv, feed: m.feed }] : [];
   });
   const aaveUsdc: AaveReserve | null = aave ? { reserveId: aave.usdcReserveId, symbol: 'USDC', token: USDC.address, decimals: USDC.decimals, collateralFactor: 0 } : null;
 

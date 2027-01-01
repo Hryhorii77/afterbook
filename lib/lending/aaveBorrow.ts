@@ -62,6 +62,8 @@ export interface AaveReserve {
   decimals: number;
   /** Collateral factor today (0..1); 0 for USDC. */
   collateralFactor: number;
+  /** The Chainlink feed Aave prices it with, as Aave said when the page was built (lib/lending/aave.ts). */
+  feed?: `0x${string}` | null;
 }
 
 /** What one wallet has on the spoke, from chain reads. */

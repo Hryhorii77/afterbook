@@ -11,7 +11,7 @@ import { STOCKS, USDC } from '../stocks/tokens';
 // Everything is read on-chain; there is no API or key. Interfaces:
 // aave/aave-v4 src/spoke/interfaces/ISpoke.sol and src/hub/interfaces/IHub.sol.
 // The addresses live in lib/lending/aaveBorrow.ts (browser-safe, used by the in-app borrow panel).
-import { AAVE_EQUITIES_HUB, AAVE_MAG7_SPOKE } from './aaveBorrow';
+import { AAVE_EQUITIES_HUB, AAVE_MAG7_SPOKE, AAVE_ORACLE_ABI } from './aaveBorrow';
 export { AAVE_EQUITIES_HUB, AAVE_MAG7_SPOKE };
 export const aaveSpokeUrl = `https://basescan.org/address/${AAVE_MAG7_SPOKE}`;
 
@@ -60,12 +60,16 @@ export interface AaveHubTotals {
   borrowCapUsd: number | null;
 }
 
+/** A stock on the spoke and the feed Aave itself prices it with (Chainlink's; null when that couldn't be read). Asked of Aave, never
+ *  kept by hand: a list here once missed four stocks Aave had added (2027-01-01). */
+export type AaveStockReserve = StockLendingMarket & { feed: `0x${string}` | null };
+
 export interface AaveStockLending {
   /** The markets to show: open for new loans. */
   markets: StockLendingMarket[];
   /** Every stock that can back a loan, the ones Aave has paused included: a wallet's loan still rests on those, so its health,
    *  the borrow panel and the loan alerts read this list (2027-01-01). */
-  reserves: StockLendingMarket[];
+  reserves: AaveStockReserve[];
   hub: AaveHubTotals;
   /** The spoke's USDC reserve (what every stock loan borrows). */
   usdcReserveId: number;
@@ -125,18 +129,20 @@ async function read(): Promise<AaveStockLending> {
   const byAddress = new Map(STOCKS.map((s) => [s.tokenAddress.toLowerCase(), s]));
   const stockIdx = reserves.map((r, i) => ({ r, i, stock: byAddress.get(r.underlying.toLowerCase()) })).filter((x) => x.stock);
   const read = await Promise.all(
-    stockIdx.map(async ({ r, i, stock }): Promise<{ market: StockLendingMarket; paused: boolean } | null> => {
+    stockIdx.map(async ({ r, i, stock }): Promise<{ market: AaveStockReserve; paused: boolean } | null> => {
       const id = BigInt(i);
-      const [cfg, dyn, supplied, spokeCfg] = await Promise.all([
+      const [cfg, dyn, supplied, spokeCfg, feed] = await Promise.all([
         spoke<{ paused: boolean }>('getReserveConfig', [id]),
         spoke<{ collateralFactor: number; maxLiquidationBonus: number; liquidationFee: number }>('getDynamicReserveConfig', [id, r.dynamicConfigKey]),
         spoke<bigint>('getReserveSuppliedAssets', [id]),
         hubRead<{ addCap: bigint | number }>('getSpokeConfig', [BigInt(r.assetId), AAVE_MAG7_SPOKE]),
+        // Its failure must not take the page's loan panel away: repaying needs no feed.
+        call<`0x${string}`>(oracle, AAVE_ORACLE_ABI, 'getReserveSource', [id]).catch(() => null),
       ]);
       if (dyn.collateralFactor === 0) return null; // not collateral at all
       const price = priceUsd(i);
       const addCap = Number(spokeCfg.addCap);
-      const market: StockLendingMarket = {
+      const market: AaveStockReserve = {
         venue: 'aave',
         marketId: `aave:${i}`,
         symbol: stock!.symbol,
@@ -153,6 +159,7 @@ async function read(): Promise<AaveStockLending> {
         borrowApy: hub.borrowApr,
         supplyApy: hub.supplyApr,
         url: aaveSpokeUrl,
+        feed,
       };
       return { market, paused: cfg.paused };
     }),

@@ -32,7 +32,7 @@ const HOLIDAYS_2026 = new Set([
   '2027-12-24', // Christmas (observed, December 25 falls on Saturday)
 ]);
 /** The last year the calendar above covers; past it the long-break check stays quiet rather than guess. */
-const LAST_LISTED_YEAR = 2027;
+export const LAST_LISTED_YEAR = 2027;
 
 // 1:00pm ET early closes.
 const EARLY_CLOSE_2026 = new Set([
