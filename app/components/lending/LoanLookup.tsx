@@ -50,7 +50,7 @@ export function LoanLookup() {
       <h2>Look up a wallet&apos;s stock loans</h2>
       <p className="geo-note" style={{ marginTop: 0 }}>
         Any wallet&apos;s Aave and Morpho loans against stock tokens on Base, read-only, no connecting. &quot;Base price&quot; is the loan&apos;s health at Base&apos;s price,
-        where the lender&apos;s may go when the cash market moves; &quot;Room&quot; is how far the collateral can fall before liquidation, which starts below 1.00.
+        where the lender&apos;s may go (Chainlink&apos;s feeds stand still over weekends and holidays, until 20:00 New York time the evening before the next trading day); &quot;Room&quot; is how far the collateral can fall before liquidation, which starts below 1.00.
       </p>
       <WalletLookup onFound={found} label="Address or Basename" />
       {error && <p className="geo-note" role="alert">{error}</p>}

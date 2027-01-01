@@ -19,8 +19,8 @@ export async function loanHealthReport(wallet: `0x${string}`, threshold: number,
   return {
     wallet,
     threshold,
-    // While the cash market is shut the lenders' oracles mostly stand still and Base keeps trading: health at
-    // Base's price is what the loan would show if the next open matched it.
+    // Over a weekend or holiday the lenders' Chainlink feeds stand still until 20:00 New York time the evening before
+    // the next trading day and Base keeps trading: health at Base's price is what the loan would show if they moved there.
     market: { state: session.state, nextOpen: session.nextOpenIso, nextOpenDay: nextOpenWeekday(now), longBreak: longBreakClose(now) != null },
     loans: loans.map((l) => {
       const worst = worstHealth(l);
@@ -42,6 +42,6 @@ export async function loanHealthReport(wallet: `0x${string}`, threshold: number,
         actions: rescueLinks(l, threshold, siteUrl),
       };
     }),
-    note: 'Liquidation happens below health 1.00. Health at Aero’s price (Base) shows where the oracle may go when the cash market moves. Not advice.',
+    note: 'Liquidation happens below health 1.00. Health at Aero’s price (Base) shows where the lender’s price may go: it comes from Chainlink, whose feeds stand still over weekends and holidays until 20:00 New York time the evening before the next trading day. Not advice.',
   };
 }

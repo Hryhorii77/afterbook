@@ -42,10 +42,11 @@ async function aaveLoan(wallet: `0x${string}`): Promise<WalletLoan | null> {
   const account = await read<{ healthFactor: bigint; borrowCount: bigint }>('getUserAccountData', [wallet]);
   if (account.borrowCount === BigInt(0)) return null;
 
-  const { markets, usdcReserveId } = await getAaveStockLending();
+  // Paused stocks too: the loan still rests on them.
+  const { reserves, usdcReserveId } = await getAaveStockLending();
   const debtRaw = await read<bigint>('getUserTotalDebt', [BigInt(usdcReserveId), wallet]);
   const collateral = await Promise.all(
-    markets.map(async (m): Promise<LoanCollateral | null> => {
+    reserves.map(async (m): Promise<LoanCollateral | null> => {
       const id = BigInt(m.marketId.slice('aave:'.length));
       const [supplied, [usedAsCollateral]] = await Promise.all([
         read<bigint>('getUserSuppliedAssets', [id, wallet]),

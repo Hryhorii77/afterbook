@@ -24,6 +24,7 @@ export function LoanRescue({
   position,
   chainHealth,
   balances,
+  balancesKnown,
   usdcBalance,
   disabled,
   onRepay,
@@ -31,7 +32,10 @@ export function LoanRescue({
 }: {
   position: AavePosition;
   chainHealth: number;
+  /** What the wallet holds that Aave takes now (a stock Aave has paused is left out). */
   balances: Map<number, bigint>;
+  /** Aave's pauses have been asked for: a link's "add" waits for it, so it can't fill in a stock Aave refuses. */
+  balancesKnown: boolean;
   usdcBalance: bigint;
   disabled: boolean;
   onRepay: (raw: bigint, all: boolean) => void;
@@ -58,6 +62,7 @@ export function LoanRescue({
   const plan = planRescue(position, { fall, target, chainHealth, balances, usdcBalance });
   useEffect(() => {
     if (!preset || filled.current || disabled || plan.kind !== 'plan') return;
+    if (preset.action === 'add' && !balancesKnown) return;
     if (fall !== preset.fall || target !== preset.target) return;
     filled.current = true;
     if (plan.safe) {
@@ -74,7 +79,7 @@ export function LoanRescue({
       if (a) (onAdd(a.reserve, a.partial ? a.partial.raw : a.addRaw), (did = true));
     }
     setOutcome(did ? 'filled' : 'nothing');
-  }, [preset, plan, fall, target, disabled, usdcBalance, onRepay, onAdd]);
+  }, [preset, plan, fall, target, disabled, balancesKnown, usdcBalance, onRepay, onAdd]);
   if (plan.kind === 'no-loan') return null;
 
   return (
@@ -91,7 +96,7 @@ export function LoanRescue({
             : outcome === 'safe'
               ? 'Your loan already stays at that health in this case, so nothing was filled.'
               : outcome === 'nothing'
-                ? `Nothing was filled: your wallet holds ${preset.action === 'repay' ? 'no USDC on Base' : 'none of the stocks this pool takes'}.`
+                ? `Nothing was filled: your wallet holds ${preset.action === 'repay' ? 'no USDC on Base' : 'none of the stocks this pool takes now'}.`
                 : null}
         </p>
       )}

@@ -59,10 +59,10 @@ export default async function BorrowPage() {
     ? Math.max(0, Math.min(aaveHub.liquidityUsd, aaveHub.borrowCapUsd != null ? aaveHub.borrowCapUsd - aaveHub.borrowUsd : Infinity))
     : null;
 
-  // The in-app Aave loan: the spoke's stock reserves (marketId 'aave:<reserveId>') and its USDC reserve.
-  const aaveStocks: AaveReserve[] = (aave?.markets ?? []).flatMap((m) => {
+  // The in-app Aave loan: the spoke's stock reserves, paused ones too (the panel says so and keeps the loan whole; marketId 'aave:<reserveId>') and its USDC reserve.
+  const aaveStocks: AaveReserve[] = (aave?.reserves ?? []).flatMap((m) => {
     const stock = getStock(m.symbol);
-    return stock ? [{ reserveId: Number(m.marketId.split(':')[1]), symbol: m.symbol, token: stock.tokenAddress, decimals: stock.decimals, collateralFactor: m.lltv }] : [];
+    return stock ? [{ reserveId: Number(m.marketId.split(':')[1]), symbol: m.symbol, token: stock.tokenAddress, decimals: stock.decimals, collateralFactor: m.lltv, feed: m.feed }] : [];
   });
   const aaveUsdc: AaveReserve | null = aave ? { reserveId: aave.usdcReserveId, symbol: 'USDC', token: USDC.address, decimals: USDC.decimals, collateralFactor: 0 } : null;
 
@@ -118,7 +118,7 @@ export default async function BorrowPage() {
               geo={geo}
               stocks={aaveStocks}
               usdc={aaveUsdc}
-              oracle={aave.markets[0].oracleAddress}
+              oracle={aave.reserves[0].oracleAddress}
               poolLiquidityUsd={aaveFree}
               borrowApr={aave.hub.borrowApr}
             />

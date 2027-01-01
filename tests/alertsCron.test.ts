@@ -192,7 +192,7 @@ describe('alerts cron', () => {
     expect(fx.sent[1]).toContain('Loan warning');
   });
 
-  it('after a close that starts a weekend: one heads-up per watched loan with its health if Monday opens at Base’s price', async () => {
+  it('after a close that starts a weekend: one heads-up per watched loan with its health at Base’s price', async () => {
     const healthy: WalletLoan = { ...lowLoan, collateral: [{ ...lowLoan.collateral[0], aeroPriceUsd: 90 }], debtUsd: 40, healthFactor: 1.8 };
     fx.loans = [healthy];
     fx.breakClose = '2026-11-20';
@@ -206,7 +206,7 @@ describe('alerts cron', () => {
     // Far from the line (1.62 vs an alert at 1.20): calm, no rescue links.
     expect(fx.sent[0]).toContain("Market break check for 0x1234…7890: nothing urgent. Lowest health 1.62");
     expect(fx.sent[0]).toContain("shut until Monday's open");
-    expect(fx.sent[0]).toContain("if Monday opens at Base's price, health 1.62 (1.80 now)");
+    expect(fx.sent[0]).toContain("at Base's price, health 1.62 (1.80 now)");
     expect(fx.sent[0]).not.toContain('rescue=');
     expect(stored()).toMatchObject({ breakSent: '2026-11-20', active: false });
     // Once per break.
