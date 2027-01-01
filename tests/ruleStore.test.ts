@@ -59,6 +59,21 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     localStorage.setItem('afterbook-open-requests', '{broken');
     expect(() => holdAsked()).not.toThrow();
   });
+  it('leaves one an old tab may still be waiting for to that tab, until it is too old', () => {
+    vi.useFakeTimers({ now: 100 * 60_000 });
+    const run = { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 };
+    const young = { id: 2, account: '0x1', at: 80 * 60_000, run };
+    localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at: 10 * 60_000, run: { ...run, slot: '2026-12-25' } }, young]));
+    holdAsked();
+    expect(readStore().runs.map((r) => r.slot)).toEqual(['2026-12-25']);
+    expect(JSON.parse(localStorage.getItem('afterbook-open-requests')!)).toEqual([young]);
+    vi.setSystemTime(106 * 60_000);
+    holdAsked();
+    holdAsked();
+    expect(readStore().runs).toHaveLength(2);
+    expect(localStorage.getItem('afterbook-open-requests')).toBeNull();
+    vi.useRealTimers();
+  });
   it('keeps one request’s note when another one ends, of the same run or another rule’s', async () => {
     noteAsked(asked); // expired in the wallet, so it can still be signed
     noteAsked({ ...asked, at: 6 })();

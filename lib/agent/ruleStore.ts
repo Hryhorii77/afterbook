@@ -67,31 +67,42 @@ export function noteAsked(run: AskedRun): () => void {
   };
 }
 
-/** Where the site before PR #365 (live until 2027-01-01) kept the requests a wallet had open. Read once: a rule's buy among them is held
- *  like any other lost one, whatever its age, since it can have been signed with no page left to hear it. Remove after March 2027. */
+/** Where the site before PR #365 (live until 2027-01-01) kept the requests a wallet had open: a rule's buy among them is held like any
+ *  other lost one, since it can have been signed with no page left to hear it. All tabs share that list, so one young enough to be
+ *  still waited for (OLD_OPEN_MS, the old site's own limit) is left to the old tab that asked, which writes its buy down itself.
+ *  Remove after March 2027. */
 const OLD_KEY = 'afterbook-open-requests';
-function forgetOld() {
+const OLD_OPEN_MS = 25 * 60_000;
+interface OldRequest { at?: number; approval?: true; went?: boolean; run?: { ruleId?: string; slot?: string; usd?: number } }
+function oldRequests(): OldRequest[] {
   try {
-    localStorage.removeItem(OLD_KEY);
-  } catch {
-    // Blocked storage: nothing was read from it either.
-  }
-}
-function oldNotes(rules: Rule[], runs: RuleRun[]): AskedRun[] {
-  try {
-    const list = JSON.parse(localStorage.getItem(OLD_KEY) ?? '[]') as { at?: number; approval?: true; went?: boolean; run?: { ruleId?: string; slot?: string; usd?: number } }[];
-    return list.flatMap(({ at, approval, went, run }) => {
-      const rule = rules.find((r) => r.id === run?.ruleId);
-      // An approval buys nothing, and one that went through is in the run already.
-      if (!rule || !run?.slot || !(Number(run.usd) > 0) || approval || went) return [];
-      // Skipped by the person since, or a basket's planned total, which nearly always has it in it (the old list can't say; counting it again would be wrong more often).
-      const was = runs.find((r) => r.ruleId === rule.id && r.slot === run.slot);
-      return was?.outcome === 'skipped' || was?.whole ? [] : [{ ruleId: rule.id, symbol: runSymbol(rule), slot: run.slot, at: at ?? 0, usd: Math.round(Number(run.usd) * 100) / 100 }];
-    });
+    const list = JSON.parse(localStorage.getItem(OLD_KEY) ?? '[]') as unknown;
+    return Array.isArray(list) ? list.filter((r) => r && typeof r === 'object') : [];
   } catch {
     return []; // Not ours, or blocked storage.
   }
 }
+const stillWaited = (r: OldRequest) => Date.now() - (r.at ?? 0) < OLD_OPEN_MS;
+function forgetOld() {
+  try {
+    const young = oldRequests().filter(stillWaited);
+    if (young.length) localStorage.setItem(OLD_KEY, JSON.stringify(young));
+    else localStorage.removeItem(OLD_KEY);
+  } catch {
+    // Blocked storage: nothing was read from it either.
+  }
+}
+const oldNotes = (rules: Rule[], runs: RuleRun[]): AskedRun[] =>
+  oldRequests().flatMap((old) => {
+    const { at, approval, went, run } = old;
+    const rule = rules.find((r) => r.id === run?.ruleId);
+    // An approval buys nothing, and one that went through is in the run already.
+    if (!rule || !run?.slot || !(Number(run.usd) > 0) || approval || went || stillWaited(old)) return [];
+    // Skipped by the person since, or a basket's planned total, which nearly always has it in it (the old list can't say; counting it
+    // again would be wrong more often).
+    const was = runs.find((r) => r.ruleId === rule.id && r.slot === run.slot);
+    return was?.outcome === 'skipped' || was?.whole ? [] : [{ ruleId: rule.id, symbol: runSymbol(rule), slot: run.slot, at: at ?? 0, usd: Math.round(Number(run.usd) * 100) / 100 }];
+  });
 
 /** After a reload: a run whose request was open or cancelled is held until the person says what became of it, so it can't be bought
  *  twice. One bought on a later try too: the first request can have been signed as well, and then counts toward the cap. */
