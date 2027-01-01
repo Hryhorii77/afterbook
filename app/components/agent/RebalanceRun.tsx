@@ -43,6 +43,7 @@ export function RebalanceRun({
   eligible,
   setEligible,
   mode,
+  heldText,
   onRunAsked,
   onRunSent,
   onRunDone,
@@ -56,7 +57,9 @@ export function RebalanceRun({
   eligible: boolean;
   setEligible: (v: boolean) => void;
   /** 'buy': due and fresh; 'pending': its buy was sent; 'gone': no longer due; 'stale': check again. */
-  mode: 'buy' | 'pending' | 'gone' | 'stale';
+  mode: 'buy' | 'pending' | 'gone' | 'stale' | 'held';
+  /** Why a 'held' run isn't offered. */
+  heldText: string | null;
   onRunAsked: (usd: number, later: boolean) => () => void;
   onRunSent: (totalUsd: number, hash: Hex) => void;
   onRunDone: (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => void;
@@ -141,6 +144,8 @@ export function RebalanceRun({
 
       {mode === 'pending' ? (
         <p className="geo-note">Your wallet sent this run’s first swap; the run counts toward the rule’s cap and waits for it to confirm.</p>
+      ) : mode === 'held' ? (
+        <p className="geo-note">{heldText}</p>
       ) : mode === 'gone' ? (
         <p className="geo-note">This run is no longer due (bought, skipped or paused).</p>
       ) : mode === 'stale' ? (

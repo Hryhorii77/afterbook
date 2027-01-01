@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addNewSwap, finishRun, ruleState, runWith, runWithout, spentUsd, type Rule } from '../lib/agent/rules';
 
-let { forgetAsked, holdAsked, noteAsked, openInOldTab, readStore, writeStore } = await import('../lib/agent/ruleStore');
+let { forgetAsked, holdAsked, noteAsked, openInOldTab, readStore, retrySave, saveStore, startOver, storeProblem } = await import('../lib/agent/ruleStore');
 /** The page loads again: storage stays, memory doesn't. */
 const reload = async () => {
   vi.resetModules();
-  ({ forgetAsked, holdAsked, noteAsked, openInOldTab, readStore, writeStore } = await import('../lib/agent/ruleStore'));
+  ({ forgetAsked, holdAsked, noteAsked, openInOldTab, readStore, retrySave, saveStore, startOver, storeProblem } = await import('../lib/agent/ruleStore'));
 };
 
 const storage = () => {
@@ -20,7 +20,7 @@ beforeEach(async () => {
   await reload();
   vi.stubGlobal('localStorage', storage());
   vi.stubGlobal('sessionStorage', storage());
-  writeStore([rule], []);
+  saveStore([rule], []);
 });
 
 describe('a rule’s buy the wallet had when the page was reloaded', () => {
@@ -48,7 +48,7 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     const old = (r: object) => ({ id: 1, account: '0x1', at: 5, ...r });
     const run = { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 };
     const list = [old({ run }), old({ run, approval: true }), old({ run, went: true }), old({}), old({ run: { ...run, ruleId: 'gone' } }), old({ run: { ...run, slot: '2026-12-25' } })];
-    writeStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2026-12-25', at: 1, outcome: 'skipped' }]);
+    saveStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2026-12-25', at: 1, outcome: 'skipped' }]);
     localStorage.setItem('afterbook-open-requests', JSON.stringify(list));
     holdAsked();
     holdAsked();
@@ -87,22 +87,88 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     };
     broken({ getItem: (k) => (k === 'afterbook-rules' ? fail() : real.getItem(k)) });
     holdAsked();
-    expect([...openInOldTab()]).toEqual(['rule_1|2027-01-01']);
+    expect(storeProblem()).not.toBeNull(); // no run is offered meanwhile
     broken({ removeItem: fail });
     holdAsked();
     broken({ setItem: (k, v) => (k === 'afterbook-rule-runs' ? fail() : real.setItem(k, v)) });
-    expect(holdAsked()).toBe(false);
-    expect([...openInOldTab()]).toEqual(['rule_1|2027-01-01']); // not held, so not offered either
+    holdAsked();
     vi.stubGlobal('localStorage', real);
     expect(readStore()).toMatchObject({ rules: [{ id: 'rule_1' }], runs: [] });
     expect(real.getItem('afterbook-open-requests')).toBe(list);
-    expect(holdAsked()).toBe(true);
-    expect(openInOldTab().size).toBe(0);
-    expect(holdAsked()).toBe(false);
+    holdAsked();
+    holdAsked();
     expect(readStore().runs).toHaveLength(1);
   });
+  /** The browser with one kind of call failing for the rules' keys, or for all of them. */
+  const failing = (what: 'getItem' | 'setItem' | null) => {
+    const fail = (k: string) => {
+      if (k.startsWith('afterbook-rule')) throw new Error('blocked');
+    };
+    vi.stubGlobal('localStorage', { ...saved, ...(what ? { [what]: (k: string, v: string) => (fail(k), (saved[what] as (k: string, v?: string) => unknown)(k, v)) } : {}) });
+  };
+  let saved: ReturnType<typeof storage>;
+  beforeEach(() => void (saved = localStorage as never));
+
+  it.each(['getItem', 'setItem'] as const)('offers no run while %s fails, and keeps one sent in that moment until it is saved', async (what) => {
+    const sent = { ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 9, outcome: 'pending' as const, usd: 25, hash: HASH };
+    expect(storeProblem()).toBeNull();
+    const over = noteAsked(asked);
+    readStore();
+    failing(what);
+    expect(storeProblem()).toBe('blocked');
+    expect(saveStore([{ ...rule, paused: true }], [sent])).toBe(false);
+    over();
+    expect(readStore()).toMatchObject({ rules: [{ paused: false }], runs: [sent] }); // a rule's change isn't taken
+    retrySave();
+    expect(sessionStorage.getItem('afterbook-rule-asked')).not.toBeNull(); // a reload now would still hold the run
+    failing(null);
+    retrySave();
+    expect(JSON.parse(saved.getItem('afterbook-rule-runs')!)).toMatchObject([sent]);
+    expect(sessionStorage.getItem('afterbook-rule-asked')).toBeNull();
+    await reload();
+    holdAsked();
+    expect(readStore().runs).toMatchObject([sent]);
+    expect(readStore().runs[0].swaps).toBeUndefined(); // once
+  });
+  it('saves an imported file whole or not at all, and offers no run while a sent one has no room', () => {
+    const run = (ruleId: string) => ({ ruleId, symbol: 'NVDAc', slot: '2027-01-01', at: 9, outcome: 'bought' as const, usd: 25, hash: HASH });
+    // Nearly full: a little still fits, the runs don't.
+    vi.stubGlobal('localStorage', { ...saved, setItem: (k: string, v: string) => {
+      if (k === 'afterbook-rule-runs') throw new Error('full');
+      saved.setItem(k, v);
+    } });
+    expect(saveStore([rule, { ...rule, id: 'rule_2' }], [run('rule_2')], true)).toBe(false);
+    expect(readStore()).toMatchObject({ rules: [{ id: 'rule_1' }], runs: [] });
+    expect(readStore().rules).toHaveLength(1);
+    expect(storeProblem()).toBeNull();
+    saveStore([rule], [run('rule_1')]);
+    expect(storeProblem()).toBe('blocked');
+  });
+  it.each(['getItem', 'setItem'] as const)('holds a run lost in a reload once %s works again', async (what) => {
+    noteAsked(asked);
+    await reload();
+    failing(what);
+    holdAsked();
+    expect(storeProblem()).toBe('blocked');
+    failing(null);
+    holdAsked();
+    expect(readStore().runs).toMatchObject([{ outcome: 'pending', usd: 25 }]);
+  });
+  it.each(['afterbook-rule-runs', 'afterbook-rules'])('takes broken text in %s for damaged, never for nothing bought, until the person starts over', (key) => {
+    localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at: 5, run: { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 } }]));
+    localStorage.setItem(key, '[{"ruleId":');
+    holdAsked();
+    expect(saveStore([rule], [])).toBe(false);
+    expect(localStorage.getItem(key)).toBe('[{"ruleId":');
+    expect(localStorage.getItem('afterbook-open-requests')).not.toBeNull();
+    expect(storeProblem()).toBe('damaged');
+    startOver();
+    expect(storeProblem()).toBeNull();
+    expect(localStorage.getItem(`${key}-damaged`)).toBe('[{"ruleId":');
+    expect(readStore().rules).toHaveLength(key === 'afterbook-rules' ? 0 : 1);
+  });
   it('holds a basket’s earlier try beside its planned total, and not its later stocks', () => {
-    writeStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 50, outcome: 'pending', usd: 100, hash: HASH, hashes: [HASH], whole: true }]);
+    saveStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 50, outcome: 'pending', usd: 100, hash: HASH, hashes: [HASH], whole: true }]);
     const run = { ruleId: 'rule_1', slot: '2027-01-01', usd: 40 };
     localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at: 40, run }, { id: 2, account: '0x1', at: 60, run }]));
     holdAsked();
@@ -119,7 +185,7 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
   it('counts a cancelled request beside the buy made on a second try, and keeps the run when that one fails', async () => {
     const B = `0x${'ab'.repeat(32)}`;
     noteAsked(asked);
-    writeStore([rule], [{ ...asked, outcome: 'pending', hash: B }]);
+    saveStore([rule], [{ ...asked, outcome: 'pending', hash: B }]);
     await reload();
     holdAsked();
     const [run] = readStore().runs;
@@ -136,12 +202,12 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     const A = `0x${'ab'.repeat(32)}`;
     const whole = { ...asked, outcome: 'pending' as const, usd: 100, hash: A, hashes: [A], whole: true as const };
     noteAsked({ ...asked, usd: 50, later: true });
-    writeStore([rule], [whole]);
+    saveStore([rule], [whole]);
     await reload();
     holdAsked();
     expect(readStore().runs).toEqual([whole]);
     noteAsked({ ...asked, usd: 50, later: true });
-    writeStore([rule], [finishRun(whole, { ...asked, outcome: 'bought', usd: 50, hash: A, hashes: [A] })]);
+    saveStore([rule], [finishRun(whole, { ...asked, outcome: 'bought', usd: 50, hash: A, hashes: [A] })]);
     await reload();
     holdAsked();
     const [run] = readStore().runs;
