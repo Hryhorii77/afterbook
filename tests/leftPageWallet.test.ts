@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The stop itself: once the panel is gone, no wallet step may reach the wallet. The hook runs here as a plain function,
 // with React's state held by hand and every wallet call replaced by a recorder.
-const h = vi.hoisted(() => ({ cleanups: [] as (() => void)[], asked: [] as string[], chainId: 8453, during: null as (() => void) | null, connected: '', told: [] as { title: string; body?: string; href?: string }[] }));
+const h = vi.hoisted(() => ({ cleanups: [] as (() => void)[], asked: [] as string[], chainId: 8453, during: null as (() => void) | null, connected: '', refuse: null as unknown, told: [] as { title: string; body?: string; href?: string }[] }));
 const ACCOUNT = '0x1111111111111111111111111111111111111111';
 const OTHER = '0x2222222222222222222222222222222222222222';
 const HASH = `0x${'ab'.repeat(32)}`;
@@ -44,7 +44,7 @@ vi.mock('wagmi', () => {
     useReadContract: () => ({}),
     useSwitchChain: () => ({ switchChainAsync: ask('switch') }),
     useWriteContract: () => ({ writeContractAsync: ask('approve') }),
-    useSendTransaction: () => ({ sendTransactionAsync: ask('swap') }),
+    useSendTransaction: () => ({ sendTransactionAsync: async () => (h.refuse ? Promise.reject(h.refuse) : ask('swap')()) }),
     useSendCalls: () => ({ sendCallsAsync: ask('batch') }),
   };
 });
@@ -89,6 +89,7 @@ beforeEach(() => {
   h.asked = [];
   h.chainId = 1;
   h.during = null;
+  h.refuse = null;
   h.connected = ACCOUNT;
 });
 
@@ -169,4 +170,27 @@ describe('a wallet that switched accounts', () => {
     await expect(useSwapWallet().sendSwap(tx, 'reverted')).rejects.toThrow(ACCOUNT_CHANGED);
     expect(h.asked).toEqual([]);
   });
+});
+
+// What `/rules` keeps of a run (`noteAsked`) goes by this: gone too early, a run can be bought twice; kept too long, it is held for nothing.
+describe('the note of a swap the wallet was asked for', () => {
+  const never = new Promise<never>(() => {});
+  const swap = async (refuse: unknown) => {
+    h.refuse = refuse;
+    const over = vi.fn();
+    const onAsk = vi.fn(() => over);
+    await useSwapWallet().sendSwap(tx, 'reverted', undefined, undefined, undefined, onAsk).catch(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    return over.mock.calls.length > 0;
+  };
+  it.each([
+    ['sent', null, true],
+    ['declined in the wallet', Object.assign(new Error('User rejected'), { code: 4001 }), true],
+    ['cancelled here', new WalletStopError('stopped', 'trade', never, never), false],
+    ['not answered in time', new WalletStopError('expired', 'trade', never, never), false],
+    ['cancelled here, then declined in the wallet', new WalletStopError('stopped', 'trade', never, Promise.resolve()), true],
+    ['cancelled here, then signed', new WalletStopError('stopped', 'trade', Promise.resolve(HASH as `0x${string}`), never), true],
+    ['never sent', new WalletStopError('unsent', 'trade', never, never), true],
+  ] as const)('%s: gone is %s', async (_, refuse, gone) => expect(await swap(refuse)).toBe(gone));
 });

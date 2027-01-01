@@ -39,7 +39,7 @@ import { basketBatchCalls, basketBatchProblem, basketSellBatchCalls, canBatchAto
 import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
-import { ifSignedLate, walletStopOf } from '@/lib/wallet/walletStop';
+import { ifDeclinedLate, ifSignedLate, walletStopOf } from '@/lib/wallet/walletStop';
 import { walletAsk } from '@/lib/wallet/walletAsk';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
@@ -304,6 +304,7 @@ export function useSwapWallet() {
     const hash = await sendTransactionAsync({ to: tx.to, data, value, chainId: base.id, ...(gas ? { gas } : {}) }).catch((e) => {
       // Cancelled here or not answered in time: it can still be signed, also after a reload.
       if (!openInWallet(e)) over?.();
+      ifDeclinedLate(e, () => over?.());
       // Cancelled here, signed in the wallet after all: it is a trade like any other.
       ifSignedLate(e, (late) => {
         if (late) {

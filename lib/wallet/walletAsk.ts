@@ -278,7 +278,8 @@ export function createWalletAsk(page: AskPage) {
           resolve(hash ? (r.value as `0x${string}`) : null);
         });
       });
-      const ended = (why: 'stopped' | 'expired' | 'unsent' | 'early' | 'lost') => new WalletStopError(why, kind, kind === 'other' ? null : late);
+      const declined = new Promise<void>((resolve) => void answered.then((r) => 'error' in r && resolve()));
+      const ended = (why: 'stopped' | 'expired' | 'unsent' | 'early' | 'lost') => new WalletStopError(why, kind, kind === 'other' ? null : late, declined);
 
       if (isGone(call.owner)) throw ended('unsent'); // its panel closed after its own check, on the way here
       const session = provider.session;

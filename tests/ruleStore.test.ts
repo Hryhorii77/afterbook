@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { addNewSwap, ruleState, runWithout, type Rule } from '../lib/agent/rules';
+import { addNewSwap, ruleState, runWith, runWithout, spentUsd, type Rule } from '../lib/agent/rules';
 
 let { forgetAsked, holdAsked, noteAsked, readStore, writeStore } = await import('../lib/agent/ruleStore');
 /** The page loads again: storage stays, memory doesn't. */
@@ -50,6 +50,35 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     await reload();
     holdAsked();
     expect(readStore().runs).toMatchObject([{ ruleId: 'rule_1', outcome: 'pending', usd: 25 }]);
+  });
+  it('counts a cancelled request beside the buy made on a second try, and keeps the run when that one fails', async () => {
+    const B = `0x${'ab'.repeat(32)}`;
+    noteAsked(asked);
+    writeStore([rule], [{ ...asked, outcome: 'pending', hash: B }]);
+    await reload();
+    holdAsked();
+    const [run] = readStore().runs;
+    expect(run).toMatchObject({ outcome: 'pending', usd: 50, hash: B }); // the one with a hash is followed first
+    expect(spentUsd('rule_1', [run])).toBe(50);
+    const failed = runWithout(run, B)!;
+    expect(failed).toMatchObject({ outcome: 'pending', usd: 25 });
+    expect(ruleState(rule, [failed], '2027-01-01').kind).not.toBe('due');
+    const bought = runWith(run, B);
+    expect(bought).toMatchObject({ outcome: 'pending', usd: 50 });
+    expect(runWithout(bought, undefined)).toMatchObject({ outcome: 'bought', usd: 25, hash: B });
+  });
+  it('keeps two requests without a hash apart, and each answer is about one', async () => {
+    noteAsked(asked);
+    noteAsked({ ...asked, at: 6 });
+    await reload();
+    holdAsked();
+    holdAsked();
+    const [run] = readStore().runs;
+    expect(run).toMatchObject({ outcome: 'pending', usd: 50 });
+    const one = runWith(run, undefined);
+    expect(one).toMatchObject({ outcome: 'pending', usd: 50 });
+    expect(runWithout(one, undefined)).toMatchObject({ outcome: 'bought', usd: 25 });
+    expect(runWithout(runWithout(run, undefined)!, undefined)).toBeNull();
   });
   it('holds nothing when the person only went to another page and back: the run still says itself how it ends', () => {
     noteAsked(asked);

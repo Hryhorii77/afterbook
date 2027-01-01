@@ -27,6 +27,7 @@ import {
   MARKED_NOTE,
   runWith,
   runWithout,
+  unknownBuys,
   waitsFor,
   dayText,
   isRebalance,
@@ -457,6 +458,13 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     },
     [addRun, dropRun],
   );
+  /** The person's answer about one buy. The buttons then stay in place for the next one, so a double tap must not answer for both. */
+  const answeredAt = useRef(0);
+  const answer = (fn: () => void) => {
+    if (Date.now() - answeredAt.current < 1_000) return;
+    answeredAt.current = Date.now();
+    fn();
+  };
   /** Only while the run still waits for that very swap; says what became of the run. */
   const notSentIn = (ruleId: string, slot: string, hash: Hex) => {
     const mine = () => readStore().runs.find((r) => r.ruleId === ruleId && r.slot === slot);
@@ -856,6 +864,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                     <p className="plan-hint">
                       This page lost track of this run’s buy while your wallet had it, so the run is held and counts toward the cap. Check your
                       wallet’s activity, then say what happened.
+                      {unknownBuys(pendingRun).length > 1 &&
+                        ` Your wallet had ${unknownBuys(pendingRun).length} requests for it, and each could have been signed. Answer for one at a time; this one is ${usd(unknownBuys(pendingRun)[0].usd, 2)}.`}
                     </p>
                   )}
                   {pendingRun?.hash && (
@@ -871,12 +881,12 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                   )}
                   <div className="basket-row">
                     {pendingRun && !pendingRun.hash && (
-                      <button type="button" className="btn btn-secondary" onClick={() => addRun({ ...runWith(pendingRun, undefined), note: MARKED_NOTE })}>
+                      <button type="button" className="btn btn-secondary" onClick={() => answer(() => addRun({ ...runWith(pendingRun, undefined), note: MARKED_NOTE }))}>
                         It was bought
                       </button>
                     )}
                     {pendingRun && (!pendingRun.hash || (unknownToNode.has(pendingRun.hash) && now - pendingRun.at > PENDING_GIVE_UP_MS)) && (
-                      <button type="button" className="btn btn-secondary" onClick={() => notSent(pendingRun, pendingRun.hash)}>
+                      <button type="button" className="btn btn-secondary" onClick={() => answer(() => notSent(pendingRun, pendingRun.hash))}>
                         It didn’t go through
                       </button>
                     )}

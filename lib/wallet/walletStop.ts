@@ -15,8 +15,9 @@ const SAID = { stopped: WALLET_STOPPED, expired: WALLET_EXPIRED, unsent: WALLET_
 export type AskKind = 'approve' | 'revoke' | 'trade' | 'other';
 
 export class WalletStopError extends Error {
-  /** `late`: the transaction's hash if it is signed after all while this page is open (null: a one-signature batch). It never fails. */
-  constructor(readonly kind: keyof typeof SAID, readonly asked: AskKind = 'other', readonly late: Promise<`0x${string}` | null> | null = null) {
+  /** `late`: the transaction's hash if it is signed after all while this page is open (null: a one-signature batch). It never fails.
+   *  `declined`: the wallet refused it after all. */
+  constructor(readonly kind: keyof typeof SAID, readonly asked: AskKind = 'other', readonly late: Promise<`0x${string}` | null> | null = null, readonly declined: Promise<void> | null = null) {
     super(SAID[kind]);
     this.name = 'WalletStopError';
   }
@@ -34,3 +35,5 @@ export function walletStopOf(e: unknown): WalletStopError | null {
 /** After a transaction ended here while the wallet still had it: `fn` runs if it is signed after all, so whoever asked can still
  *  write it down. */
 export const ifSignedLate = (e: unknown, fn: (hash: `0x${string}` | null) => void) => void walletStopOf(e)?.late?.then(fn);
+/** And `fn` if the wallet refuses it after all: it can't be signed any more. */
+export const ifDeclinedLate = (e: unknown, fn: () => void) => void walletStopOf(e)?.declined?.then(fn);

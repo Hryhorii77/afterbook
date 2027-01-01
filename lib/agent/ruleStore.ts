@@ -1,6 +1,6 @@
 // Where /rules keeps its rules and runs: this browser only (owner choice, 2026-11-11).
 import { getStock } from '@/lib/stocks/tokens';
-import { addLateSwap, cleanRules, cleanRuns, type Rule, type RuleRun } from './rules';
+import { addHeldSwap, cleanRules, cleanRuns, type Rule, type RuleRun } from './rules';
 
 export const RULES_KEY = 'afterbook-rules';
 export const RUNS_KEY = 'afterbook-rule-runs';
@@ -29,7 +29,8 @@ export function writeStore(rules: Rule[], runs: RuleRun[]): boolean {
 }
 
 /** The buys runs asked the wallet for that may still be signed, one note per request. In this tab's own storage: it outlives a reload
- *  (iPhones reload a page left for the wallet), and another tab never takes a request still open here for a lost one. */
+ *  (iPhones reload a page left for the wallet), and another tab never takes a request still open here for a lost one. The limit of that:
+ *  once the tab is closed, or in another one, the run is due again although the wallet can still sign the request. */
 const ASKED_KEY = 'afterbook-rule-asked';
 type AskedRun = Pick<RuleRun, 'ruleId' | 'symbol' | 'slot' | 'at'> & { usd: number };
 type Note = AskedRun & { id: string };
@@ -65,15 +66,16 @@ export function noteAsked(run: AskedRun): () => void {
   };
 }
 
-/** After a reload: a run whose request was open is held until the person says what became of it, so it can't be bought twice. One that
- *  has an outcome already isn't offered again anyway. */
+/** After a reload: a run whose request was open or cancelled is held until the person says what became of it, so it can't be bought
+ *  twice. One bought on a later try too: the first request can have been signed as well, and then counts toward the cap. */
 export function holdAsked() {
   const lost = notes().filter((n) => !stillHere.has(n.id));
   if (!lost.length) return;
   const { rules, runs } = readStore();
-  const next = [...runs];
+  let next = runs;
   for (const { id: _id, ...run } of lost) {
-    if (!next.some((r) => r.ruleId === run.ruleId && r.slot === run.slot)) next.push(addLateSwap(undefined, { ...run, outcome: 'pending' }));
+    const was = next.find((r) => r.ruleId === run.ruleId && r.slot === run.slot);
+    next = [addHeldSwap(was, { ...run, outcome: 'pending' }), ...next.filter((r) => r !== was)];
   }
   if (writeStore(rules, cleanRuns(next, liveIds(rules)))) keepNotes(notes().filter((n) => stillHere.has(n.id)));
 }

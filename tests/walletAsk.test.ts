@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWalletAsk, LONG_AWAY_MS, NO_ANSWER_MS, OPEN_MS, walletLink, type WcProvider } from '../lib/wallet/walletAsk';
-import { ifSignedLate, walletStopOf } from '../lib/wallet/walletStop';
+import { ifDeclinedLate, ifSignedLate, walletStopOf } from '../lib/wallet/walletStop';
 
 const HASH = `0x${'ab'.repeat(32)}`;
 const approve = (amount: string) => `0x095ea7b3${'11'.repeat(32)}${amount.padStart(64, '0')}`;
@@ -212,6 +212,22 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     expect(s.asks.shown()).toMatchObject({ canOpen: true });
     await vi.advanceTimersByTimeAsync(OPEN_MS);
     expect(s.opened).toEqual(['rabby://wc?requestId=1&sessionTopic=t']);
+  });
+  it('tells when a cancelled request is declined in the wallet after all', async () => {
+    const s = setup();
+    const p = s.trade().catch((e) => e);
+    await flush();
+    s.asks.shown()!.cancel();
+    const error = await p;
+    const [signed, declined] = [vi.fn(), vi.fn()];
+    ifSignedLate(error, signed);
+    ifDeclinedLate(error, declined);
+    await flush();
+    expect(declined).not.toHaveBeenCalled();
+    s.history.emit('history_updated', { id: 1, response: { error: { code: 4001, message: 'User rejected' } } });
+    await flush();
+    expect(declined).toHaveBeenCalledTimes(1);
+    expect(signed).not.toHaveBeenCalled();
   });
   it('listens again for a cancelled request too: it can have been signed', async () => {
     const s = setup();
