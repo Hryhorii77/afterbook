@@ -16,6 +16,7 @@ import { ownerActionMessage, startMessage } from '@/lib/baskets/startAuth';
 import { WalletConnectButton } from '../layout/WalletConnectButton';
 import { AfterSigningError } from '@/lib/swap/leftPage';
 import { useNotify } from '../notifications/notify';
+import type { Asked } from '@/lib/wallet/walletAsk';
 import { useOnScreen, useTxRun } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
 import { WalletStep, WalletStepAlone } from '../swap/WalletStep';
@@ -229,11 +230,11 @@ function WalletBasketPanel() {
   /** Asks the wallet for a deposit or a withdrawal: only while this panel is on screen and no other step this wallet signed is
    *  still going on. Returns the answer and what to call when the step is over. `onLate`: a transaction signed after Cancel
    *  is followed like any other (a withdrawal's signature isn't: it is never submitted then, so nothing moves). */
-  const askWallet = async <T,>(step: Step, request: () => Promise<T>, parts: string[], left?: string, onLate?: (hash: Hex) => Promise<void>): Promise<[T, () => void]> => {
+  const askWallet = async <T,>(step: Step, request: () => Promise<T>, asked: Asked, left?: string, onLate?: (hash: Hex) => Promise<void>): Promise<[T, () => void]> => {
     if (!address) throw new Error('Connect a wallet first.');
     const other = signedStepOf(address);
     if (other) throw new Error(`A ${other} you signed with this wallet is still being confirmed, so your wallet wasn\u2019t asked for this one.`);
-    mustBeOnScreen(left, ...parts);
+    mustBeOnScreen(left, asked);
     const open = openStep(address, step);
     try {
       const answer = await request();
@@ -270,7 +271,7 @@ function WalletBasketPanel() {
     run('enroll', async () => {
       if (!review) return;
       if (ENROLLMENT_PAUSED) throw new Error(ENROLLMENT_PAUSED_MESSAGE);
-      mustBeOnScreen(undefined, review.message.raw as string);
+      mustBeOnScreen(undefined, { kind: 'text', hex: review.message.raw as string });
       const signature = await signMessageAsync({ message: { raw: review.message.raw } });
       await submitSigned(
         '/api/baskets/enroll',
@@ -306,7 +307,7 @@ function WalletBasketPanel() {
       if (!address) throw new Error('Connect a wallet first.');
       const issuedAt = Date.now();
       const text = startMessage(address, issuedAt);
-      mustBeOnScreen(undefined, stringToHex(text));
+      mustBeOnScreen(undefined, { kind: 'text', hex: stringToHex(text) });
       const signature = await signMessageAsync({ message: text });
       await submitSigned('/api/baskets/start', { owner: address, issuedAt, signature }, 'request to start automation');
       endNote('Basis Tilt', 'Automation started.');
@@ -338,7 +339,7 @@ function WalletBasketPanel() {
         maySwitch();
         await switchChainAsync({ chainId: base.id });
       }
-      const [hash, ended] = await askWallet('deposit', () => writeContractAsync({ account: address, address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX }), [USDC.address, encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value] })], undefined, async (late) => {
+      const [hash, ended] = await askWallet('deposit', () => writeContractAsync({ account: address, address: USDC.address, abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX }), { kind: 'tx', to: USDC.address, data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [to as Hex, value] }) }, undefined, async (late) => {
         // What Glider counts is read again once it has ended (the effect on `signedStep`).
         try {
           const mined = await waitOk(publicClient, address, late, REVERTED);
@@ -399,7 +400,7 @@ function WalletBasketPanel() {
         if (!address) throw new Error('Connect a wallet first.');
         const issuedAt = Date.now();
         const text = ownerActionMessage('withdraw-sell', address, issuedAt);
-        mustBeOnScreen(undefined, stringToHex(text));
+        mustBeOnScreen(undefined, { kind: 'text', hex: stringToHex(text) });
         auth = { issuedAt, signature: await signMessageAsync({ account: address, message: text }) };
       }
       // Left after that first signature: don't even ask for the sale to be prepared.
@@ -423,7 +424,7 @@ function WalletBasketPanel() {
           : 'your Basis Tilt account is not loaded.';
       if (problem) throw new Error(`Refused: the withdrawal to sign is not the one you asked for: ${problem} Nothing was signed.`);
       const { domain, types, primaryType, message } = sig.typedData;
-      const [signature, ended] = await askWallet('withdrawal', () => signTypedDataAsync({ account: address, domain, types, primaryType, message } as Parameters<typeof signTypedDataAsync>[0]), ['"primaryType":"Withdrawal"'], LEFT_PREPARED);
+      const [signature, ended] = await askWallet('withdrawal', () => signTypedDataAsync({ account: address, domain, types, primaryType, message } as Parameters<typeof signTypedDataAsync>[0]), { kind: 'typed', has: String((message as { nonce?: unknown }).nonce) }, LEFT_PREPARED);
       const over = async () => {
         settled();
         ended();

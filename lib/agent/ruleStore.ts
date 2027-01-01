@@ -8,14 +8,25 @@ export const RUNS_KEY = 'afterbook-rule-runs';
 export const known = (s: string) => !!getStock(s);
 export const liveIds = (rules: Rule[]) => new Set(rules.map((r) => r.id));
 
-export function readStore(): { rules: Rule[]; runs: RuleRun[] } {
+const parsed = (text: string | null): unknown => {
   try {
-    const rules = cleanRules(JSON.parse(localStorage.getItem(RULES_KEY) ?? '[]'), known);
-    return { rules, runs: cleanRuns(JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]'), liveIds(rules)) };
+    return JSON.parse(text ?? '[]');
   } catch {
-    return { rules: [], runs: [] };
+    return []; // Not ours.
   }
+};
+/** null when the browser couldn't read them: that is not "no rules", and nothing may be saved over them then. */
+export function readSaved(): { rules: Rule[]; runs: RuleRun[] } | null {
+  let saved: (string | null)[];
+  try {
+    saved = [localStorage.getItem(RULES_KEY), localStorage.getItem(RUNS_KEY)];
+  } catch {
+    return null;
+  }
+  const rules = cleanRules(parsed(saved[0]), known);
+  return { rules, runs: cleanRuns(parsed(saved[1]), liveIds(rules)) };
 }
+export const readStore = () => readSaved() ?? { rules: [], runs: [] };
 
 /** False when the browser refused to save (private window, storage blocked or full). */
 export function writeStore(rules: Rule[], runs: RuleRun[]): boolean {
@@ -69,7 +80,8 @@ export function noteAsked(run: AskedRun): () => void {
 
 /** Where the site before PR #365 (live until 2027-01-01) kept the requests a wallet had open: a rule's buy among them is held like any
  *  other lost one, since it can have been signed with no page left to hear it. All tabs share that list, so one young enough to be
- *  still waited for (OLD_OPEN_MS, the old site's own limit) is left to the old tab that asked, which writes its buy down itself.
+ *  still waited for (OLD_OPEN_MS, the old site's own limit) is left to the old tab that asked, which writes its buy down itself;
+ *  its run can't be bought here meanwhile (openInOldTab).
  *  Remove after March 2027. */
 const OLD_KEY = 'afterbook-open-requests';
 const OLD_OPEN_MS = 25 * 60_000;
@@ -83,42 +95,72 @@ function oldRequests(): OldRequest[] {
   }
 }
 const stillWaited = (r: OldRequest) => Date.now() - (r.at ?? 0) < OLD_OPEN_MS;
-function forgetOld() {
+const isBuy = (r: OldRequest) => !r.approval && !r.went; // an approval buys nothing, and one that went through is in the run already
+/** Takes the old ones off the list before they are held, so none is ever held twice. Returns how to put them back; null when the
+ *  browser refused, and then they wait for a later visit. */
+function takeOld(): (() => void) | null {
   try {
+    const was = localStorage.getItem(OLD_KEY);
     const young = oldRequests().filter(stillWaited);
     if (young.length) localStorage.setItem(OLD_KEY, JSON.stringify(young));
     else localStorage.removeItem(OLD_KEY);
+    return () => {
+      try {
+        if (was !== null) localStorage.setItem(OLD_KEY, was);
+      } catch {
+        // Full or blocked since.
+      }
+    };
   } catch {
-    // Blocked storage: nothing was read from it either.
+    return null;
   }
 }
+/** There is something left of the old list to look at again. */
+export const hasOldRequests = () => oldRequests().length > 0;
 const oldNotes = (rules: Rule[], runs: RuleRun[]): AskedRun[] =>
   oldRequests().flatMap((old) => {
-    const { at, approval, went, run } = old;
+    const { at = 0, run } = old;
     const rule = rules.find((r) => r.id === run?.ruleId);
-    // An approval buys nothing, and one that went through is in the run already.
-    if (!rule || !run?.slot || !(Number(run.usd) > 0) || approval || went || stillWaited(old)) return [];
-    // Skipped by the person since, or a basket's planned total, which nearly always has it in it (the old list can't say; counting it
-    // again would be wrong more often).
+    if (!rule || !run?.slot || !(Number(run.usd) > 0) || !isBuy(old) || stillWaited(old)) return [];
+    // Skipped by the person since; or a later stock of a basket, which is in the run's planned total already. One asked before the run
+    // was written down (at its first swap) is an earlier try, and not in it.
     const was = runs.find((r) => r.ruleId === rule.id && r.slot === run.slot);
-    return was?.outcome === 'skipped' || was?.whole ? [] : [{ ruleId: rule.id, symbol: runSymbol(rule), slot: run.slot, at: at ?? 0, usd: Math.round(Number(run.usd) * 100) / 100 }];
+    return was?.outcome === 'skipped' || (was?.whole && at >= was.at) ? [] : [{ ruleId: rule.id, symbol: runSymbol(rule), slot: run.slot, at, usd: Math.round(Number(run.usd) * 100) / 100 }];
   });
 
+/** The runs (`ruleId|slot`) whose buy a tab from before PR #365 may still have open in the wallet, and, after holdAsked, those it
+ *  couldn't hold because the browser refused to save. */
+export function openInOldTab(): Set<string> {
+  const saved = readSaved();
+  const left = saved ? oldNotes(saved.rules, saved.runs) : [];
+  // With the rules unreadable there is no telling which of them matter: all of them do.
+  const waited = oldRequests().filter((r) => isBuy(r) && (!saved || stillWaited(r)));
+  return new Set([...waited.map((r) => `${r.run?.ruleId}|${r.run?.slot}`), ...left.map((r) => `${r.ruleId}|${r.slot}`)]);
+}
+
 /** After a reload: a run whose request was open or cancelled is held until the person says what became of it, so it can't be bought
- *  twice. One bought on a later try too: the first request can have been signed as well, and then counts toward the cap. */
-export function holdAsked() {
-  const { rules, runs } = readStore();
-  const lost: (AskedRun & { id?: string })[] = [...oldNotes(rules, runs), ...notes().filter((n) => !stillHere.has(n.id))];
-  if (!lost.length) return forgetOld();
+ *  twice. One bought on a later try too: the first request can have been signed as well, and then counts toward the cap.
+ *  True when it saved something. */
+export function holdAsked(): boolean {
+  const saved = readSaved();
+  if (!saved) return false; // nothing may be thrown away for rules that only couldn't be read
+  const { rules, runs } = saved;
+  const old = oldNotes(rules, runs);
+  const putBack = takeOld();
+  const lost: (AskedRun & { id?: string })[] = [...(putBack ? old : []), ...notes().filter((n) => !stillHere.has(n.id))];
+  if (!lost.length) return false;
   let next = runs;
   for (const { id: _id, later, ...run } of lost) {
     const was = next.find((r) => r.ruleId === run.ruleId && r.slot === run.slot);
     if (later && was?.whole) continue;
     next = [addHeldSwap(was, { ...run, outcome: 'pending' }), ...next.filter((r) => r !== was)];
   }
-  if (!writeStore(rules, cleanRuns(next, liveIds(rules)))) return;
-  forgetOld();
+  if (!writeStore(rules, cleanRuns(next, liveIds(rules)))) {
+    putBack?.();
+    return false;
+  }
   keepNotes(notes().filter((n) => stillHere.has(n.id)));
+  return true;
 }
 
 /** The person skipped the run after its request had expired: nothing to hold. */

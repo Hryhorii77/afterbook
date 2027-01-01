@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addNewSwap, finishRun, ruleState, runWith, runWithout, spentUsd, type Rule } from '../lib/agent/rules';
 
-let { forgetAsked, holdAsked, noteAsked, readStore, writeStore } = await import('../lib/agent/ruleStore');
+let { forgetAsked, holdAsked, noteAsked, openInOldTab, readStore, writeStore } = await import('../lib/agent/ruleStore');
 /** The page loads again: storage stays, memory doesn't. */
 const reload = async () => {
   vi.resetModules();
-  ({ forgetAsked, holdAsked, noteAsked, readStore, writeStore } = await import('../lib/agent/ruleStore'));
+  ({ forgetAsked, holdAsked, noteAsked, openInOldTab, readStore, writeStore } = await import('../lib/agent/ruleStore'));
 };
 
 const storage = () => {
@@ -13,6 +13,7 @@ const storage = () => {
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
 };
 const rule: Rule = { id: 'rule_1', symbol: 'NVDAc', usd: 25, cadence: { kind: 'weekly', weekday: 5 }, capUsd: null, maxPremiumBp: 100, maxCostBp: 50, earningsDays: 0, paused: false, startKey: '2027-01-01', createdAt: 1 };
+const HASH = `0x${'ab'.repeat(32)}`;
 const asked = { ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 5, usd: 25 };
 
 beforeEach(async () => {
@@ -66,13 +67,46 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at: 10 * 60_000, run: { ...run, slot: '2026-12-25' } }, young]));
     holdAsked();
     expect(readStore().runs.map((r) => r.slot)).toEqual(['2026-12-25']);
+    expect([...openInOldTab()]).toEqual(['rule_1|2027-01-01']);
     expect(JSON.parse(localStorage.getItem('afterbook-open-requests')!)).toEqual([young]);
     vi.setSystemTime(106 * 60_000);
     holdAsked();
     holdAsked();
     expect(readStore().runs).toHaveLength(2);
+    expect(openInOldTab().size).toBe(0);
     expect(localStorage.getItem('afterbook-open-requests')).toBeNull();
     vi.useRealTimers();
+  });
+  it('throws nothing away, and holds nothing twice, when the browser can’t read or save', () => {
+    const list = JSON.stringify([{ id: 1, account: '0x1', at: 5, run: { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 } }]);
+    const real = localStorage;
+    real.setItem('afterbook-open-requests', list);
+    const broken = (over: Partial<Storage>) => vi.stubGlobal('localStorage', { getItem: real.getItem, setItem: real.setItem, removeItem: real.removeItem, ...over });
+    const fail = () => {
+      throw new Error('blocked');
+    };
+    broken({ getItem: (k) => (k === 'afterbook-rules' ? fail() : real.getItem(k)) });
+    holdAsked();
+    expect([...openInOldTab()]).toEqual(['rule_1|2027-01-01']);
+    broken({ removeItem: fail });
+    holdAsked();
+    broken({ setItem: (k, v) => (k === 'afterbook-rule-runs' ? fail() : real.setItem(k, v)) });
+    expect(holdAsked()).toBe(false);
+    expect([...openInOldTab()]).toEqual(['rule_1|2027-01-01']); // not held, so not offered either
+    vi.stubGlobal('localStorage', real);
+    expect(readStore()).toMatchObject({ rules: [{ id: 'rule_1' }], runs: [] });
+    expect(real.getItem('afterbook-open-requests')).toBe(list);
+    expect(holdAsked()).toBe(true);
+    expect(openInOldTab().size).toBe(0);
+    expect(holdAsked()).toBe(false);
+    expect(readStore().runs).toHaveLength(1);
+  });
+  it('holds a basket’s earlier try beside its planned total, and not its later stocks', () => {
+    writeStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 50, outcome: 'pending', usd: 100, hash: HASH, hashes: [HASH], whole: true }]);
+    const run = { ruleId: 'rule_1', slot: '2027-01-01', usd: 40 };
+    localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at: 40, run }, { id: 2, account: '0x1', at: 60, run }]));
+    holdAsked();
+    expect(readStore().runs).toMatchObject([{ usd: 140, outcome: 'pending' }]);
   });
   it('keeps one request’s note when another one ends, of the same run or another rule’s', async () => {
     noteAsked(asked); // expired in the wallet, so it can still be signed

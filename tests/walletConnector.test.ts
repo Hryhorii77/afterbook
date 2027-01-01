@@ -4,7 +4,7 @@ import { encodeFunctionData, erc20Abi, stringToHex } from 'viem';
 import { base } from '@wagmi/core/chains';
 import { walletConnect } from '@wagmi/connectors';
 import { afterEach, expect, it, vi } from 'vitest';
-import { followWalletConnect, walletAsk } from '../lib/wallet/walletAsk';
+import { followWalletConnect, walletAsk, type Asked } from '../lib/wallet/walletAsk';
 import { walletStopOf } from '../lib/wallet/walletStop';
 
 // walletAsk.ts under wagmi's real WalletConnect connector, which asks for the network again before every request: a panel that was gone
@@ -66,22 +66,31 @@ it('asks the wallet from the next page after a swap, and connects again after th
 
   // Each kind of request as wagmi really passes it on, from a panel that closes while the next one already asks for its own.
   const approve = { address: ACCOUNT, abi: erc20Abi, functionName: 'approve', args: [ACCOUNT, 5n] } as const;
-  const kinds: [string[], () => Promise<unknown>][] = [
-    [[ACCOUNT, encodeFunctionData(approve)], () => writeContract(config, { ...approve, gas: 50_000n, chainId: base.id, dataSuffix: '0x62635f' })],
-    [['0xe21fd0e9AA'], () => sendTransaction(config, { to: ACCOUNT, data: '0xe21fd0e9aa', gas: 50_000n, chainId: base.id })],
-    [['0xe21fd0e9ab'], () => sendCalls(config, { calls: [{ to: ACCOUNT, data: '0xe21fd0e9ab' }], chainId: base.id })],
-    [[stringToHex('Start it')], () => signMessage(config, { message: 'Start it' })],
-    [['"primaryType":"Withdrawal"'], () => signTypedData(config, { domain: { name: 'x' }, types: { Withdrawal: [{ name: 'owner', type: 'address' }] }, primaryType: 'Withdrawal', message: { owner: ACCOUNT } })],
+  const kinds: [Asked, () => Promise<unknown>][] = [
+    [{ kind: 'tx', to: ACCOUNT, data: encodeFunctionData(approve) }, () => writeContract(config, { ...approve, gas: 50_000n, chainId: base.id, dataSuffix: '0x62635f' })],
+    [{ kind: 'tx', to: ACCOUNT, data: '0xe21fd0e9AA' }, () => sendTransaction(config, { to: ACCOUNT, data: '0xe21fd0e9aa', gas: 50_000n, chainId: base.id })],
+    [{ kind: 'batch', calls: [{ to: ACCOUNT, data: '0xe21fd0e9ab' }] }, () => sendCalls(config, { calls: [{ to: ACCOUNT, data: '0xe21fd0e9ab' }], chainId: base.id })],
+    [{ kind: 'text', hex: stringToHex('Start it') }, () => signMessage(config, { message: 'Start it' })],
+    [{ kind: 'typed', has: ACCOUNT }, () => signTypedData(config, { domain: { name: 'x' }, types: { Withdrawal: [{ name: 'owner', type: 'address' }] }, primaryType: 'Withdrawal', message: { owner: ACCOUNT } })],
   ];
-  for (const [parts, request] of kinds) {
+  for (const [what, request] of kinds) {
     const gone = {};
-    walletAsk.claim(gone, 'other', parts);
+    walletAsk.claim(gone, 'other', what);
     const late = request().catch((e) => e);
     walletAsk.hide(gone);
-    walletAsk.claim(basket, 'other', ['0xffff']);
-    expect(walletStopOf(await late)?.kind, parts.join()).toBe('unsent');
+    walletAsk.claim(basket, 'other', { kind: 'text', hex: '0xffff' });
+    expect(walletStopOf(await late)?.kind, what.kind).toBe('unsent');
+    // And the other way round: the panel that closed asked last, and the open one's own request still goes out.
+    asked.length = 0;
+    walletAsk.claim(basket, 'other', what);
+    const own = request();
+    walletAsk.claim(gone, 'other', { kind: 'text', hex: '0xffff' });
+    walletAsk.hide(gone);
+    await own.catch(() => {}); // this wallet answers only transactions
+    expect(asked.filter((m) => m !== 'wallet_switchEthereumChain'), what.kind).toHaveLength(1);
   }
 
+  walletAsk.claim(basket);
   keys.length = 0;
   asked.length = 0;
   expect(walletStopOf(await send().catch((e) => e))?.kind).toBe('lost');

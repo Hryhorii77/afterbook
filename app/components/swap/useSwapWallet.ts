@@ -40,7 +40,7 @@ import { userOpOutcome } from '@/lib/wallet/userOps';
 import { dryRunVerdict, reachesBlock, routeGasOf, swapGasLimit, type DryRun } from '@/lib/swap/dryRun';
 import { wagmiConfig } from '@/lib/wallet/wagmiConfig';
 import { ifDeclinedLate, ifSignedLate, walletStopOf } from '@/lib/wallet/walletStop';
-import { walletAsk } from '@/lib/wallet/walletAsk';
+import { walletAsk, type Asked } from '@/lib/wallet/walletAsk';
 import { getStock, USDC } from '@/lib/stocks/tokens';
 import { ethCapProblem, poolFillProblem, signedFloorProblem } from '@/lib/swap/swapFloor';
 import { AfterSigningError, isDecline, LEFT_APPROVAL_UNREAD, LEFT_PAGE, LEFT_REVOKE, leftAfterApproval, LeftPageError, openInWallet } from '@/lib/swap/leftPage';
@@ -141,10 +141,10 @@ export function useOnScreen(text = LEFT_PAGE, href?: string) {
     };
   }, []);
   const hasLeft = () => !onScreen.current;
-  /** `parts`: what is in the request about to be made, so that no other panel's is taken for it (walletAsk.claim). */
-  const mustBeOnScreen = (said = text, ...parts: string[]) => {
+  /** `asked`: the request about to be made, so that no other panel's is taken for it (walletAsk.claim). */
+  const mustBeOnScreen = (said = text, asked?: Asked) => {
     if (hasLeft()) throw new LeftPageError(said, href);
-    walletAsk.claim(onScreen, 'other', parts);
+    walletAsk.claim(onScreen, 'other', asked);
   };
   /** The same before a network switch. */
   const maySwitch = () => {
@@ -218,7 +218,7 @@ export function useSwapWallet() {
   /** Approves exactly `amount` of `token` for the router and waits for it to be mined.
    *  `onSigned` runs once the wallet has sent it (the router may spend from then on). */
   const approveExact = async (token: `0x${string}`, amount: bigint, revertedMessage: string, onSigned?: () => void) => {
-    mustBeOnScreen(undefined, token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [KYBER_ROUTER, amount] }));
+    mustBeOnScreen(undefined, { kind: 'tx', to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [KYBER_ROUTER, amount] }) });
     mustBeSameAccount();
     const hash = await writeContractAsync({
       address: token,
@@ -296,7 +296,7 @@ export function useSwapWallet() {
     // Exactly the ETH a buy paid with ETH spends (checked against its calldata), else none.
     const value = swapValueOf(tx);
     const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas), value);
-    mustBeOnScreen(undefined, data);
+    mustBeOnScreen(undefined, { kind: 'tx', to: tx.to, data });
     mustPayAccount(tx);
     // A meme bought with USDC never comes into the wallet's list of trades.
     const unlisted = !!tx.quote.meme && getAddress(tx.tokenIn) === getAddress(USDC.address);
@@ -382,7 +382,7 @@ export function useSwapWallet() {
     // `dataSuffix` capability, which a smart account appends to its whole operation: that is where Base's
     // attribution reads it for Base Account (docs.base.org, builder codes for app developers). Optional, so
     // a wallet without the capability still sends the batch.
-    mustBeOnScreen(undefined, ...calls.map((c) => c.data));
+    mustBeOnScreen(undefined, { kind: 'batch', calls });
     mustBeSameAccount();
     const { id } = await sendCallsAsync({
       calls,

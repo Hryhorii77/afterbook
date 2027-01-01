@@ -255,17 +255,49 @@ describe('what a WalletConnect wallet is asked to sign', () => {
   it('knows a closed panel’s late request by what is in it, also when the next panel has asked since', async () => {
     const s = setup();
     const [gone, next] = [{}, {}];
-    s.asks.claim(gone, 'other', ['0xE21FD0E9aa']);
+    const swap = (data: string) => s.request('eth_sendTransaction', [{ to: '0xaa', data }]);
+    s.asks.claim(gone, 'other', { kind: 'tx', to: '0xAA', data: '0xE21FD0E9aa' });
     s.asks.hide(gone);
-    s.asks.claim(next, 'other', ['0xe21fd0e9bb']);
-    const late = s.trade('0xe21fd0e9aa01').catch((e) => e);
-    void s.trade('0xe21fd0e9bb01');
+    s.asks.claim(next, 'other', { kind: 'tx', to: '0xAA', data: '0xe21fd0e9bb' });
+    const late = swap('0xe21fd0e9aa01').catch((e) => e);
+    void swap('0xe21fd0e9bb01');
     await flush();
     expect(walletStopOf(await late)?.kind).toBe('unsent');
     expect(s.sent).toHaveLength(1);
     s.asks.hide(gone);
     expect(s.asks.shown()).not.toBeNull(); // the one on screen is the next panel's own
     s.asks.hide(next);
+    expect(s.asks.shown()).toBeNull();
+  });
+  it('tells an approval from a batch that has the same approval in it, both ways', async () => {
+    const approval = { to: '0xaa', data: approve('5') };
+    const batch = [approval, { to: '0xbb', data: '0xe21fd0e9' }];
+    for (const batchLeft of [true, false]) {
+      const s = setup();
+      const [one, many] = [{}, {}];
+      const claimOne = () => s.asks.claim(one, 'other', { kind: 'tx', ...approval });
+      const claimMany = () => s.asks.claim(many, 'other', { kind: 'batch', calls: batch });
+      if (batchLeft) (claimMany(), claimOne());
+      else (claimOne(), claimMany());
+      s.asks.hide(batchLeft ? many : one);
+      const a = s.request('eth_sendTransaction', [approval]).catch((e) => e);
+      const b = s.request('wallet_sendCalls', [{ calls: batch }]).catch((e) => e);
+      await flush();
+      expect(s.sent.map((r) => r.method)).toEqual([batchLeft ? 'eth_sendTransaction' : 'wallet_sendCalls']);
+      expect(walletStopOf(await (batchLeft ? b : a))?.kind).toBe('unsent');
+    }
+  });
+  it('tells two withdrawals apart by their nonce, and keeps an open panel’s own request after another asked', async () => {
+    const s = setup();
+    const [first, second] = [{}, {}];
+    s.asks.claim(first, 'other', { kind: 'typed', has: '0x01' });
+    s.asks.claim(second, 'other', { kind: 'typed', has: '0x02' });
+    void s.request('eth_signTypedData_v4', ['0x1', JSON.stringify({ message: { nonce: '0x01' } })]);
+    await flush();
+    s.asks.hide(second);
+    expect(s.sent).toHaveLength(1);
+    expect(s.asks.shown()).not.toBeNull(); // asked by the first, which is still open
+    s.asks.hide(first);
     expect(s.asks.shown()).toBeNull();
   });
   it('forgets a left panel’s request after a while, as a cancelled one', async () => {

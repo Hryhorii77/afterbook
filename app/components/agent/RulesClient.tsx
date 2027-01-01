@@ -44,7 +44,7 @@ import {
   type Rule,
   type RuleRun,
 } from '@/lib/agent/rules';
-import { forgetAsked, holdAsked, noteAsked, known, liveIds, readStore, RULES_KEY, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
+import { forgetAsked, hasOldRequests, holdAsked, noteAsked, known, openInOldTab, liveIds, readSaved, RULES_KEY, RUNS_KEY, writeStore } from '@/lib/agent/ruleStore';
 import { getStock } from '@/lib/stocks/tokens';
 import { TAPE_MAIN_DEPTH_USD } from '@/lib/market/liquidity';
 import { costFigure, formatNextOpen, usd } from '@/lib/format';
@@ -102,6 +102,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const [runs, setRuns] = useState<RuleRun[]>([]);
   const [today, setToday] = useState('');
   const [now, setNow] = useState(0);
+  /** Runs a tab from before PR #365 may still be buying: not offered here until that is over. */
+  const [oldTab, setOldTab] = useState<ReadonlySet<string>>(new Set());
   const [saveFailed, setSaveFailed] = useState(false);
 
   // The form
@@ -162,20 +164,24 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const fileRef = useRef<HTMLInputElement>(null);
   const checkRef = useRef<HTMLDivElement>(null);
 
+  /** What is on screen, for when the browser can't read what it saved. */
+  const mem = useRef<{ rules: Rule[]; runs: RuleRun[] }>({ rules: [], runs: [] });
+  /** What is saved now: another tab may have changed it since this one loaded. */
+  const latest = useCallback(() => readSaved() ?? mem.current, []);
+
   useEffect(() => {
-    holdAsked();
-    const s = readStore();
-    setRules(s.rules);
-    setRuns(s.runs);
-    setToday(localDayKey());
-    setNow(Date.now());
-    setLoaded(true);
     // Another tab changed the rules or runs: take its version (it may have bought a run this tab shows).
     const reread = () => {
-      const next = readStore();
+      const next = (mem.current = latest());
       setRules(next.rules);
       setRuns(next.runs);
     };
+    holdAsked();
+    reread();
+    setToday(localDayKey());
+    setNow(Date.now());
+    setLoaded(true);
+    setOldTab(openInOldTab());
     const onStorage = (e: StorageEvent) => {
       if (e.key === RULES_KEY || e.key === RUNS_KEY || e.key === null) reread();
     };
@@ -184,23 +190,28 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     const id = setInterval(() => {
       setToday(localDayKey());
       setNow(Date.now());
+      // One of them may be old enough by now. Read again only if so: a run this browser refused to save is only on screen.
+      if (hasOldRequests() && holdAsked()) reread();
+      setOldTab(openInOldTab());
     }, 30_000);
     return () => {
       clearInterval(id);
       window.removeEventListener('storage', onStorage);
     };
-  }, []);
+  }, [latest]);
 
   const save = useCallback((nextRules: Rule[], nextRuns: RuleRun[]) => {
     setRules(nextRules);
     setRuns(nextRuns);
-    setSaveFailed(!writeStore(nextRules, nextRuns));
+    mem.current = { rules: nextRules, runs: nextRuns };
+    // Not over rules that couldn't be read just now.
+    setSaveFailed(!readSaved() || !writeStore(nextRules, nextRuns));
   }, []);
 
   const addRun = useCallback(
     (run: RuleRun, join?: (was: RuleRun | undefined, next: RuleRun) => RuleRun) => {
       // Read back first: another tab may have changed the store since this one loaded it.
-      const s = readStore();
+      const s = latest();
       if (join) run = join(s.runs.find((r) => r.ruleId === run.ruleId && r.slot === run.slot), run);
       const others = s.runs.filter((r) => !(r.ruleId === run.ruleId && r.slot === run.slot));
       save(s.rules, cleanRuns([run, ...others], liveIds(s.rules)));
@@ -214,7 +225,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const s = readStore();
+    const s = latest();
     if (s.rules.length >= RULE_LIMITS.maxRules) return setFormError(`You can keep up to ${RULE_LIMITS.maxRules} rules. Delete one first.`);
     const runUsd = Number(amount);
     if (amount.trim() === '' || !Number.isFinite(runUsd) || runUsd < RULE_LIMITS.minRunUsd || runUsd > RULE_LIMITS.maxRunUsd) {
@@ -273,7 +284,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const runCheck = async (rule: Rule) => {
     if (isRebalance(rule)) return runRebalanceCheck(rule);
     const state = ruleState(rule, runs, today);
-    if (state.kind !== 'due') return;
+    if (state.kind !== 'due' || openInOldTab().has(`${rule.id}|${state.slot}`)) return setOldTab(openInOldTab());
     setChecking(rule.id);
     setCheck(null);
     setRbCheck(null);
@@ -307,7 +318,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   // address or the rule.
   const runRebalanceCheck = async (rule: Rule) => {
     const state = ruleState(rule, runs, today);
-    if (state.kind !== 'due' || !rule.targets) return;
+    if (state.kind !== 'due' || !rule.targets || openInOldTab().has(`${rule.id}|${state.slot}`)) return setOldTab(openInOldTab());
     setCheck(null);
     setRbCheck(null);
     setJustBought(null);
@@ -444,7 +455,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   };
   const dropRun = useCallback(
     (ruleId: string, slot: string) => {
-      const s = readStore();
+      const s = latest();
       save(s.rules, s.runs.filter((r) => !(r.ruleId === ruleId && r.slot === slot)));
     },
     [save],
@@ -467,7 +478,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   };
   /** Only while the run still waits for that very swap; says what became of the run. */
   const notSentIn = (ruleId: string, slot: string, hash: Hex) => {
-    const mine = () => readStore().runs.find((r) => r.ruleId === ruleId && r.slot === slot);
+    const mine = () => latest().runs.find((r) => r.ruleId === ruleId && r.slot === slot);
     const run = mine();
     if (run && waitsFor(run, hash)) notSent(run, hash);
     return mine() ? 'An earlier swap you signed late counts as this run’s buy.' : 'Nothing was bought. The run is due again; check it again to retry.';
@@ -496,8 +507,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
       // may have settled it while these reads were in flight. The stored copy is the one written on: a swap signed late may have
       // joined it meanwhile.
       const stillPending = (run: RuleRun) =>
-        readStore().runs.find((r) => r.ruleId === run.ruleId && r.slot === run.slot && r.outcome === 'pending' && r.hash === run.hash);
-      for (let run of readStore().runs.filter((r) => r.outcome === 'pending' && r.hash)) {
+        latest().runs.find((r) => r.ruleId === run.ruleId && r.slot === run.slot && r.outcome === 'pending' && r.hash === run.hash);
+      for (let run of latest().runs.filter((r) => r.outcome === 'pending' && r.hash)) {
         if (rbActiveRef.current === `${run.ruleId}|${run.slot}`) continue;
         const hash = run.hash as Hex;
         try {
@@ -520,7 +531,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
             const note = run.note === UNSETTLED_NOTE ? undefined : run.note;
             const now = runWith(run, hash);
             const late = run.swaps?.find((s) => s.hashes.includes(hash))?.late;
-            addRun({ ...now, note, ...(!late && readStore().rules.some((r) => r.id === run.ruleId && isRebalance(r)) && !note ? { note: 'settled from its first swap after the page closed; check your wallet for what else was bought' } : {}) });
+            addRun({ ...now, note, ...(!late && latest().rules.some((r) => r.id === run.ruleId && isRebalance(r)) && !note ? { note: 'settled from its first swap after the page closed; check your wallet for what else was bought' } : {}) });
           }
           else notSent(run, hash);
           continue;
@@ -557,12 +568,12 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   }, [publicClient, pendingKey, addRun, notSent, now, account]);
 
   const setPaused = (id: string, paused: boolean) => {
-    const s = readStore();
+    const s = latest();
     save(s.rules.map((r) => (r.id === id ? { ...r, paused } : r)), s.runs);
   };
 
   const remove = (id: string) => {
-    const s = readStore();
+    const s = latest();
     save(s.rules.filter((r) => r.id !== id), s.runs);
     setConfirmDelete(null);
     if (check?.ruleId === id) setCheck(null);
@@ -570,7 +581,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   };
 
   const doExport = () => {
-    const s = readStore();
+    const s = latest();
     const blob = new Blob([JSON.stringify(exportFile(s.rules, s.runs, Date.now()), null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -584,7 +595,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   const doImport = async (file: File | undefined) => {
     if (!file) return;
     if (file.size > 512_000) return setBackupNote('That file is too big to be a rules export.');
-    const result = importFile(await file.text(), readStore(), known);
+    const result = importFile(await file.text(), latest(), known);
     if (fileRef.current) fileRef.current.value = '';
     if (typeof result === 'string') return setBackupNote(result);
     save(result.rules, result.runs);
@@ -659,6 +670,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
               const st = states.get(rule.id);
               if (st?.kind !== 'due') return null;
               const stock = getStock(rule.symbol);
+              const open = oldTab.has(`${rule.id}|${st.slot}`);
               return (
                 <li key={rule.id} className="plan-leg">
                   <div className="plan-leg-head">
@@ -671,11 +683,17 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                       </span>
                     </div>
                   </div>
+                  {open && (
+                    <p className="geo-note">
+                      Your wallet may still have this run&apos;s buy open from another tab or from before this page was reloaded. Sign or decline it there. This run
+                      waits up to 25 minutes for it, so it isn&apos;t bought twice. If that page is gone, you&apos;ll be asked here afterwards what happened.
+                    </p>
+                  )}
                   <div className="basket-row">
                     {isRebalance(rule) && !account ? (
                       <WalletConnectButton />
                     ) : (
-                      <button type="button" className="btn" disabled={checking !== null || runBusy} onClick={() => runCheck(rule)}>
+                      <button type="button" className="btn" disabled={checking !== null || runBusy || open} onClick={() => runCheck(rule)}>
                         {checking === rule.id ? 'Checking…' : check?.ruleId === rule.id || rbCheck?.ruleId === rule.id ? 'Check again' : 'Check this run'}
                       </button>
                     )}

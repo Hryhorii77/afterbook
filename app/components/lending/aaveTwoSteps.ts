@@ -10,13 +10,14 @@ import { encodeFunctionData, erc20Abi, type PublicClient } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { AAVE_MAG7_SPOKE, SPOKE_ABI } from '@/lib/lending/aaveBorrow';
 import { AfterSigningError, LeftPageError, leftAaveText, nothingOpen, openInWallet, stopReason } from '@/lib/swap/leftPage';
+import type { Asked } from '@/lib/wallet/walletAsk';
 import { ACCOUNT_CHANGED } from '../swap/useSwapWallet';
 import { waitOk } from '../swap/waitOk';
 
 type Hash = `0x${string}`;
 
 export async function sendAaveTwoSteps(opts: {
-  wallet: { hasLeft: () => boolean; mustBeOnScreen: (said?: string, ...parts: string[]) => void; mustBeSameAccount: () => void };
+  wallet: { hasLeft: () => boolean; mustBeOnScreen: (said?: string, asked?: Asked) => void; mustBeSameAccount: () => void };
   client: PublicClient | undefined;
   address: Hash | undefined;
   /** wagmi's writeContractAsync. */
@@ -45,7 +46,7 @@ export async function sendAaveTwoSteps(opts: {
   try {
     if (approval) {
       opts.setBusy(`approve-${approval.symbol}`);
-      wallet.mustBeOnScreen(undefined, approval.token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [AAVE_MAG7_SPOKE, approval.amount] }));
+      wallet.mustBeOnScreen(undefined, { kind: 'tx', to: approval.token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [AAVE_MAG7_SPOKE, approval.amount] }) });
       wallet.mustBeSameAccount();
       const hash = await send({ address: approval.token, abi: erc20Abi, functionName: 'approve', args: [AAVE_MAG7_SPOKE, approval.amount], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX });
       approved = 'sent';
@@ -62,7 +63,7 @@ export async function sendAaveTwoSteps(opts: {
       }
     }
     opts.setBusy('sign');
-    wallet.mustBeOnScreen(undefined, encodeFunctionData({ abi: SPOKE_ABI, ...opts.call } as Parameters<typeof encodeFunctionData>[0]));
+    wallet.mustBeOnScreen(undefined, { kind: 'tx', to: AAVE_MAG7_SPOKE, data: encodeFunctionData({ abi: SPOKE_ABI, ...opts.call } as Parameters<typeof encodeFunctionData>[0]) });
     wallet.mustBeSameAccount();
     const hash = await send({ address: AAVE_MAG7_SPOKE, abi: SPOKE_ABI, chainId: base.id, ...opts.call, dataSuffix: BUILDER_CODE_SUFFIX });
     sent = true;
