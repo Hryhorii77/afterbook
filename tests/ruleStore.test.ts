@@ -205,6 +205,20 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     failing(null);
     expect(readStore().rules).toHaveLength(1);
   });
+  it('never loses an old request that gets too old in the middle of a look', () => {
+    const at = 1_000_000;
+    localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at, run: { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 } }]));
+    let now = at + 25 * 60_000 - 1;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now++);
+    try {
+      holdAsked();
+      expect(readStore().runs.length + JSON.parse(localStorage.getItem('afterbook-open-requests') ?? '[]').length).toBe(1);
+      holdAsked();
+      expect(readStore().runs).toMatchObject([{ outcome: 'pending', usd: 25 }]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it('holds an old request skipped while it could still be signed', () => {
     const MIN = 60_000;
     localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at: 5, run: { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 } }]));
