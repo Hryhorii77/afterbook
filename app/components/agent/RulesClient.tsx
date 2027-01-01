@@ -110,6 +110,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   /** The browser can't keep what this page writes: no run is offered then. */
   const [problem, setProblem] = useState<ReturnType<typeof storeProblem>>(null);
   const rereadRef = useRef(() => {});
+  const [startFailed, setStartFailed] = useState(false);
 
   // The form
   // Defaults skip new listings held out of automatic picks (AUTO_PICK_HOLD); the dropdowns still list every stock.
@@ -216,13 +217,14 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
       const s = readStore();
       if (join) run = join(s.runs.find((r) => r.ruleId === run.ruleId && r.slot === run.slot), run);
       const others = s.runs.filter((r) => !(r.ruleId === run.ruleId && r.slot === run.slot));
-      save(s.rules, cleanRuns([run, ...others], liveIds(s.rules)));
+      return save(s.rules, cleanRuns([run, ...others], liveIds(s.rules)));
     },
     [save],
   );
 
   const states = useMemo(() => new Map(rules.map((r) => [r.id, today ? ruleState(r, runs, today) : null])), [rules, runs, today]);
-  const due = rules.filter((r) => states.get(r.id)?.kind === 'due');
+  // Not while the past buys can't be read: one bought already would be listed.
+  const due = problem === 'damaged' ? [] : rules.filter((r) => states.get(r.id)?.kind === 'due');
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -424,6 +426,9 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   };
 
   const skip = (rule: Rule, slot: string) => {
+    // Its buy can still be signed: a skip now would leave that buy out of the history and the cap.
+    const open = openInOldTab();
+    if (open.has(`${rule.id}|${slot}`)) return setOldTab(open);
     const decided = check?.ruleId === rule.id && check.leg.verdict !== 'buy' ? (check.leg.decidedBy ?? check.leg.reasons[0]) : undefined;
     const rbDecided = rbCheck?.ruleId === rule.id && !rbCheck.plan.picks ? rbCheck.plan.shortfall : null;
     const why = decided ?? rbDecided;
@@ -488,6 +493,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     const mine = () => readStore().runs.find((r) => r.ruleId === ruleId && r.slot === slot);
     const run = mine();
     if (run && waitsFor(run, hash)) notSent(run, hash);
+    // The browser refused to save that: tried again with the next look at the chain.
+    if (waitsFor(mine(), hash)) return 'This browser couldn’t save that, so the run still shows as waiting for now.';
     return mine() ? 'An earlier swap you signed late counts as this run’s buy.' : 'Nothing was bought. The run is due again; check it again to retry.';
   };
   const reverted = (rule: Rule, slot: string) => (hash: Hex) => {
@@ -596,7 +603,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
     a.download = `afterbook-rules-${localDayKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setBackupNote(`Saved ${s.rules.length} ${s.rules.length === 1 ? 'rule' : 'rules'} and ${s.runs.length} past ${s.runs.length === 1 ? 'run' : 'runs'} to a file.`);
+    setBackupNote(`Saved ${s.rules.length} ${s.rules.length === 1 ? 'rule' : 'rules'} and ${s.runs.length} past ${s.runs.length === 1 ? 'run' : 'runs'} to a file.${problem === 'damaged' ? ' The damaged part isn’t in it.' : ''}`);
   };
 
   const doImport = async (file: File | undefined) => {
@@ -667,7 +674,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
       {problem === 'damaged' && (
         <>
           <p className="geo-note geo-note-blocked">
-            The rules or past buys saved in this browser are damaged and can’t be read, so no run can be bought. You can start over without the damaged part.
+            The rules or past buys saved in this browser are damaged and can’t be read, so no run can be bought. Export below saves the part
+            that can still be read. You can start over without the damaged part.
             A run you already bought may then show as due again: check your wallet first.
           </p>
           <div className="basket-row">
@@ -676,17 +684,18 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
               className="btn btn-secondary"
               disabled={runBusy}
               onClick={() => {
-                startOver();
+                setStartFailed(!startOver());
                 rereadRef.current();
               }}
             >
               Start over
             </button>
           </div>
+          {startFailed && <p className="geo-note">This browser refused that. Clear the site’s data in the browser’s settings to start over.</p>}
         </>
       )}
 
-      {loaded && (due.length > 0 || (check && checkedRule) || (rbCheck && rbRule) || justBought) && (
+      {loaded && (due.length > 0 || (check && checkedRule) || (rbCheck && rbRule) || justBought || revertNote) && (
         <section className="panel rules-due" aria-live="polite">
           <h2>Due now</h2>
           {justBought && (
@@ -720,7 +729,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                   {open && (
                     <p className="geo-note">
                       Your wallet may still have this run&apos;s buy open from another tab or from before this page was reloaded. Sign or decline it there. This run
-                      waits up to 25 minutes for it, so it isn&apos;t bought twice. If that page is gone, you&apos;ll be asked here afterwards what happened.
+                      waits up to 25 minutes for it, so it isn&apos;t bought twice. Only then can it be skipped. If that page is gone, you&apos;ll be asked here afterwards what happened.
                     </p>
                   )}
                   <div className="basket-row">
@@ -731,7 +740,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
                         {checking === rule.id ? 'Checking…' : check?.ruleId === rule.id || rbCheck?.ruleId === rule.id ? 'Check again' : 'Check this run'}
                       </button>
                     )}
-                    <button type="button" className="btn btn-secondary" disabled={runBusy} onClick={() => skip(rule, st.slot)}>
+                    <button type="button" className="btn btn-secondary" disabled={runBusy || open} onClick={() => skip(rule, st.slot)}>
                       Skip this run
                     </button>
                   </div>
@@ -1186,7 +1195,7 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
           rule with the same id is replaced.
         </p>
         <div className="basket-row">
-          <button type="button" className="btn btn-secondary" disabled={!loaded} onClick={doExport}>
+          <button type="button" className="btn btn-secondary" disabled={!loaded || (problem !== null && !rules.length && !runs.length)} onClick={doExport}>
             Export
           </button>
           <button type="button" className="btn btn-secondary" disabled={!loaded || runBusy} onClick={() => fileRef.current?.click()}>

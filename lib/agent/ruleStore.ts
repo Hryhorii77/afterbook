@@ -1,6 +1,6 @@
 // Where /rules keeps its rules and runs: this browser only (owner choice, 2026-11-11).
 import { getStock } from '@/lib/stocks/tokens';
-import { addHeldSwap, cleanRules, cleanRuns, runSymbol, type Rule, type RuleRun } from './rules';
+import { addHeldSwap, cleanRules, cleanRuns, joinRuns, runSymbol, type Rule, type RuleRun } from './rules';
 
 export const RULES_KEY = 'afterbook-rules';
 export const RUNS_KEY = 'afterbook-rule-runs';
@@ -12,11 +12,12 @@ interface Store {
   rules: Rule[];
   runs: RuleRun[];
 }
-const listIn = (key: string): unknown[] => {
-  const list = JSON.parse(localStorage.getItem(key) ?? '[]') as unknown;
+const listOf = (text: string | null): unknown[] => {
+  const list = JSON.parse(text ?? '[]') as unknown;
   if (!Array.isArray(list)) throw new Error('not a list');
   return list;
 };
+const listIn = (key: string) => listOf(localStorage.getItem(key));
 /** null when the browser couldn't read them or what it has is broken: that is not "no rules" or "no buys", and nothing may be saved
  *  over them then. */
 export function readSaved(): Store | null {
@@ -32,6 +33,9 @@ export function readSaved(): Store | null {
  *  'damaged': what is saved can be read and makes no sense, which only the person can end (startOver). */
 export function storeProblem(): 'blocked' | 'damaged' | null {
   try {
+    // First: also when there is no room, starting over is the way out.
+    const texts = [RULES_KEY, RUNS_KEY].map((key) => localStorage.getItem(key));
+    if (texts.some((text) => !readable(() => listOf(text)))) return 'damaged';
     for (const store of [localStorage, sessionStorage]) {
       store.setItem(PROBE_KEY, 'x'.repeat(4_000)); // room for a run and its note
       store.removeItem(PROBE_KEY);
@@ -44,53 +48,86 @@ export function storeProblem(): 'blocked' | 'damaged' | null {
   return unsaved.length ? 'blocked' : null; // room for a little isn't room for these
 }
 const PROBE_KEY = 'afterbook-rules-probe';
-/** Sets damaged rules or runs aside under another name and starts without them. */
-export function startOver() {
+/** Takes damaged rules or runs away, keeping a copy under another name when there is room. False when the browser refused. */
+export function startOver(): boolean {
   for (const key of [RULES_KEY, RUNS_KEY]) {
     try {
-      listIn(key);
-    } catch {
+      const text = localStorage.getItem(key); // one that only can't be read throws here, and stays
+      if (readable(() => listOf(text))) continue;
+      localStorage.removeItem(key);
       try {
-        localStorage.setItem(`${key}-damaged`, localStorage.getItem(key) ?? '');
-        localStorage.removeItem(key);
+        localStorage.setItem(`${key}-damaged`, text ?? '');
       } catch {
-        // Blocked: storeProblem still says so.
+        // No room for the copy: without it, or the page would stay locked for good.
       }
+    } catch {
+      return false;
     }
+  }
+  return storeProblem() !== 'damaged';
+}
+function readable(read: () => unknown[]): unknown[] | null {
+  try {
+    return read();
+  } catch {
+    return null;
   }
 }
 
-/** Runs the browser refused to save although it could a moment earlier: laid over the saved ones until a later try works. */
-let unsaved: RuleRun[] = [];
-/** The last rules and runs known, for when they can't be read. */
+/** Runs the browser refused to save although it could a moment earlier, each with the saved one it was made from: laid over the saved
+ *  ones until a later try works. */
+let unsaved: { run: RuleRun; base?: RuleRun }[] = [];
+/** The last saved rules and runs seen, for when they can't be read. */
 let last: Store = { rules: [], runs: [] };
 /** Ends the notes of requests that were answered while their run wasn't saved yet. */
 let notesToEnd: (() => void)[] = [];
 const sameRun = (a: RuleRun) => (b: RuleRun) => a.ruleId === b.ruleId && a.slot === b.slot;
 
+/** As saved. When only one of the lists can be read, that one is still shown (and exported); nothing is saved then (readSaved). */
+function savedNow(): Store {
+  const all = readSaved();
+  if (all) return (last = all);
+  const list = readable(() => listIn(RULES_KEY));
+  const rules = list ? cleanRules(list, known) : last.rules;
+  const runs = readable(() => listIn(RUNS_KEY));
+  return (last = { rules, runs: runs ? cleanRuns(runs, liveIds(rules)) : last.runs });
+}
+
 /** The rules and runs now: another tab may have changed the saved ones. */
 export function readStore(): Store {
-  const { rules, runs } = readSaved() ?? last;
-  return (last = unsaved.length ? { rules, runs: cleanRuns([...unsaved, ...runs.filter((r) => !unsaved.some(sameRun(r)))], liveIds(rules)) } : { rules, runs });
+  const { rules, runs } = savedNow();
+  if (!unsaved.length) return { rules, runs };
+  const mine = unsaved.map(({ run, base }) => joinRuns(run, runs.find(sameRun(run)), base));
+  return { rules, runs: cleanRuns([...mine, ...runs.filter((r) => !mine.some(sameRun(r)))], liveIds(rules)) };
 }
 
 /** Saves. When the browser refuses (false), a changed rule is not taken: it would be gone on the next visit. A changed run is kept for
- *  retrySave, as it can be a buy; not one from a file (`imported`), which the person can import again. */
+ *  retrySave, as it can be a buy; not one from a file (`imported`), which the person can import again. `runs` is made from readStore. */
 export function saveStore(rules: Rule[], runs: RuleRun[], imported = false): boolean {
-  const before = readStore();
-  if (readSaved() !== null && writeStore(rules, runs)) {
+  const ok = readSaved() !== null && writeStore(rules, runs);
+  if (ok) {
     unsaved = [];
     last = { rules, runs };
-    notesToEnd.splice(0).forEach((end) => end());
-    return true;
+  } else if (!imported) {
+    const saved = savedNow().runs;
+    unsaved = runs.map((run) => ({ run, base: saved.find(sameRun(run)) })).filter(({ run, base }) => JSON.stringify(run) !== JSON.stringify(base));
   }
-  if (!imported) unsaved = runs.filter((r) => unsaved.some(sameRun(r)) || !before.runs.some((b) => JSON.stringify(b) === JSON.stringify(r)));
-  return false;
+  endNotes();
+  return ok;
 }
+/** Tries again what couldn't be saved. */
 export function retrySave() {
-  if (!unsaved.length) return;
-  const { rules, runs } = readStore();
-  saveStore(rules, runs);
+  if (unsaved.length) {
+    const { rules, runs } = readStore();
+    saveStore(rules, runs);
+  } else if (notesToEnd.length && !storeProblem()) endNotes();
+}
+/** Once every run is saved, or dropped since. */
+function endNotes() {
+  if (unsaved.length) return;
+  for (const end of notesToEnd) end();
+  // One that could not be taken away just now is tried again.
+  if (!storeProblem()) notesToEnd = [];
 }
 
 /** Both or neither. False when the browser refused to save (private window, storage blocked or full). */
@@ -195,10 +232,10 @@ const oldNotes = (rules: Rule[], runs: RuleRun[]): AskedRun[] =>
     const { at = 0, run } = old;
     const rule = rules.find((r) => r.id === run?.ruleId);
     if (!rule || !run?.slot || !(Number(run.usd) > 0) || !isBuy(old) || stillWaited(old)) return [];
-    // Skipped by the person since; or a later stock of a basket, which is in the run's planned total already. One asked before the run
+    // Skipped by the person once it had expired; or a later stock of a basket, which is in the run's planned total already. One asked before the run
     // was written down (at its first swap) is an earlier try, and not in it.
     const was = runs.find((r) => r.ruleId === rule.id && r.slot === run.slot);
-    return was?.outcome === 'skipped' || (was?.whole && at >= was.at) ? [] : [{ ruleId: rule.id, symbol: runSymbol(rule), slot: run.slot, at, usd: Math.round(Number(run.usd) * 100) / 100 }];
+    return (was?.outcome === 'skipped' && was.at - at >= OLD_OPEN_MS) || (was?.whole && at >= was.at) ? [] : [{ ruleId: rule.id, symbol: runSymbol(rule), slot: run.slot, at, usd: Math.round(Number(run.usd) * 100) / 100 }];
   });
 
 /** The runs (`ruleId|slot`) whose buy a tab from before PR #365 may still have open in the wallet. */

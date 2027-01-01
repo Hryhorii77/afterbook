@@ -48,14 +48,14 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     const old = (r: object) => ({ id: 1, account: '0x1', at: 5, ...r });
     const run = { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 };
     const list = [old({ run }), old({ run, approval: true }), old({ run, went: true }), old({}), old({ run: { ...run, ruleId: 'gone' } }), old({ run: { ...run, slot: '2026-12-25' } })];
-    saveStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2026-12-25', at: 1, outcome: 'skipped' }]);
+    saveStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2026-12-25', at: 30 * 60_000, outcome: 'skipped' }]);
     localStorage.setItem('afterbook-open-requests', JSON.stringify(list));
     holdAsked();
     holdAsked();
     const { runs } = readStore();
     expect(runs).toHaveLength(2);
-    expect(runs[0]).toMatchObject({ slot: '2027-01-01', outcome: 'pending', usd: 25 });
-    expect(runs[1].outcome).toBe('skipped');
+    expect(runs[1]).toMatchObject({ slot: '2027-01-01', outcome: 'pending', usd: 25 });
+    expect(runs[0].outcome).toBe('skipped');
     expect(localStorage.getItem('afterbook-open-requests')).toBeNull();
     localStorage.setItem('afterbook-open-requests', '{broken');
     expect(() => holdAsked()).not.toThrow();
@@ -129,6 +129,89 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     holdAsked();
     expect(readStore().runs).toMatchObject([sent]);
     expect(readStore().runs[0].swaps).toBeUndefined(); // once
+  });
+  it('keeps both buys when another tab bought the run that this one could not save', () => {
+    const mine = { ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 9, outcome: 'pending' as const, usd: 25, hash: HASH };
+    const theirs = { ...mine, at: 20, outcome: 'bought' as const, usd: 20, hash: HASH.replace('a', 'b') };
+    failing('setItem');
+    saveStore([rule], [mine]);
+    saved.setItem('afterbook-rule-runs', JSON.stringify([theirs]));
+    retrySave(); // refused again: still each once
+    retrySave();
+    failing(null);
+    retrySave();
+    expect(JSON.parse(saved.getItem('afterbook-rule-runs')!)).toMatchObject([{ outcome: 'pending', usd: 45, hash: HASH }]);
+    // A newer state of the same swap is not another buy.
+    failing('setItem');
+    const [both] = readStore().runs;
+    saveStore([rule], [finishRun(both, { ...mine, outcome: 'bought' })]);
+    failing(null);
+    retrySave();
+    expect(readStore().runs).toMatchObject([{ outcome: 'bought', usd: 45 }]);
+    // Nor does a skip cover a buy.
+    failing('setItem');
+    saveStore([rule], [...readStore().runs, { ...mine, slot: '2027-01-08', outcome: 'skipped' }]);
+    saved.setItem('afterbook-rule-runs', JSON.stringify([{ ...theirs, slot: '2027-01-08' }]));
+    failing(null);
+    retrySave();
+    expect(readStore().runs).toMatchObject([{ slot: '2027-01-08', outcome: 'bought', usd: 20 }]);
+  });
+  it('keeps another tab’s swap when this tab’s own one is mined under another hash', () => {
+    const mine = { ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 9, outcome: 'pending' as const, usd: 25, hash: HASH };
+    const theirs = HASH.replace('a', 'b');
+    failing('setItem');
+    saveStore([rule], [mine]);
+    saved.setItem('afterbook-rule-runs', JSON.stringify([{ ...mine, usd: 20, hash: theirs }]));
+    failing(null);
+    retrySave();
+    const done = finishRun(readStore().runs[0], { ...mine, outcome: 'bought', hash: HASH.replace('a', 'c') });
+    expect(done).toMatchObject({ outcome: 'pending', usd: 45, hash: theirs });
+  });
+  it('says damaged also without room, and leaves out a run of a day that does not exist', () => {
+    saved.setItem('afterbook-rule-runs', JSON.stringify([{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-13-01', at: 9, outcome: 'bought', usd: 25, hash: HASH }]));
+    expect(readStore()).toMatchObject({ rules: [{ id: 'rule_1' }], runs: [] });
+    expect(storeProblem()).toBeNull();
+    saved.setItem('afterbook-rule-runs', '[{"ruleId":');
+    failing('setItem');
+    expect(storeProblem()).toBe('damaged');
+    expect(startOver()).toBe(true);
+    expect(storeProblem()).toBe('blocked');
+  });
+  it('forgets the request of a swap that failed while it could not be saved', async () => {
+    const over = noteAsked(asked);
+    failing('setItem');
+    saveStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', at: 9, outcome: 'pending', usd: 25, hash: HASH }]);
+    over();
+    saveStore([rule], []); // it reverted
+    failing(null);
+    retrySave();
+    await reload();
+    holdAsked();
+    expect(readStore().runs).toEqual([]);
+  });
+  it('shows the rules when only the past buys are damaged, and starts over without room for a copy', () => {
+    localStorage.setItem('afterbook-rule-runs', '[{"ruleId":');
+    expect(readStore()).toMatchObject({ rules: [{ id: 'rule_1' }], runs: [] });
+    vi.stubGlobal('localStorage', { ...saved, setItem: (k: string, v: string) => {
+      if (k.endsWith('-damaged')) throw new Error('full');
+      saved.setItem(k, v);
+    } });
+    expect(startOver()).toBe(true);
+    expect(storeProblem()).toBeNull();
+    expect(readStore().rules).toHaveLength(1);
+    // Rules that only can't be read are not damaged.
+    failing('getItem');
+    expect(startOver()).toBe(false);
+    failing(null);
+    expect(readStore().rules).toHaveLength(1);
+  });
+  it('holds an old request skipped while it could still be signed', () => {
+    const MIN = 60_000;
+    localStorage.setItem('afterbook-open-requests', JSON.stringify([{ id: 1, account: '0x1', at: 5, run: { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 } }]));
+    const skip = { ruleId: 'rule_1', symbol: 'NVDAc', slot: '2027-01-01', outcome: 'skipped' as const };
+    saveStore([rule], [{ ...skip, at: 10 * MIN }]);
+    holdAsked();
+    expect(readStore().runs).toMatchObject([{ outcome: 'pending', usd: 25 }]);
   });
   it('saves an imported file whole or not at all, and offers no run while a sent one has no room', () => {
     const run = (ruleId: string) => ({ ruleId, symbol: 'NVDAc', slot: '2027-01-01', at: 9, outcome: 'bought' as const, usd: 25, hash: HASH });
