@@ -432,8 +432,8 @@ export function RulesClient({ initialTape, geo }: { initialTape: TapeResult; geo
   // One buy per run. The run is saved as pending the moment the wallet sends the swap (a closed tab then
   // can't make it look due again), becomes bought once mined, and the check closes so it can't be bought
   // twice; a mined revert puts the run back to due.
-  const asked = (rule: Rule, slot: string) => (paid: number) =>
-    noteAsked({ ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), usd: Math.round(paid * 100) / 100 });
+  const asked = (rule: Rule, slot: string) => (paid: number, later = false) =>
+    noteAsked({ ruleId: rule.id, symbol: runSymbol(rule), slot, at: Date.now(), usd: Math.round(paid * 100) / 100, ...(later ? { later: true as const } : {}) });
   const sent = (rule: Rule, slot: string) => (paid: number, hash: Hex | null, late?: boolean) => {
     addRun({ ruleId: rule.id, symbol: rule.symbol, slot, at: Date.now(), outcome: 'pending', usd: Math.round(paid * 100) / 100, ...(hash ? { hash } : {}) }, late ? addLateSwap : addNewSwap);
   };

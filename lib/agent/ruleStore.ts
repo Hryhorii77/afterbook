@@ -32,7 +32,8 @@ export function writeStore(rules: Rule[], runs: RuleRun[]): boolean {
  *  (iPhones reload a page left for the wallet), and another tab never takes a request still open here for a lost one. The limit of that:
  *  once the tab is closed, or in another one, the run is due again although the wallet can still sign the request. */
 const ASKED_KEY = 'afterbook-rule-asked';
-type AskedRun = Pick<RuleRun, 'ruleId' | 'symbol' | 'slot' | 'at'> & { usd: number };
+/** `later`: a basket's stock after its first one was sent. Until that run's end is known, its amount has this one in it already. */
+type AskedRun = Pick<RuleRun, 'ruleId' | 'symbol' | 'slot' | 'at'> & { usd: number; later?: true };
 type Note = AskedRun & { id: string };
 
 function notes(): Note[] {
@@ -73,8 +74,9 @@ export function holdAsked() {
   if (!lost.length) return;
   const { rules, runs } = readStore();
   let next = runs;
-  for (const { id: _id, ...run } of lost) {
+  for (const { id: _id, later, ...run } of lost) {
     const was = next.find((r) => r.ruleId === run.ruleId && r.slot === run.slot);
+    if (later && was?.whole) continue;
     next = [addHeldSwap(was, { ...run, outcome: 'pending' }), ...next.filter((r) => r !== was)];
   }
   if (writeStore(rules, cleanRuns(next, liveIds(rules)))) keepNotes(notes().filter((n) => stillHere.has(n.id)));

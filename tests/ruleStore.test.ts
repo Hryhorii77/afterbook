@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { addNewSwap, ruleState, runWith, runWithout, spentUsd, type Rule } from '../lib/agent/rules';
+import { addNewSwap, finishRun, ruleState, runWith, runWithout, spentUsd, type Rule } from '../lib/agent/rules';
 
 let { forgetAsked, holdAsked, noteAsked, readStore, writeStore } = await import('../lib/agent/ruleStore');
 /** The page loads again: storage stays, memory doesn't. */
@@ -66,6 +66,22 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     const bought = runWith(run, B);
     expect(bought).toMatchObject({ outcome: 'pending', usd: 50 });
     expect(runWithout(bought, undefined)).toMatchObject({ outcome: 'bought', usd: 25, hash: B });
+  });
+  it('counts a basket’s later stock once: in the planned total while the run’s end is unknown, on its own after it stopped', async () => {
+    const A = `0x${'ab'.repeat(32)}`;
+    const whole = { ...asked, outcome: 'pending' as const, usd: 100, hash: A, hashes: [A], whole: true as const };
+    noteAsked({ ...asked, usd: 50, later: true });
+    writeStore([rule], [whole]);
+    await reload();
+    holdAsked();
+    expect(readStore().runs).toEqual([whole]);
+    noteAsked({ ...asked, usd: 50, later: true });
+    writeStore([rule], [finishRun(whole, { ...asked, outcome: 'bought', usd: 50, hash: A, hashes: [A] })]);
+    await reload();
+    holdAsked();
+    const [run] = readStore().runs;
+    expect(run).toMatchObject({ outcome: 'pending', usd: 100 });
+    expect(runWithout(run, undefined)).toMatchObject({ outcome: 'bought', usd: 50, hash: A });
   });
   it('keeps two requests without a hash apart, and each answer is about one', async () => {
     noteAsked(asked);

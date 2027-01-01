@@ -57,7 +57,7 @@ export function RebalanceRun({
   setEligible: (v: boolean) => void;
   /** 'buy': due and fresh; 'pending': its buy was sent; 'gone': no longer due; 'stale': check again. */
   mode: 'buy' | 'pending' | 'gone' | 'stale';
-  onRunAsked: (usd: number) => () => void;
+  onRunAsked: (usd: number, later: boolean) => () => void;
   onRunSent: (totalUsd: number, hash: Hex) => void;
   onRunDone: (r: { paidUsd: number; hashes: Hex[]; notBought: string[]; late?: { hash: Hex | null; usd: number } }) => void;
   onRunNothing: (firstSwap: Hex) => void;
