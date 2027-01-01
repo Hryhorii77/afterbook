@@ -1,6 +1,6 @@
 // Where /rules keeps its rules and runs: this browser only (owner choice, 2026-11-11).
 import { getStock } from '@/lib/stocks/tokens';
-import { addHeldSwap, cleanRules, cleanRuns, type Rule, type RuleRun } from './rules';
+import { addHeldSwap, cleanRules, cleanRuns, runSymbol, type Rule, type RuleRun } from './rules';
 
 export const RULES_KEY = 'afterbook-rules';
 export const RUNS_KEY = 'afterbook-rule-runs';
@@ -67,19 +67,47 @@ export function noteAsked(run: AskedRun): () => void {
   };
 }
 
+/** Where the site before PR #365 (live until 2027-01-01) kept the requests a wallet had open. Read once: a rule's buy among them is held
+ *  like any other lost one, whatever its age, since it can have been signed with no page left to hear it. Remove after March 2027. */
+const OLD_KEY = 'afterbook-open-requests';
+function forgetOld() {
+  try {
+    localStorage.removeItem(OLD_KEY);
+  } catch {
+    // Blocked storage: nothing was read from it either.
+  }
+}
+function oldNotes(rules: Rule[], runs: RuleRun[]): AskedRun[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(OLD_KEY) ?? '[]') as { at?: number; approval?: true; went?: boolean; run?: { ruleId?: string; slot?: string; usd?: number } }[];
+    return list.flatMap(({ at, approval, went, run }) => {
+      const rule = rules.find((r) => r.id === run?.ruleId);
+      // An approval buys nothing, and one that went through is in the run already.
+      if (!rule || !run?.slot || !(Number(run.usd) > 0) || approval || went) return [];
+      // Skipped by the person since, or a basket's planned total, which nearly always has it in it (the old list can't say; counting it again would be wrong more often).
+      const was = runs.find((r) => r.ruleId === rule.id && r.slot === run.slot);
+      return was?.outcome === 'skipped' || was?.whole ? [] : [{ ruleId: rule.id, symbol: runSymbol(rule), slot: run.slot, at: at ?? 0, usd: Math.round(Number(run.usd) * 100) / 100 }];
+    });
+  } catch {
+    return []; // Not ours, or blocked storage.
+  }
+}
+
 /** After a reload: a run whose request was open or cancelled is held until the person says what became of it, so it can't be bought
  *  twice. One bought on a later try too: the first request can have been signed as well, and then counts toward the cap. */
 export function holdAsked() {
-  const lost = notes().filter((n) => !stillHere.has(n.id));
-  if (!lost.length) return;
   const { rules, runs } = readStore();
+  const lost: (AskedRun & { id?: string })[] = [...oldNotes(rules, runs), ...notes().filter((n) => !stillHere.has(n.id))];
+  if (!lost.length) return forgetOld();
   let next = runs;
   for (const { id: _id, later, ...run } of lost) {
     const was = next.find((r) => r.ruleId === run.ruleId && r.slot === run.slot);
     if (later && was?.whole) continue;
     next = [addHeldSwap(was, { ...run, outcome: 'pending' }), ...next.filter((r) => r !== was)];
   }
-  if (writeStore(rules, cleanRuns(next, liveIds(rules)))) keepNotes(notes().filter((n) => stillHere.has(n.id)));
+  if (!writeStore(rules, cleanRuns(next, liveIds(rules)))) return;
+  forgetOld();
+  keepNotes(notes().filter((n) => stillHere.has(n.id)));
 }
 
 /** The person skipped the run after its request had expired: nothing to hold. */

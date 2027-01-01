@@ -43,6 +43,22 @@ describe('a rule’s buy the wallet had when the page was reloaded', () => {
     holdAsked();
     expect(readStore().runs).toEqual([]);
   });
+  it('holds a buy the site before PR #365 left open, once, and nothing else from there', async () => {
+    const old = (r: object) => ({ id: 1, account: '0x1', at: 5, ...r });
+    const run = { ruleId: 'rule_1', slot: '2027-01-01', usd: 25 };
+    const list = [old({ run }), old({ run, approval: true }), old({ run, went: true }), old({}), old({ run: { ...run, ruleId: 'gone' } }), old({ run: { ...run, slot: '2026-12-25' } })];
+    writeStore([rule], [{ ruleId: 'rule_1', symbol: 'NVDAc', slot: '2026-12-25', at: 1, outcome: 'skipped' }]);
+    localStorage.setItem('afterbook-open-requests', JSON.stringify(list));
+    holdAsked();
+    holdAsked();
+    const { runs } = readStore();
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toMatchObject({ slot: '2027-01-01', outcome: 'pending', usd: 25 });
+    expect(runs[1].outcome).toBe('skipped');
+    expect(localStorage.getItem('afterbook-open-requests')).toBeNull();
+    localStorage.setItem('afterbook-open-requests', '{broken');
+    expect(() => holdAsked()).not.toThrow();
+  });
   it('keeps one request’s note when another one ends, of the same run or another rule’s', async () => {
     noteAsked(asked); // expired in the wallet, so it can still be signed
     noteAsked({ ...asked, at: 6 })();

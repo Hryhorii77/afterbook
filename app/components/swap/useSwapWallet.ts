@@ -31,7 +31,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAccount, useCapabilities, useConfig, usePublicClient, useReadContract, useSendCalls, useSendTransaction, useSwitchChain, useWriteContract } from 'wagmi';
 import { getAccount, getPublicClient, waitForCallsStatus } from 'wagmi/actions';
 import { base } from 'wagmi/chains';
-import { concat, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
+import { concat, encodeFunctionData, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { isEthBuy, KYBER_ROUTER, swapPaysAccount, swapValueOf, type SwapQuote, type SwapTx } from '@/lib/swap/swap';
 import { CARD_MAX_AGE_MS, ETH_CARD_MAX_AGE_MS, NATIVE_ETH, readEthUsd } from '@/lib/swap/ethPay';
@@ -141,9 +141,10 @@ export function useOnScreen(text = LEFT_PAGE, href?: string) {
     };
   }, []);
   const hasLeft = () => !onScreen.current;
-  const mustBeOnScreen = (said = text) => {
+  /** `parts`: what is in the request about to be made, so that no other panel's is taken for it (walletAsk.claim). */
+  const mustBeOnScreen = (said = text, ...parts: string[]) => {
     if (hasLeft()) throw new LeftPageError(said, href);
-    walletAsk.claim(onScreen);
+    walletAsk.claim(onScreen, 'other', parts);
   };
   /** The same before a network switch. */
   const maySwitch = () => {
@@ -217,7 +218,7 @@ export function useSwapWallet() {
   /** Approves exactly `amount` of `token` for the router and waits for it to be mined.
    *  `onSigned` runs once the wallet has sent it (the router may spend from then on). */
   const approveExact = async (token: `0x${string}`, amount: bigint, revertedMessage: string, onSigned?: () => void) => {
-    mustBeOnScreen();
+    mustBeOnScreen(undefined, token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [KYBER_ROUTER, amount] }));
     mustBeSameAccount();
     const hash = await writeContractAsync({
       address: token,
@@ -295,7 +296,7 @@ export function useSwapWallet() {
     // Exactly the ETH a buy paid with ETH spends (checked against its calldata), else none.
     const value = swapValueOf(tx);
     const gas = await swapGas(tx.to, data, approvalBlock, routeGasOf(tx.quote.routeGas), value);
-    mustBeOnScreen();
+    mustBeOnScreen(undefined, data);
     mustPayAccount(tx);
     // A meme bought with USDC never comes into the wallet's list of trades.
     const unlisted = !!tx.quote.meme && getAddress(tx.tokenIn) === getAddress(USDC.address);
@@ -381,7 +382,7 @@ export function useSwapWallet() {
     // `dataSuffix` capability, which a smart account appends to its whole operation: that is where Base's
     // attribution reads it for Base Account (docs.base.org, builder codes for app developers). Optional, so
     // a wallet without the capability still sends the batch.
-    mustBeOnScreen();
+    mustBeOnScreen(undefined, ...calls.map((c) => c.data));
     mustBeSameAccount();
     const { id } = await sendCallsAsync({
       calls,

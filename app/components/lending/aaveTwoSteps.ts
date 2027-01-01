@@ -6,7 +6,7 @@
 // Nothing new is asked of the wallet once the panel is gone (lib/swap/leftPage.ts) or the wallet switched to another account
 // (every call acts for the account it was built for): both checks sit right before each call.
 import { base } from 'wagmi/chains';
-import { erc20Abi, type PublicClient } from 'viem';
+import { encodeFunctionData, erc20Abi, type PublicClient } from 'viem';
 import { BUILDER_CODE_SUFFIX } from '@/lib/wallet/builderCode';
 import { AAVE_MAG7_SPOKE, SPOKE_ABI } from '@/lib/lending/aaveBorrow';
 import { AfterSigningError, LeftPageError, leftAaveText, nothingOpen, openInWallet, stopReason } from '@/lib/swap/leftPage';
@@ -16,7 +16,7 @@ import { waitOk } from '../swap/waitOk';
 type Hash = `0x${string}`;
 
 export async function sendAaveTwoSteps(opts: {
-  wallet: { hasLeft: () => boolean; mustBeOnScreen: () => void; mustBeSameAccount: () => void };
+  wallet: { hasLeft: () => boolean; mustBeOnScreen: (said?: string, ...parts: string[]) => void; mustBeSameAccount: () => void };
   client: PublicClient | undefined;
   address: Hash | undefined;
   /** wagmi's writeContractAsync. */
@@ -45,7 +45,7 @@ export async function sendAaveTwoSteps(opts: {
   try {
     if (approval) {
       opts.setBusy(`approve-${approval.symbol}`);
-      wallet.mustBeOnScreen();
+      wallet.mustBeOnScreen(undefined, approval.token, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [AAVE_MAG7_SPOKE, approval.amount] }));
       wallet.mustBeSameAccount();
       const hash = await send({ address: approval.token, abi: erc20Abi, functionName: 'approve', args: [AAVE_MAG7_SPOKE, approval.amount], chainId: base.id, dataSuffix: BUILDER_CODE_SUFFIX });
       approved = 'sent';
@@ -62,7 +62,7 @@ export async function sendAaveTwoSteps(opts: {
       }
     }
     opts.setBusy('sign');
-    wallet.mustBeOnScreen();
+    wallet.mustBeOnScreen(undefined, encodeFunctionData({ abi: SPOKE_ABI, ...opts.call } as Parameters<typeof encodeFunctionData>[0]));
     wallet.mustBeSameAccount();
     const hash = await send({ address: AAVE_MAG7_SPOKE, abi: SPOKE_ABI, chainId: base.id, ...opts.call, dataSuffix: BUILDER_CODE_SUFFIX });
     sent = true;

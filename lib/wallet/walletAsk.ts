@@ -132,6 +132,14 @@ export function createWalletAsk(page: AskPage) {
   const seen = new WeakSet<WcProvider>();
   /** Who asks next, kept apart for a network switch: the header can ask for one between a panel's claim and its trade reaching us. */
   const owner: Record<'switch' | 'other', unknown> = { switch: null, other: null };
+  /** The latest requests announced with what is in them (`claim`'s parts). One reaches us a moment after its claim, and another panel
+   *  can have claimed by then: whose it is goes by its contents first, and only then by who asked last. */
+  const announced: { by: unknown; parts: string[] }[] = [];
+  const ownerOf = (method: string, params: unknown): unknown => {
+    if (/EthereumChain$/.test(method)) return owner.switch;
+    const text = JSON.stringify(params ?? '', (_, v) => (typeof v === 'bigint' ? String(v) : v)).toLowerCase().replaceAll('\\', '');
+    return (announced.findLast((a) => a.parts.every((p) => text.includes(p))) ?? { by: owner.other }).by;
+  };
   /** Panels that are gone: nothing they still had on its way here goes out. */
   const left = new WeakSet<object>();
   const isGone = (by: unknown) => typeof by === 'object' && by !== null && left.has(by);
@@ -233,7 +241,7 @@ export function createWalletAsk(page: AskPage) {
         taken: false,
         answered: false,
         away: false,
-        owner: owner[/EthereumChain$/.test(args.method) ? 'switch' : 'other'],
+        owner: ownerOf(args.method, args.params),
         onAnswer: (r) => {
           call.answered = true;
           drop();
@@ -363,10 +371,16 @@ export function createWalletAsk(page: AskPage) {
       return () => void heard.delete(fn);
     },
     shown: () => shown,
-    /** Right before asking: the requests (or network switches) from here on are this one's. */
-    claim: (by: unknown, what: 'switch' | 'other' = 'other') => {
+    /** Right before asking: the requests (or network switches) from here on are this one's. `parts`: text only its request has in it
+     *  (the contract, the calldata), so that it is known as this one's whoever claims next. */
+    claim: (by: unknown, what: 'switch' | 'other' = 'other', parts: string[] = []) => {
       if (typeof by === 'object' && by !== null) left.delete(by);
       owner[what] = by;
+      if (!parts.length) return;
+      const was = announced.findIndex((a) => a.by === by);
+      if (was >= 0) announced.splice(was, 1);
+      announced.push({ by, parts: parts.map((p) => p.toLowerCase()) });
+      if (announced.length > 10) announced.shift();
     },
     /** `by` is gone: its requests can still be answered, but no other panel's button may stand for them. */
     hide: (by: unknown) => {
@@ -377,6 +391,10 @@ export function createWalletAsk(page: AskPage) {
         if (c.owner !== by) return;
         c.gone = true;
         c.shown = false;
+        // As after Cancel. One not written down yet stays: it is what keeps the library from still sending it.
+        setTimeout(() => {
+          if (c.id !== null && calls.includes(c)) calls.splice(calls.indexOf(c), 1);
+        }, FORGET_MS);
       });
       tell();
     },

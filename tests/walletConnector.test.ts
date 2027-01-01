@@ -1,5 +1,6 @@
 import { EthereumProvider } from '@walletconnect/ethereum-provider';
-import { connect, createConfig, getAccount, http, sendTransaction } from '@wagmi/core';
+import { connect, createConfig, getAccount, http, sendCalls, sendTransaction, signMessage, signTypedData, writeContract } from '@wagmi/core';
+import { encodeFunctionData, erc20Abi, stringToHex } from 'viem';
 import { base } from '@wagmi/core/chains';
 import { walletConnect } from '@wagmi/connectors';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -62,6 +63,24 @@ it('asks the wallet from the next page after a swap, and connects again after th
   expect(await send()).toBe(HASH);
   expect(asked).toContain('wallet_switchEthereumChain'); // else this test no longer shows what it is for
   expect(asked.at(-1)).toBe('eth_sendTransaction');
+
+  // Each kind of request as wagmi really passes it on, from a panel that closes while the next one already asks for its own.
+  const approve = { address: ACCOUNT, abi: erc20Abi, functionName: 'approve', args: [ACCOUNT, 5n] } as const;
+  const kinds: [string[], () => Promise<unknown>][] = [
+    [[ACCOUNT, encodeFunctionData(approve)], () => writeContract(config, { ...approve, gas: 50_000n, chainId: base.id, dataSuffix: '0x62635f' })],
+    [['0xe21fd0e9AA'], () => sendTransaction(config, { to: ACCOUNT, data: '0xe21fd0e9aa', gas: 50_000n, chainId: base.id })],
+    [['0xe21fd0e9ab'], () => sendCalls(config, { calls: [{ to: ACCOUNT, data: '0xe21fd0e9ab' }], chainId: base.id })],
+    [[stringToHex('Start it')], () => signMessage(config, { message: 'Start it' })],
+    [['"primaryType":"Withdrawal"'], () => signTypedData(config, { domain: { name: 'x' }, types: { Withdrawal: [{ name: 'owner', type: 'address' }] }, primaryType: 'Withdrawal', message: { owner: ACCOUNT } })],
+  ];
+  for (const [parts, request] of kinds) {
+    const gone = {};
+    walletAsk.claim(gone, 'other', parts);
+    const late = request().catch((e) => e);
+    walletAsk.hide(gone);
+    walletAsk.claim(basket, 'other', ['0xffff']);
+    expect(walletStopOf(await late)?.kind, parts.join()).toBe('unsent');
+  }
 
   keys.length = 0;
   asked.length = 0;

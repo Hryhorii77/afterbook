@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWalletAsk, LONG_AWAY_MS, NO_ANSWER_MS, OPEN_MS, walletLink, type WcProvider } from '../lib/wallet/walletAsk';
+import { createWalletAsk, FORGET_MS, LONG_AWAY_MS, NO_ANSWER_MS, OPEN_MS, walletLink, type WcProvider } from '../lib/wallet/walletAsk';
 import { ifDeclinedLate, ifSignedLate, walletStopOf } from '../lib/wallet/walletStop';
 
 const HASH = `0x${'ab'.repeat(32)}`;
@@ -251,6 +251,34 @@ describe('what a WalletConnect wallet is asked to sign', () => {
     void s.trade();
     await flush();
     expect(s.sent).toHaveLength(1);
+  });
+  it('knows a closed panel’s late request by what is in it, also when the next panel has asked since', async () => {
+    const s = setup();
+    const [gone, next] = [{}, {}];
+    s.asks.claim(gone, 'other', ['0xE21FD0E9aa']);
+    s.asks.hide(gone);
+    s.asks.claim(next, 'other', ['0xe21fd0e9bb']);
+    const late = s.trade('0xe21fd0e9aa01').catch((e) => e);
+    void s.trade('0xe21fd0e9bb01');
+    await flush();
+    expect(walletStopOf(await late)?.kind).toBe('unsent');
+    expect(s.sent).toHaveLength(1);
+    s.asks.hide(gone);
+    expect(s.asks.shown()).not.toBeNull(); // the one on screen is the next panel's own
+    s.asks.hide(next);
+    expect(s.asks.shown()).toBeNull();
+  });
+  it('forgets a left panel’s request after a while, as a cancelled one', async () => {
+    const s = setup();
+    const panel = {};
+    s.asks.claim(panel);
+    void s.trade();
+    await flush();
+    s.asks.hide(panel);
+    await vi.advanceTimersByTimeAsync(FORGET_MS + 1);
+    s.away(1_000);
+    await vi.advanceTimersByTimeAsync(NO_ANSWER_MS);
+    expect(s.restart).not.toHaveBeenCalled(); // nothing is listened for any more
   });
   it('asks for the next panel after an earlier one closed, with the network switch wagmi sends before every request', async () => {
     const s = setup();
